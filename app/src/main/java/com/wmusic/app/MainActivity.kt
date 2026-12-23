@@ -300,15 +300,40 @@ val coverUrlCache=mutableMapOf<String,String>()
        Text(c,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
        Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}}
     if(row.size==1)Spacer(Modifier.weight(1f))}}
-  // 新歌速递：上一版行式（封面/歌名/歌手/时长来源/粉圈播放）+换一批
+  // 新歌速递：定稿图单容器列表+换一批
   item{Spacer(Modifier.height(12.dp))
    Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
     Text("新歌速递",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
     Spacer(Modifier.width(10.dp));Text("NEW RELEASES",color=Color(0xFFB8A888),fontSize=10.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
     Text("换一批  ›",color=Color(0xFFE8DCC0),fontSize=13.sp,modifier=Modifier.clickable{newSongs=newSongs.shuffled()})}
    if(loading)Text("加载中…",color=Gold,modifier=Modifier.padding(horizontal=14.dp,vertical=6.dp))}
-  itemsIndexed(newSongs.take(8)){i,song->
-   SongRow(song){Player.playList(ctx,newSongs,i);goPlay()}}
+  // 定稿图：单容器列表，封面/歌名歌手/NEW/时长/金圈播放/爱心，行间细分隔线
+  item{Column(Modifier.padding(horizontal=11.dp).background(Color(0xFF14100B),RoundedCornerShape(18.dp))
+    .border(1.dp,Color(0xFF3A2E1A),RoundedCornerShape(18.dp)).padding(vertical=4.dp)){
+   newSongs.take(8).forEachIndexed{i,song->
+    var fav by remember(song.key){mutableStateOf(Store.fav(ctx).any{it.key==song.key})}
+    Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,newSongs,i);goPlay()}
+     .padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
+     CoverImage(song.cover,Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)),song)
+     Spacer(Modifier.width(12.dp))
+     Column(Modifier.weight(1f)){
+      Text(song.name,color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+      Text(song.singer,color=Color(0xFFB8AA96),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+     if(i==0)Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFE8B45A),Color(0xFF9A6420))),RoundedCornerShape(6.dp))
+      .padding(horizontal=7.dp,vertical=2.dp)){Text("NEW",color=Color(0xFF2A1A00),fontSize=10.sp,fontWeight=FontWeight.Bold)}
+     Spacer(Modifier.width(10.dp))
+     Text(if(song.duration>0)"%02d:%02d".format(song.duration/60,song.duration%60) else "--:--",
+      color=Color(0xFFD8CBB2),fontSize=13.sp)
+     Spacer(Modifier.width(12.dp))
+     Box(Modifier.size(38.dp).border(1.dp,Gold,CircleShape),contentAlignment=Alignment.Center){
+      Text("▶",color=Color(0xFFFFE3A3),fontSize=14.sp)}
+     Spacer(Modifier.width(12.dp))
+     Text(if(fav)"♥" else "♡",color=if(fav)Color(0xFFFF8FA8) else Color(0xFFD8CBB2),fontSize=22.sp,
+      modifier=Modifier.clickable{val l=Store.fav(ctx)
+       if(fav)l.removeAll{it.key==song.key} else l.add(0,song)
+       Store.setFav(ctx,l);fav=!fav;showToast(if(fav)"已收藏" else "已取消收藏")})}
+    if(i<minOf(7,newSongs.size-1))Box(Modifier.padding(start=76.dp,end=12.dp).fillMaxWidth().height(1.dp)
+     .background(Color.White.copy(.08f)))}}}
   item{Spacer(Modifier.height(18.dp))}
  }
 }
