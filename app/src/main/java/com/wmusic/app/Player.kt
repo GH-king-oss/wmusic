@@ -9,6 +9,7 @@ import android.os.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import java.io.File
+import `is`.xyz.mpv.BaseMPVView
 
 enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场")}
 enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
@@ -27,6 +28,9 @@ object Player{
  var lyricText by mutableStateOf("")
  val current:Song? get()=queue.getOrNull(index)
  private var mp:MediaPlayer?=null
+ private var mpvView:BaseMPVView?=null
+ @Volatile var usingMpv=false
+ var engineName by mutableStateOf("mpv")
  private var eq:Equalizer?=null;private var bass:BassBoost?=null;private var virt:Virtualizer?=null
  private var reverb:PresetReverb?=null;private var loud:LoudnessEnhancer?=null
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -66,7 +70,46 @@ object Player{
     val head=Net.bytes(u,max=512*1024,range="bytes=0-524287");headCache[next.key]=head;prefetchedHeadBytes=head.size}
   }}}
  private fun startMedia(url:String,song:Song){
-  releaseFx();runCatching{mp?.release()}
+  if(startMpv(url,song))return
+  startMediaPlayer(url,song)}
+ private fun startMpv(url:String,song:Song):Boolean{
+  return try{
+   releaseFx();runCatching{mp?.release()};mp=null
+   val c=ctx()
+   if(mpvView==null){
+    val v=object:BaseMPVView(c,null){
+     override fun initOptions(){
+      mpv.setOptionString("vo","null");mpv.setOptionString("vid","no")
+      mpv.setOptionString("ao","aaudio,audiotrack,opensles")
+      mpv.setOptionString("msg-level","all=fatal");mpv.setOptionString("cache","yes")
+      mpv.setOptionString("cache-secs","20");mpv.setOptionString("demuxer-max-bytes","67108864")
+      mpv.setOptionString("demuxer-lavf-o","extension_picky=0")
+      mpv.setOptionString("demuxer-lavf-probesize","131072");mpv.setOptionString("demuxer-lavf-analyzeduration","0.3")
+      mpv.setOptionString("network-timeout","10");mpv.setOptionString("keep-open","no")
+      mpv.setOptionString("audio-pitch-correction","yes")}}
+    v.initialize(File(c.filesDir,"mpv").apply{mkdirs()}.absolutePath,File(c.cacheDir,"mpv").apply{mkdirs()}.absolutePath)
+    mpvView=v}
+   val v=mpvView!!
+   usingMpv=true;engineName="mpv"
+   runCatching{v.mpv.command("stop")}
+   v.mpv.command("loadfile",url,"replace")
+   v.mpv.setPropertyString("pause","no")
+   applyMpvFx()
+   PlaybackService.start(c);startTicker()
+   // 看门狗：6秒无时长/进度 -> MediaPlayer兜底
+   scope.launch{delay(6000);withContext(Dispatchers.Main){
+    if(usingMpv&&current?.key==song.key&&duration<=0L&&position<=0L){
+     usingMpv=false;engineName="MediaPlayer兜底";runCatching{v.mpv.command("stop")};startMediaPlayer(url,song)}}}
+   true
+  }catch(e:Exception){usingMpv=false;engineName="MediaPlayer兜底";false}}
+ private fun applyMpvFx(){
+  val v=mpvView?:return;if(!usingMpv)return
+  val g=gains();val freqs=intArrayOf(60,230,910,3600,14000)
+  val eq=freqs.indices.joinToString(","){"equalizer=f=${freqs[it]}:t=o:w=1:g=${g[it]}"}
+  val extra=when(effect){Effect.PANORAMA_51->",extrastereo=m=2.5";Effect.LIVE->",extrastereo=m=1.8,aecho=0.8:0.7:60:0.25";Effect.BASS->",bass=g=6";else->""}
+  runCatching{v.mpv.setPropertyString("af","lavfi=[$eq$extra]")}}
+ private fun startMediaPlayer(url:String,song:Song){
+  usingMpv=false;releaseFx();runCatching{mp?.release()}
   val player=MediaPlayer()
   player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
   player.setDataSource(url)
@@ -78,9 +121,14 @@ object Player{
   startTicker()}
  private var ticker:Job?=null
  private fun startTicker(){ticker?.cancel();ticker=scope.launch{while(true){delay(500)
-  withContext(Dispatchers.Main){runCatching{position=mp?.currentPosition?.toLong()?:0L;duration=mp?.duration?.toLong()?:duration;playing=mp?.isPlaying==true}}}}}
- fun toggle(){val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true};PlaybackService.refresh(ctx())}
- fun seekTo(ms:Long){runCatching{mp?.seekTo(ms.toInt())};position=ms}
+  withContext(Dispatchers.Main){runCatching{
+   if(usingMpv){val v=mpvView;position=((v?.mpv?.getPropertyString("time-pos")?.toDoubleOrNull()?:0.0)*1000).toLong()
+    duration=((v?.mpv?.getPropertyString("duration")?.toDoubleOrNull()?:0.0)*1000).toLong()
+    playing=v?.mpv?.getPropertyString("pause")=="no";if(duration>0)loading=false
+    if(v?.mpv?.getPropertyString("eof-reached")=="yes"&&duration>0)next(auto=true)}
+   else{position=mp?.currentPosition?.toLong()?:0L;duration=mp?.duration?.toLong()?:duration;playing=mp?.isPlaying==true}}}}}}
+ fun toggle(){if(usingMpv){val v=mpvView?:return;val paused=v.mpv.getPropertyString("pause")=="yes";v.mpv.setPropertyString("pause",if(paused)"no" else "yes");playing=paused}else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}};PlaybackService.refresh(ctx())}
+ fun seekTo(ms:Long){if(usingMpv)runCatching{mpvView?.mpv?.command("seek",(ms/1000.0).toString(),"absolute")} else runCatching{mp?.seekTo(ms.toInt())};position=ms}
  fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
  fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
  fun applyEffect(e:Effect){effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
@@ -103,6 +151,7 @@ object Player{
   return FloatArray(5){(base[it]+hp[it]).coerceIn(-10f,10f)}}
  private fun releaseFx(){listOf(eq,bass,virt,reverb,loud).forEach{runCatching{it?.release()}};eq=null;bass=null;virt=null;reverb=null;loud=null}
  fun applyFx(){
+  if(usingMpv){applyMpvFx();return}
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
   runCatching{
    if(eq==null){eq=Equalizer(0,session);bass=BassBoost(0,session);virt=Virtualizer(0,session);reverb=PresetReverb(0,session);loud=LoudnessEnhancer(session)}

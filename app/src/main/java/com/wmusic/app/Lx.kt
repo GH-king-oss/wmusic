@@ -77,6 +77,26 @@ object LxEngine{
      JSONObject().put("v",Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)).toString()}
     "random"->{val b=ByteArray(o.optInt("n",16));java.security.SecureRandom().nextBytes(b)
      JSONObject().put("v",Base64.encodeToString(b,Base64.NO_WRAP)).toString()}
+    "rsa"->{
+     val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
+     var keyText=o.optString("key").replace("-----BEGIN PUBLIC KEY-----","").replace("-----END PUBLIC KEY-----","")
+       .replace("-----BEGIN RSA PUBLIC KEY-----","").replace("-----END RSA PUBLIC KEY-----","").replace("\n","").trim()
+     val keyBytes=runCatching{Base64.decode(keyText,Base64.DEFAULT)}.getOrElse{Base64.decode(o.optString("key"),Base64.DEFAULT)}
+     val pub=try{java.security.KeyFactory.getInstance("RSA").generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))}
+       catch(e:Exception){ // PKCS#1 RSAPublicKey 手工解析 modulus/exponent
+        fun readLen(b:ByteArray,off:IntArray):Int{var l=b[off[0]++].toInt() and 0xff;if(l and 0x80!=0){val n=l and 0x7f;l=0;repeat(n){l=(l shl 8) or (b[off[0]++].toInt() and 0xff)}};return l}
+        fun readInt(b:ByteArray,off:IntArray):java.math.BigInteger{off[0]++;val l=readLen(b,off);val v=java.math.BigInteger(1,b.copyOfRange(off[0],off[0]+l));off[0]+=l;return v}
+        val off=intArrayOf(0);off[0]++;readLen(keyBytes,off);val mod=readInt(keyBytes,off);val exp=readInt(keyBytes,off)
+        java.security.KeyFactory.getInstance("RSA").generatePublic(java.security.spec.RSAPublicKeySpec(mod,exp))}
+     val cipher=Cipher.getInstance("RSA/ECB/PKCS1Padding");cipher.init(Cipher.ENCRYPT_MODE,pub)
+     JSONObject().put("v",Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)).toString()}
+    "zlib"->{
+     val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
+     val out=if(o.optString("mode")=="deflate"){
+       val d=java.util.zip.Deflater();d.setInput(data);d.finish();val buf=ByteArray(data.size+1024);val n=d.deflate(buf);d.end();buf.copyOf(n)}
+      else{val inf=java.util.zip.Inflater();inf.setInput(data);val bos=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+       while(!inf.finished()){val n=inf.inflate(buf);if(n==0)break;bos.write(buf,0,n)};inf.end();bos.toByteArray()}
+     JSONObject().put("v",Base64.encodeToString(out,Base64.NO_WRAP)).toString()}
     else->JSONObject().put("error","unknown op").toString()}
   }catch(e:Exception){JSONObject().put("error",e.message?:"error").toString()}
  }
@@ -122,11 +142,11 @@ globalThis.lx={
      var v=(iv instanceof Uint8Array)?iv:Buffer.from(String(iv||''));
      var r=__host({op:'aes',data:__bytesToB64(d),key:__bytesToB64(k),iv:__bytesToB64(v),mode:k.length>16?'aes-256-cbc':'aes-128-cbc'});
      return __b64ToBytes(r.v)},
-   rsaEncrypt:function(buffer,key){throw new Error('rsaEncrypt unsupported')},
+   rsaEncrypt:function(buffer,key){var d=(buffer instanceof Uint8Array)?buffer:Buffer.from(String(buffer));var k=(key instanceof Uint8Array)?__bytesToB64(key):String(key);var r=__host({op:'rsa',data:__bytesToB64(d),key:k});if(r.error)throw new Error(r.error);return __b64ToBytes(r.v)},
    randomBytes:function(n){return __b64ToBytes(__host({op:'random',n:n}).v)}
   },
   buffer:{from:function(v,e){return Buffer.from(v,e)},bufToString:function(b,e){return b.toString(e||'utf8')}},
-  zlib:{inflate:function(b,cb){cb(new Error('zlib unsupported'))},deflate:function(b,cb){cb(new Error('zlib unsupported'))}}
+  zlib:{inflate:function(b,cb){try{var r=__host({op:'zlib',mode:'inflate',data:__bytesToB64(b instanceof Uint8Array?b:Buffer.from(String(b)))});if(r.error)cb(new Error(r.error));else cb(null,__b64ToBytes(r.v))}catch(e){cb(e)}},deflate:function(b,cb){try{var r=__host({op:'zlib',mode:'deflate',data:__bytesToB64(b instanceof Uint8Array?b:Buffer.from(String(b)))});if(r.error)cb(new Error(r.error));else cb(null,__b64ToBytes(r.v))}catch(e){cb(e)}}}
  },
  currentScriptInfo:{name:'',description:'',version:'',author:'',homepage:'',rawScript:''}
 };

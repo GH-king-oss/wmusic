@@ -11,3 +11,8 @@ AKG K240 MKII/Sony XM5/AirPods Pro（可不勾选外放）。
 未完成/待真机验证：精简mpv音频内核未替换（现MediaPlayer兜底，FLAC/杜比等格式受系统限制）、
 音源脚本兼容度需真机导入实测、音效为听感近似非酷我私有算法、图标为矢量占位待换定稿高清图。
 不内置破解源、不绕会员，播放链接由用户导入音源解析。
+
+## 0.3.0
+- 定稿图标（icon.b64 构建解码 PNG）
+- mpv 音频内核优先（vo=null/vid=no 精简音频，af 音效），6秒无进度自动 MediaPlayer 兜底
+- 落雪 rsaEncrypt / zlib inflate/deflate 兼容
