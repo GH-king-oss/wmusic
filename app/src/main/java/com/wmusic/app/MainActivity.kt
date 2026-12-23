@@ -302,30 +302,31 @@ val coverCache=mutableMapOf<String,androidx.compose.ui.graphics.ImageBitmap>()
      Spacer(Modifier.height(4.dp))
      Box(Modifier.width(28.dp).height(3.dp).background(if(sel)Gold else Color.Transparent,RoundedCornerShape(2.dp)))}}}
   Spacer(Modifier.height(8.dp))
-  Row(Modifier.padding(horizontal=20.dp)){
-   Text("排名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp))
+  Row(Modifier.padding(horizontal=16.dp)){
+   Text("排名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(40.dp))
    Text("歌名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.weight(1f))
-   Text("音质",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(64.dp))
-   Text("歌手",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(90.dp))
-   Text("时长",color=Color.Gray,fontSize=12.sp)}
+   Text("音质",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(62.dp))
+   Text("时长",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp),textAlign=TextAlign.End)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
   LazyColumn{itemsIndexed(songs){i,s->
    Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,songs,i);goPlay()}
-    .padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("${i+1}",color=if(i<3)Gold else Color.White,fontSize=if(i<3)26.sp else 22.sp,
-     fontWeight=FontWeight.Bold,modifier=Modifier.width(44.dp))
-CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
-    Spacer(Modifier.width(12.dp))
+    .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.width(40.dp),horizontalAlignment=Alignment.CenterHorizontally){
+     if(i==0)Text("👑",fontSize=13.sp)
+     Text("${i+1}",color=if(i==0)Gold else if(i==1)Color(0xFFE8E8F0) else if(i==2)Color(0xFFE8A87A) else Color.White,
+      fontSize=if(i<3)25.sp else 21.sp,fontWeight=FontWeight.Bold)}
+    CoverImage(s.cover,Modifier.size(50.dp).clip(RoundedCornerShape(9.dp)))
+    Spacer(Modifier.width(11.dp))
     Column(Modifier.weight(1f)){
-     Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-     Text("● ${srcLabel(s.source)}",color=Cyan,fontSize=12.sp)}
-    Box(Modifier.width(64.dp).border(1.dp,Gold.copy(.7f),RoundedCornerShape(8.dp)).padding(vertical=3.dp),
-     contentAlignment=Alignment.Center){
-     Text(if(s.qualities.contains("flac"))"SQ 无损" else "标准",color=Gold,fontSize=11.sp)}
+     Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,lineHeight=21.sp)
+     Text("● ${srcLabel(s.source)} · ${s.singer}",color=Color(0xFFB9A8FF),fontSize=12.sp,lineHeight=15.sp)}
     Spacer(Modifier.width(8.dp))
-    Text(s.singer,color=Color.LightGray,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.width(82.dp))
-    Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "--:--",color=Color.LightGray,fontSize=13.sp)}
-   Divider(color=Color.White.copy(.06f),modifier=Modifier.padding(horizontal=20.dp))}}
+    Box(Modifier.width(62.dp).border(1.dp,if(s.qualities.contains("flac"))Gold.copy(.8f) else Cyan.copy(.6f),RoundedCornerShape(7.dp))
+     .padding(vertical=3.dp),contentAlignment=Alignment.Center){
+     Text(if(s.qualities.contains("flac"))"SQ 无损" else "标准",color=if(s.qualities.contains("flac"))Gold else Cyan,fontSize=11.sp)}
+    Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "--:--",
+     color=Color.LightGray,fontSize=13.sp,modifier=Modifier.width(44.dp),textAlign=TextAlign.End)}
+   Divider(color=Color.White.copy(.07f),modifier=Modifier.padding(horizontal=16.dp))}}
  }
 }
 
@@ -568,8 +569,8 @@ CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.15"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.15\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.16"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.16\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
