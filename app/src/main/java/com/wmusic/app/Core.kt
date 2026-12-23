@@ -121,7 +121,7 @@ object MusicApi{
  fun chart(id:String):List<Song>{
   val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com")))
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
+  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
    out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   return out
@@ -192,23 +192,23 @@ object MusicApi{
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
+  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
    val mid=o.optString("songmid");if(mid.isEmpty())continue
    out+=Song(mid,o.optString("songname"),o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:"",o.optString("albumname"),"tx",
     o.optInt("interval"),"https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optString("albummid")}.jpg","128k,320k,flac",
     JSONObject().put("songmid",mid).put("strMediaMid",o.optString("strMediaMid")).put("albumMid",o.optString("albummid")).toString())}
   return out}
  private fun chartKg(id:String):List<Song>{
-  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=2&plat=0&pagesize=100&area_code=1&page=1&rankid=$id&with_res_tag=0&show_portrait_mv=1"))
+  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=2&plat=0&pagesize=500&area_code=1&page=1&rankid=$id&with_res_tag=0&show_portrait_mv=1"))
   val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val hash=o.optString("hash");if(hash.isEmpty())continue
+  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val hash=o.optString("hash");if(hash.isEmpty())continue
    out+=Song(hash,o.optString("songname"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("author_name")?:"","","kg",
     o.optInt("duration"),o.optString("album_sizable_cover").replace("{size}","240"),"128k,320k,flac")}
   return out}
  private fun chartKw(id:String):List<Song>{
-  val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=100&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1"))
+  val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=500&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1"))
   val arr=j.optJSONArray("musiclist")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val sid=o.optString("id");if(sid.isEmpty())continue
+  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val sid=o.optString("id");if(sid.isEmpty())continue
    out+=Song(sid,o.optString("name"),o.optString("artist"),o.optString("album"),"kw",
     o.optString("song_duration").toIntOrNull()?:o.optString("duration").toIntOrNull()?:0,"","128k,320k,flac")}
   return out}

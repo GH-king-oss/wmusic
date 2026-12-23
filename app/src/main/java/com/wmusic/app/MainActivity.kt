@@ -260,9 +260,9 @@ val coverCache=mutableMapOf<String,androidx.compose.ui.graphics.ImageBitmap>()
      val hit=cat.firstOrNull{it.first.contains(catName.removeSuffix("榜"))}?:cat.firstOrNull()
      if(hit==null)emptyList() else runCatching{MusicApi.chartBy(src.first,hit.second)}.getOrDefault(emptyList())}
     val merged=mutableListOf<Song>();val seen=mutableSetOf<String>()
-    for(i in 0 until 100)for(list in perSource)if(i<list.size){
+    for(i in 0 until 500)for(list in perSource)if(i<list.size){
      val s=list[i];if(seen.add(s.name+"|"+s.singer))merged+=s}
-    merged.take(100)
+    merged.take(500)
    }else{
     val src=MusicApi.chartSources[srcIdx-1]
     MusicApi.chartBy(src.first,catalog[chartIdx.coerceIn(0,catalog.size-1)].second)
@@ -635,11 +635,11 @@ fun parseLyric(raw:String):List<LyricLine>{
    Text("‹",color=Color.White,fontSize=30.sp,modifier=Modifier.weight(1f))
    Box(Modifier.background(Color.Black.copy(.45f),RoundedCornerShape(20.dp)).border(1.dp,Color.White.copy(.3f),RoundedCornerShape(20.dp))
     .padding(horizontal=16.dp,vertical=5.dp)){Text("···  正在播放  ⌄",color=Color.White,fontSize=13.sp)}
-   Text("⋮",color=Color.White,fontSize=22.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.End)}
+   Text("⋮  ⤢",color=Color.White,fontSize=20.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.End)}
   Spacer(Modifier.height(10.dp))
   // 定稿：大标题左对齐渐变，歌手|专辑，徽章行
   Column(Modifier.fillMaxWidth()){
-   Text(song?.name?:"还没播放",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=38.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+   Text(song?.name?:"还没播放",fontSize=40.sp,fontWeight=FontWeight.Bold,lineHeight=44.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
     style=TextStyle(brush=Brush.linearGradient(listOf(Color.White,Color(0xFF9FE8FF),Cyan))))
    Spacer(Modifier.height(4.dp))
    Row(verticalAlignment=Alignment.CenterVertically){
@@ -657,13 +657,24 @@ fun parseLyric(raw:String):List<LyricLine>{
     Text(if(song.duration>0)fmt(song.duration*1000L) else "",color=Color.LightGray,fontSize=13.sp)}}
   Spacer(Modifier.height(10.dp))
   // 定稿封面：居中方图+粒子+底部频谱
-  Box(Modifier.size(204.dp).clip(RoundedCornerShape(24.dp)).border(1.dp,Pink.copy(.65f),RoundedCornerShape(24.dp))
+  Box(Modifier.fillMaxWidth().aspectRatio(1.28f).clip(RoundedCornerShape(20.dp)).border(1.dp,Pink.copy(.65f),RoundedCornerShape(24.dp))
    .background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg))),contentAlignment=Alignment.Center){
    // 真实封面干净显示，粒子只作无封面时的星光封面，不叠加遮挡专辑图
    if(song!=null&&song.cover.isNotEmpty())CoverImage(song.cover,Modifier.fillMaxSize())
    else{Particles(Player.playing)
-    Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)}}
-  Spacer(Modifier.height(8.dp))
+    Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)}
+   // 定稿：封面底部频谱条（青→粉）+右上360°
+   Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),
+    horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){
+    (0 until 44).forEach{i->val h=if(Player.playing)10+((i*29)%34) else 8
+     Box(Modifier.width(3.dp).height(h.dp).background(if(i<22)Cyan.copy(.85f) else Pink.copy(.85f),RoundedCornerShape(2.dp)))}}
+   Text("360°",color=Color.White.copy(.9f),fontSize=12.sp,fontWeight=FontWeight.Bold,
+    modifier=Modifier.align(Alignment.TopEnd).padding(12.dp)
+     .border(1.dp,Pink.copy(.7f),RoundedCornerShape(12.dp)).padding(horizontal=8.dp,vertical=2.dp))}
+  Canvas(Modifier.fillMaxWidth().height(22.dp)){val path=androidx.compose.ui.graphics.Path()
+   for(x in 0..size.width.toInt() step 8){val y=size.height/2+kotlin.math.sin(x/46f)*7f
+    if(x==0)path.moveTo(0f,y) else path.lineTo(x.toFloat(),y)}
+   drawPath(path,Brush.horizontalGradient(listOf(Cyan,Pink)),style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f))}
   if(Player.loading)Text("加载中…",color=Gold,fontSize=15.sp)
   if(Player.error.isNotEmpty())Text(Player.error,color=Color(0xFFFF7A7A),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   // 歌词区定稿：五句窗口居中，当前句大字发光，收藏/下载右下
@@ -672,16 +683,16 @@ fun parseLyric(raw:String):List<LyricLine>{
    else Column(Modifier.fillMaxSize().padding(end=52.dp),horizontalAlignment=Alignment.CenterHorizontally,
     verticalArrangement=Arrangement.Center){
     val center=if(curLine>=0)curLine else 0
-    for(off in -1..2){
+    for(off in -2..2){
      val idx=center+off
      if(idx in lines.indices){
       Text(lines[idx].text,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis,
-       color=when(off){0->Color.White;-2,-1->Color(0xFF7FB8FF);1->Color(0xFFFF8FE8);else->Color(0xFFB48CFF)},
-       fontSize=when(off){0->24.sp;-1,1->16.sp;else->15.sp},
+       color=when(off){0->Color.White;-2->Color(0xFF5E7FC8);-1->Color(0xFF9A7FE8);1->Color(0xFFFF8FE8);else->Color(0xFF8A6FC8)},
+       fontSize=when(off){0->25.sp;-1,1->16.sp;else->14.sp},
        fontWeight=if(off==0)FontWeight.Bold else FontWeight.Normal,
        lineHeight=when(off){0->29.sp;else->20.sp},
        modifier=Modifier.padding(vertical=if(off==0)5.dp else 3.dp))}}}
-   Column(Modifier.align(Alignment.CenterEnd),horizontalAlignment=Alignment.CenterHorizontally,
+   Column(Modifier.align(Alignment.CenterEnd).size(0.dp),horizontalAlignment=Alignment.CenterHorizontally,
     verticalArrangement=Arrangement.spacedBy(10.dp)){
     val isFav=song!=null&&Store.fav(ctx).any{it.key==song.key}
     Text(if(isFav)"♥" else "♡",color=Pink,fontSize=34.sp,modifier=Modifier.clickable{
@@ -700,20 +711,25 @@ fun parseLyric(raw:String):List<LyricLine>{
     modifier=Modifier.weight(1f),
     colors=SliderDefaults.colors(thumbColor=Pink,activeTrackColor=Pink,inactiveTrackColor=Color(0xFF33235E)))
    Text(fmt(Player.duration),color=Color.LightGray,fontSize=13.sp)}
-  // 一栏播放器定稿：音效最左，控制平行，大发光播放键居中
-  Row(Modifier.fillMaxWidth().padding(bottom=16.dp,top=4.dp),
+  // 新定稿控制栏：音效/随机/收藏/大播放圆/下载/队列
+  Row(Modifier.fillMaxWidth().padding(bottom=14.dp,top=2.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-   Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{showFx=true}.padding(horizontal=6.dp)){
-    Text("𝄜",color=Cyan,fontSize=24.sp,fontWeight=FontWeight.Bold)
-    Text("音效",color=Color.White,fontSize=12.sp)}
-   Text("⏮",color=Color.White,fontSize=28.sp,modifier=Modifier.clickable{Player.prev()})
-   Box(Modifier.size(68.dp).clip(CircleShape)
-    .background(Brush.radialGradient(listOf(Color(0xFFFF8FE8),Pink,Color(0xFF5E2AE8))))
-    .border(2.dp,Pink,CircleShape)
+   Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{showFx=true}.padding(horizontal=4.dp)){
+    Text("𝄜✦",color=Cyan,fontSize=21.sp,fontWeight=FontWeight.Bold)
+    Text("音效",color=Color.White,fontSize=11.sp)}
+   Text("⇄",color=Color(0xFFBFEFFF),fontSize=24.sp,modifier=Modifier.clickable{
+    if(Player.queue.size>1){Player.index=(Player.queue.indices).filter{it!=Player.index}.random();Player.playCurrent()}})
+   val isFav2=song!=null&&Store.fav(ctx).any{it.key==song.key}
+   Text(if(isFav2)"♥" else "♡",color=Pink,fontSize=28.sp,modifier=Modifier.clickable{
+    if(song!=null){val l=Store.fav(ctx);if(isFav2)l.removeAll{it.key==song.key} else l.add(0,song)
+     Store.setFav(ctx,l);showToast(if(isFav2)"已取消收藏" else "已收藏")}})
+   Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(.55f),CircleShape)
+    .border(2.dp,Brush.linearGradient(listOf(Cyan,Pink)),CircleShape)
     .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()},contentAlignment=Alignment.Center){
-    Text(if(Player.playing)"❚❚" else "▶",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Bold)}
-   Text("⏭",color=Color.White,fontSize=28.sp,modifier=Modifier.clickable{Player.next()})
-   Text("☰",color=Color.White,fontSize=25.sp,modifier=Modifier.clickable{showQueue=true}.padding(horizontal=6.dp))
+    Text(if(Player.playing)"❚❚" else "▶",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)}
+   Text("↓",color=Color(0xFFBFEFFF),fontSize=26.sp,fontWeight=FontWeight.Bold,
+    modifier=Modifier.clickable{if(song!=null)Player.downloadCurrent(ctx){showToast(it)}})
+   Text("☰▶",color=Color(0xFFBFEFFF),fontSize=19.sp,modifier=Modifier.clickable{showQueue=true}.padding(horizontal=2.dp))
   }
  }
  }
