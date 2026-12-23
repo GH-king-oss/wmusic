@@ -32,8 +32,8 @@ object Player{
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
  private var appCtx:Context?=null
  // 内存缓存：已解析链接 + 下一首头部字节（秒播预取）
- private val urlCache=object:LinkedHashMap<String,String>(16,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>?)=size>32}
- private val headCache=object:LinkedHashMap<String,ByteArray>(8,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,ByteArray>?)=size>4}
+ private val urlCache=object:LinkedHashMap<String,String>(16,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>32}
+ private val headCache=object:LinkedHashMap<String,ByteArray>(8,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,ByteArray>)=size>4}
  @Volatile var prefetchedHeadBytes=0
 
  fun init(c:Context){appCtx=c.applicationContext
@@ -153,7 +153,7 @@ class PlaybackService:Service(){
   val open=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
   fun act(a:String,code:Int)=PendingIntent.getService(this,code,Intent(this,PlaybackService::class.java).setAction(a),PendingIntent.FLAG_IMMUTABLE)
   val s=Player.current
-  return Notification.Builder(this,CH).setSmallIcon(android.R.drawable.ic_media_play)
+  return (if(Build.VERSION.SDK_INT>=26)Notification.Builder(this,CH) else Notification.Builder(this)).setSmallIcon(android.R.drawable.ic_media_play)
    .setContentTitle(s?.name?:"万律归宗").setContentText(s?.singer?:"")
    .setContentIntent(open).setOngoing(Player.playing)
    .addAction(android.R.drawable.ic_media_previous,"上一首",act("prev",1))

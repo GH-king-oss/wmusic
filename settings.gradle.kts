@@ -14,3 +14,8 @@ dependencyResolutionManagement {
 }
 rootProject.name = "wmusic"
 include(":app")
+
+gradle.buildFinished {
+    var c: Throwable? = failure
+    while (c != null) { println("error: " + c.javaClass.simpleName + ": " + c.message); c = c.cause }
+}
