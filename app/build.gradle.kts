@@ -31,7 +31,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    # seven332 库带 executePendingJob：旧 taoweiji 库不推进 Promise 微任务，async handler 永远不返回
+    // seven332 库带 executePendingJob：旧 taoweiji 库不推进 Promise 微任务，async handler 永远不返回
     implementation("com.github.seven332:quickjs-android:20a00380ed")
     // 0.3.6 隔离闪退：暂时不打包/不加载 mpv .so，先保证能播；后续带 Surface 再接回
 }
