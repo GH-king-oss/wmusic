@@ -25,6 +25,8 @@ object LxEngine{
  private var loadedFile:String?=null
  @Volatile var status:String="未导入音源"
  private val lock=Any()
+ private val httpResults=java.util.concurrent.ConcurrentLinkedQueue<Pair<Int,String>>()
+ @Volatile private var httpSeq=0
 
  fun sources(c:Context):MutableList<LxSource>{
   val a=JSONArray(Store.getStr(c,"lx_sources","[]"));val out=mutableListOf<LxSource>()
@@ -52,6 +54,12 @@ object LxEngine{
   // JS -> native 同步代理：http / md5 / aes / random
   return try{
    val o=JSONObject(json);when(o.optString("op")){
+    "httpAsync"->{
+     val id=o.optInt("id");val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
+     Thread{val r=try{hostCall(JSONObject().put("op","http").put("url",url).put("options",opt).toString())}
+       catch(e:Exception){JSONObject().put("error",e.message?:"net").toString()}
+      httpResults.add(id to r)}.apply{isDaemon=true}.start()
+     JSONObject().put("ok",true).toString()}
     "http"->{
      val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
      val method=opt.optString("method","get").lowercase()
@@ -61,7 +69,7 @@ object LxEngine{
        opt.has("form")&&opt.opt("form") is JSONObject->{val fo=opt.optJSONObject("form");val sb=StringBuilder();val it=fo.keys()
         while(it.hasNext()){val k=it.next();if(sb.isNotEmpty())sb.append('&');sb.append(Net.enc(k)).append('=').append(Net.enc(fo.optString(k)))};sb.toString()}
        else->opt.optString("body","")}
-     val timeout=opt.optInt("timeout",10000).coerceIn(3000,10000)
+     val timeout=opt.optInt("timeout",6000).coerceIn(2000,6000)
      val resp=Net.request(url,method,body,headers,timeout)
      val parsed=runCatching{JSONObject(resp.text)}.getOrNull()
        ?:runCatching{JSONArray(resp.text)}.getOrNull()
@@ -106,6 +114,19 @@ object LxEngine{
 
  private val prelude="""
 globalThis.__lxHandler=null;globalThis.__lxResult='';globalThis.__lxError='';globalThis.__lxInfo='';
+globalThis.__lxCbs={};globalThis.__lxSeq=0;globalThis.__lxTimers={};globalThis.__lxTimerSeq=0;
+globalThis.setTimeout=function(fn,ms){var id=++globalThis.__lxTimerSeq;var args=[].slice.call(arguments,2);
+ globalThis.__lxTimers[id]={at:Date.now()+(ms||0),fn:fn,args:args};return id};
+globalThis.clearTimeout=function(id){delete globalThis.__lxTimers[id]};
+globalThis.setInterval=function(fn,ms){var id=++globalThis.__lxTimerSeq;var args=[].slice.call(arguments,2);
+ globalThis.__lxTimers[id]={at:Date.now()+(ms||0),fn:fn,args:args,iv:ms||1000};return id};
+globalThis.clearInterval=globalThis.clearTimeout;
+globalThis.__lxTick=function(){var now=Date.now();for(var id in globalThis.__lxTimers){var t=globalThis.__lxTimers[id];
+ if(t&&t.at<=now){if(t.iv)t.at=now+t.iv;else delete globalThis.__lxTimers[id];
+  try{typeof t.fn==='function'?t.fn.apply(null,t.args):eval(t.fn)}catch(e){}}}};
+globalThis.__lxDeliver=function(id,json){var cb=globalThis.__lxCbs[id];delete globalThis.__lxCbs[id];if(!cb)return;
+ var r;try{r=JSON.parse(json)}catch(e){cb(e,null,null);return}
+ if(r.error)cb(new Error(r.error),null,null);else cb(null,{statusCode:r.statusCode,headers:r.headers||{},body:r.body},r.body)};
 function __host(o){return JSON.parse(__hostCall(JSON.stringify(o)))}
 function __b64ToBytes(s){var bin=atob(s);var a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a}
 function __bytesToB64(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
@@ -132,11 +153,9 @@ globalThis.lx={
  on:function(name,fn){if(name==='request')globalThis.__lxHandler=fn},
  send:function(name,data){if(name==='inited')globalThis.__lxInfo=JSON.stringify(data||{})},
  request:function(url,options,callback){ if(typeof options==='function'){callback=options;options={}}
-   try{var r=__host({op:'http',url:url,options:options||{}});
-     if(r.error)callback(new Error(r.error),null,null);
-     else callback(null,{statusCode:r.statusCode,headers:r.headers||{},body:r.body},r.body);
-   }catch(e){callback(e,null,null)}
-   return function(){} },
+   var id=++globalThis.__lxSeq;globalThis.__lxCbs[id]=callback;
+   try{__host({op:'httpAsync',id:id,url:url,options:options||{}})}catch(e){delete globalThis.__lxCbs[id];setTimeout(function(){callback(e,null,null)},0)}
+   return function(){delete globalThis.__lxCbs[id]} },
  utils:{
   crypto:{
    md5:function(s){return __host({op:'md5',s:String(s)}).v},
@@ -180,6 +199,16 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val script=File(File(c.filesDir,"lx"),src.file).readText()
   context.executeVoidScript(script,src.file)
   runtime=rt;ctx=context;loadedFile=src.file
+  // 给脚本初始化的异步请求/定时器一点时间（最多1.5秒，不阻塞太久）
+  val until=System.currentTimeMillis()+1500
+  while(System.currentTimeMillis()<until){
+   var any=false
+   while(true){val h=httpResults.poll()?:break;any=true
+    runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(h.second)})","deliver.js")}}
+   runCatching{context.executeVoidScript("__lxTick()","tick.js")}
+   val has=runCatching{context.executeStringScript("globalThis.__lxHandler?'1':''","poll.js")}.getOrDefault("")
+   if(!has.isNullOrEmpty()&&httpResults.isEmpty())break
+   Thread.sleep(50)}
   status="音源已加载：${src.name}"
   return context}
 
@@ -208,16 +237,18 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
      context.executeVoidScript(call,"call.js")
      // 等待 Promise 微任务/定时器完成
-     val deadline=System.currentTimeMillis()+12000
+     val deadline=System.currentTimeMillis()+25000
      while(System.currentTimeMillis()<deadline){
       val r=runCatching{context.executeStringScript("globalThis.__lxResult||''","poll.js")}.getOrDefault("")
       if(!r.isNullOrEmpty()){status="解析成功：${src.name}";return r}
       val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
       if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
-      Thread.sleep(120)
-      runCatching{context.executeVoidScript("","tick.js")}
+      while(true){val h=httpResults.poll()?:break
+       runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(h.second)})","deliver.js")}}
+      runCatching{context.executeVoidScript("__lxTick()","tick.js")}
+      Thread.sleep(50)
      }
-     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时12秒（接口无响应或已失效）"}
+     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时25秒（接口无响应或已失效）"}
     }catch(e:Exception){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";loadedFile=null}
    }
    throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
