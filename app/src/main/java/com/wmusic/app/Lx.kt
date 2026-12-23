@@ -1,0 +1,210 @@
+package com.wmusic.app
+import android.content.Context
+import android.util.Base64
+import com.quickjs.JSArray
+import com.quickjs.JSContext
+import com.quickjs.JSObject
+import com.quickjs.QuickJS
+import com.quickjs.plugin.ConsolePlugin
+import com.quickjs.plugin.SetTimeoutPlugin
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+data class LxSource(val name:String,val author:String,val version:String,val file:String,var enabled:Boolean=true){
+ fun toJson()=JSONObject().apply{put("name",name);put("author",author);put("version",version);put("file",file);put("enabled",enabled)}
+}
+
+/** 落雪 LX 自定义源兼容：QuickJS 沙箱，只暴露 lx API 与受控网络代理，无文件/系统访问。 */
+object LxEngine{
+ private var runtime:QuickJS?=null
+ private var ctx:JSContext?=null
+ private var loadedFile:String?=null
+ @Volatile var status:String="未导入音源"
+ private val lock=Any()
+
+ fun sources(c:Context):MutableList<LxSource>{
+  val a=JSONArray(Store.getStr(c,"lx_sources","[]"));val out=mutableListOf<LxSource>()
+  for(i in 0 until a.length()){val o=a.getJSONObject(i);out+=LxSource(o.optString("name"),o.optString("author"),o.optString("version"),o.optString("file"),o.optBoolean("enabled",true))}
+  return out}
+ fun saveSources(c:Context,l:List<LxSource>){val a=JSONArray();l.forEach{a.put(it.toJson())};Store.putStr(c,"lx_sources",a.toString())}
+
+ private fun meta(script:String,key:String):String{
+  val m=Regex("""@\s*$key\s+(.+)""").find(script.take(3000));return m?.groupValues?.get(1)?.trim()?:""}
+ fun importScript(c:Context,script:String,origin:String):LxSource{
+  require(script.length in 100..2_000_000){"音源脚本大小异常"}
+  require(script.contains("lx")||script.contains("EVENT_NAMES")||script.contains("send(")){"不是落雪音源脚本"}
+  val name=meta(script,"name").ifEmpty{"自定义音源"}
+  val dir=File(c.filesDir,"lx");dir.mkdirs()
+  val f=File(dir,Net.md5(name+script.take(500))+".js");f.writeText(script)
+  val src=LxSource(name,meta(script,"author"),meta(script,"version"),f.name,true)
+  val l=sources(c);l.removeAll{it.name==name};l.add(0,src);saveSources(c,l)
+  synchronized(lock){loadedFile=null}
+  status="已导入 $name（$origin）"
+  return src}
+ fun importOnline(c:Context,url:String):LxSource=importScript(c,Net.get(url.trim(),timeout=20000),"在线")
+ fun delete(c:Context,s:LxSource){File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
+
+ private fun hostCall(json:String):String{
+  // JS -> native 同步代理：http / md5 / aes / random
+  return try{
+   val o=JSONObject(json);when(o.optString("op")){
+    "http"->{
+     val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
+     val method=opt.optString("method","get").lowercase()
+     val headers=mutableMapOf<String,String>();val h=opt.optJSONObject("headers")
+     if(h!=null){val it=h.keys();while(it.hasNext()){val k=it.next();headers[k]=h.optString(k)}}
+     val body=when{opt.has("body")&&opt.opt("body") is JSONObject->opt.optJSONObject("body").toString()
+       opt.has("form")&&opt.opt("form") is JSONObject->{val fo=opt.optJSONObject("form");val sb=StringBuilder();val it=fo.keys()
+        while(it.hasNext()){val k=it.next();if(sb.isNotEmpty())sb.append('&');sb.append(Net.enc(k)).append('=').append(Net.enc(fo.optString(k)))};sb.toString()}
+       else->opt.optString("body","")}
+     val text=if(method=="post")Net.post(url,body,headers) else Net.get(url,headers)
+     val parsed=runCatching{JSONObject(text)}.getOrNull()
+     JSONObject().put("statusCode",200).put("body",parsed?:text).put("raw",text).toString()}
+    "md5"->JSONObject().put("v",Net.md5(o.optString("s"))).toString()
+    "aes"->{
+     val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
+     val key=Base64.decode(o.optString("key"),Base64.DEFAULT)
+     val iv=Base64.decode(o.optString("iv"),Base64.DEFAULT)
+     val mode=o.optString("mode","aes-128-cbc")
+     val alg=if(mode.contains("ecb"))"AES/ECB/PKCS5Padding" else "AES/CBC/PKCS5Padding"
+     val cipher=Cipher.getInstance(alg)
+     if(mode.contains("ecb"))cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key,"AES"))
+     else cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key,"AES"),IvParameterSpec(iv.copyOf(16)))
+     JSONObject().put("v",Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)).toString()}
+    "random"->{val b=ByteArray(o.optInt("n",16));java.security.SecureRandom().nextBytes(b)
+     JSONObject().put("v",Base64.encodeToString(b,Base64.NO_WRAP)).toString()}
+    else->JSONObject().put("error","unknown op").toString()}
+  }catch(e:Exception){JSONObject().put("error",e.message?:"error").toString()}
+ }
+
+ private val prelude="""
+globalThis.__lxHandler=null;globalThis.__lxResult='';globalThis.__lxError='';globalThis.__lxInfo='';
+function __host(o){return JSON.parse(__hostCall(JSON.stringify(o)))}
+function __b64ToBytes(s){var bin=atob(s);var a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a}
+function __bytesToB64(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
+globalThis.Buffer={
+ from:function(v,enc){ if(typeof v==='string'){ if(enc==='base64')return __b64ToBytes(v);
+   if(enc==='hex'){var a=new Uint8Array(v.length/2);for(var i=0;i<a.length;i++)a[i]=parseInt(v.substr(i*2,2),16);return a}
+   return new TextEncoder().encode(v)} return new Uint8Array(v)},
+ concat:function(list){var n=0;list.forEach(function(x){n+=x.length});var a=new Uint8Array(n);var o=0;
+   list.forEach(function(x){a.set(x,o);o+=x.length});return a}};
+Uint8Array.prototype.toString=function(enc){ if(enc==='base64')return __bytesToB64(this);
+ if(enc==='hex'){var s='';for(var i=0;i<this.length;i++)s+=('0'+this[i].toString(16)).slice(-2);return s}
+ return new TextDecoder().decode(this)};
+if(typeof atob==='undefined'){globalThis.atob=function(s){var chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';var out='';s=s.replace(/=+${'$'}/,'');
+ for(var i=0;i<s.length;i+=4){var n=0;for(var j=0;j<4;j++){n=(n<<6)|(j<s.length-i?chars.indexOf(s[i+j]):0)}
+ out+=String.fromCharCode((n>>16)&255);if(i+2<s.length)out+=String.fromCharCode((n>>8)&255);if(i+3<s.length)out+=String.fromCharCode(n&255)}return out};
+ globalThis.btoa=function(s){var chars='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';var out='';
+ for(var i=0;i<s.length;i+=3){var n=(s.charCodeAt(i)<<16)|((i+1<s.length?s.charCodeAt(i+1):0)<<8)|(i+2<s.length?s.charCodeAt(i+2):0);
+ out+=chars[(n>>18)&63]+chars[(n>>12)&63]+(i+1<s.length?chars[(n>>6)&63]:'=')+(i+2<s.length?chars[n&63]:'=')}return out}}
+if(typeof TextEncoder==='undefined'){globalThis.TextEncoder=function(){};TextEncoder.prototype.encode=function(s){var u=unescape(encodeURIComponent(s));var a=new Uint8Array(u.length);for(var i=0;i<u.length;i++)a[i]=u.charCodeAt(i);return a};
+ globalThis.TextDecoder=function(){};TextDecoder.prototype.decode=function(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return decodeURIComponent(escape(s))}}
+globalThis.lx={
+ EVENT_NAMES:{request:'request',inited:'inited',updateAlert:'updateAlert'},
+ version:'2.0.0',env:'mobile',
+ on:function(name,fn){if(name==='request')globalThis.__lxHandler=fn},
+ send:function(name,data){if(name==='inited')globalThis.__lxInfo=JSON.stringify(data||{})},
+ request:function(url,options,callback){ if(typeof options==='function'){callback=options;options={}}
+   try{var r=__host({op:'http',url:url,options:options||{}});
+     if(r.error)callback(new Error(r.error),null,null);
+     else callback(null,{statusCode:r.statusCode,headers:{},body:r.body},r.body);
+   }catch(e){callback(e,null,null)}
+   return function(){} },
+ utils:{
+  crypto:{
+   md5:function(s){return __host({op:'md5',s:String(s)}).v},
+   aesEncrypt:function(buffer,key,iv){var d=(buffer instanceof Uint8Array)?buffer:Buffer.from(String(buffer));
+     var k=(key instanceof Uint8Array)?key:Buffer.from(String(key));
+     var v=(iv instanceof Uint8Array)?iv:Buffer.from(String(iv||''));
+     var r=__host({op:'aes',data:__bytesToB64(d),key:__bytesToB64(k),iv:__bytesToB64(v),mode:k.length>16?'aes-256-cbc':'aes-128-cbc'});
+     return __b64ToBytes(r.v)},
+   rsaEncrypt:function(buffer,key){throw new Error('rsaEncrypt unsupported')},
+   randomBytes:function(n){return __b64ToBytes(__host({op:'random',n:n}).v)}
+  },
+  buffer:{from:function(v,e){return Buffer.from(v,e)},bufToString:function(b,e){return b.toString(e||'utf8')}},
+  zlib:{inflate:function(b,cb){cb(new Error('zlib unsupported'))},deflate:function(b,cb){cb(new Error('zlib unsupported'))}}
+ },
+ currentScriptInfo:{name:'',description:'',version:'',author:'',homepage:'',rawScript:''}
+};
+globalThis.__lxCall=function(action,source,infoJson,quality){
+ globalThis.__lxResult='';globalThis.__lxError='';
+ if(!globalThis.__lxHandler){globalThis.__lxError='no handler';return}
+ var info=JSON.parse(infoJson);
+ var p;
+ try{p=globalThis.__lxHandler({action:action,source:source,info:{musicInfo:info,type:quality}})}catch(e){globalThis.__lxError=String(e&&e.message||e);return}
+ if(p&&typeof p.then==='function'){p.then(function(r){globalThis.__lxResult=(typeof r==='string')?r:JSON.stringify(r)},
+   function(e){globalThis.__lxError=String(e&&e.message||e)})}
+ else globalThis.__lxResult=(typeof p==='string')?p:JSON.stringify(p);
+};
+"""
+
+ private fun ensure(c:Context,src:LxSource):JSContext{
+  if(ctx!=null&&loadedFile==src.file)return ctx!!
+  runCatching{ctx?.close()};runCatching{runtime?.close()}
+  val rt=QuickJS.createRuntime();val context=rt.createContext()
+  runCatching{context.addPlugin(ConsolePlugin())}
+  runCatching{context.addPlugin(SetTimeoutPlugin())}
+  val global=context.getGlobalObject()
+  global.registerJavaMethod(object:com.quickjs.JavaCallback{
+   override fun invoke(receiver:JSObject,args:JSArray):Any?{
+    val s=runCatching{args.getString(0)}.getOrDefault("{}");return hostCall(s)}},"__hostCall")
+  context.executeVoidScript(prelude,"lx-prelude.js")
+  val script=File(File(c.filesDir,"lx"),src.file).readText()
+  context.executeVoidScript(script,src.file)
+  runtime=rt;ctx=context;loadedFile=src.file
+  status="音源已加载：${src.name}"
+  return context}
+
+ private fun call(c:Context,action:String,song:Song,quality:String):String{
+  synchronized(lock){
+   val list=sources(c).filter{it.enabled}
+   if(list.isEmpty())throw IllegalStateException("请先在「我的-音源导入」导入落雪音源")
+   var lastErr="音源解析失败"
+   for(src in list){
+    try{
+     val context=ensure(c,src)
+     val info=JSONObject().apply{
+      put("name",song.name);put("singer",song.singer);put("albumName",song.album);put("interval",song.duration)
+      put("img",song.cover);put("source",song.source)
+      when(song.source){
+       "wy"->put("songmid",song.id.toLongOrNull()?:song.id)
+       "tx"->{val r=runCatching{JSONObject(song.raw)}.getOrNull();put("songmid",r?.optString("songmid")?:song.id);put("strMediaMid",r?.optString("strMediaMid")?:"");put("albumMid","")}
+       "kg"->put("hash",song.id)
+       else->put("songmid",song.id)}
+      val types=JSONArray();song.qualities.split(",").forEach{q->types.put(JSONObject().put("type",q.trim()).put("size",""))}
+      put("types",types);put("_types",JSONObject())
+     }
+     val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
+     context.executeVoidScript(call,"call.js")
+     // 等待 Promise 微任务/定时器完成
+     val deadline=System.currentTimeMillis()+20000
+     while(System.currentTimeMillis()<deadline){
+      val r=runCatching{context.executeStringScript("globalThis.__lxResult||''","poll.js")}.getOrDefault("")
+      if(!r.isNullOrEmpty()){status="解析成功：${src.name}";return r}
+      val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
+      if(!e.isNullOrEmpty()){lastErr=e;break}
+      Thread.sleep(120)
+      runCatching{context.executeVoidScript("","tick.js")}
+     }
+     lastErr="音源超时：${src.name}"
+    }catch(e:Exception){lastErr=e.message?:"音源异常";loadedFile=null}
+   }
+   throw IllegalStateException(lastErr)
+  }
+ }
+ fun resolveUrl(c:Context,song:Song,quality:String="320k"):String{
+  val r=call(c,"musicUrl",song,quality)
+  if(r.startsWith("http"))return r
+  val o=runCatching{JSONObject(r)}.getOrNull()
+  val u=o?.optString("url")?:""
+  if(u.startsWith("http"))return u
+  throw IllegalStateException("音源未返回播放链接")}
+ fun lyric(c:Context,song:Song):String{
+  val r=runCatching{call(c,"lyric",song,"128k")}.getOrDefault("")
+  if(r.contains("["))return r
+  val o=runCatching{JSONObject(r)}.getOrNull();return o?.optString("lyric")?:""}
+}

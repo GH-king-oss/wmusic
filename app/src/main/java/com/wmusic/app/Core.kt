@@ -1,0 +1,124 @@
+package com.wmusic.app
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+
+data class Song(val id:String,val name:String,val singer:String,val album:String="",val source:String="kw",
+ val duration:Int=0,val cover:String="",val qualities:String="128k",val raw:String=""){
+ fun toJson()=JSONObject().apply{put("id",id);put("name",name);put("singer",singer);put("album",album);put("source",source);put("duration",duration);put("cover",cover);put("qualities",qualities);put("raw",raw)}
+ companion object{fun from(o:JSONObject)=Song(o.optString("id"),o.optString("name"),o.optString("singer"),o.optString("album"),o.optString("source","kw"),o.optInt("duration"),o.optString("cover"),o.optString("qualities","128k"),o.optString("raw"))}
+ val key get()="$source:$id"
+}
+data class Playlist(val name:String,val songs:MutableList<Song>)
+
+object Net{
+ fun get(url:String,headers:Map<String,String>=emptyMap(),timeout:Int=12000):String{
+  val c=URL(url).openConnection() as HttpURLConnection
+  c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
+  c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+  val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
+  return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+ }
+ fun post(url:String,body:String,headers:Map<String,String>=emptyMap()):String{
+  val c=URL(url).openConnection() as HttpURLConnection
+  c.requestMethod="POST";c.doOutput=true;c.connectTimeout=12000;c.readTimeout=12000
+  c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
+  headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+  c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}
+  val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
+  return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+ }
+ fun bytes(url:String,headers:Map<String,String>=emptyMap(),max:Int=Int.MAX_VALUE,range:String?=null):ByteArray{
+  val c=URL(url).openConnection() as HttpURLConnection
+  c.connectTimeout=12000;c.readTimeout=30000;c.instanceFollowRedirects=true
+  c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  if(range!=null)c.setRequestProperty("Range",range)
+  headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+  val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
+  c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break;out.write(buf,0,minOf(n,max-out.size()));if(out.size()>=max)break}}
+  return out.toByteArray()
+ }
+ fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
+ fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
+}
+
+/** 平台公开接口：搜索/排行榜/分类/新歌（同落雪思路，播放链接由用户导入音源解析） */
+object MusicApi{
+ // 网易云榜单 id：热歌/新歌/飙升/原创
+ val charts=listOf("热歌榜" to "3778678","新歌榜" to "3779629","飙升榜" to "19723756","原创榜" to "2884035")
+ fun search(keyword:String):List<Song>{
+  val out=mutableListOf<Song>()
+  runCatching{ // 酷狗
+   val j=JSONObject(Net.get("https://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
+   val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray()
+   for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
+    out+=Song(o.optString("hash"),o.optString("songname"),o.optString("singername"),o.optString("album_name"),"kg",o.optInt("duration"),
+     "","128k,320k,flac","")}
+  }
+  runCatching{ // 网易云
+   val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=0&limit=30",
+    mapOf("Referer" to "https://music.163.com")))
+   val arr=j.optJSONObject("result")?.optJSONArray("songs")?:JSONArray()
+   for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
+    out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
+     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
+  }
+  runCatching{ // QQ
+   val j=JSONObject(Net.get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=30&w=${Net.enc(keyword)}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0",
+    mapOf("Referer" to "https://y.qq.com")))
+   val arr=j.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")?:JSONArray()
+   for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val singer=o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:""
+    val mid=o.optString("mid");if(mid.isEmpty())continue
+    out+=Song(mid,o.optString("name"),singer,o.optJSONObject("album")?.optString("name")?:"","tx",o.optInt("interval"),
+     "https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optJSONObject("album")?.optString("mid")}.jpg","128k,320k,flac",
+     JSONObject().put("songmid",mid).put("strMediaMid",o.optJSONObject("file")?.optString("media_mid")?:"").toString())}
+  }
+  return out.distinctBy{it.name+"|"+it.singer}.take(60)
+ }
+ fun chart(id:String):List<Song>{
+  val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com")))
+  val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
+  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
+   out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
+    o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
+  return out
+ }
+ fun lyric(song:Song):String{
+  runCatching{
+   if(song.source=="wy"){val j=JSONObject(Net.get("https://music.163.com/api/song/lyric?id=${song.id}&lv=1&kv=1&tv=-1",mapOf("Referer" to "https://music.163.com")))
+    val t=j.optJSONObject("lrc")?.optString("lyric")?:"";if(t.isNotBlank())return t}
+  }
+  return ""
+ }
+}
+
+object Store{
+ private fun prefs(c:Context)=c.getSharedPreferences("wmusic",Context.MODE_PRIVATE)
+ private fun getList(c:Context,k:String):MutableList<Song>{
+  val s=prefs(c).getString(k,"[]")?:"[]";val a=JSONArray(s);val out=mutableListOf<Song>()
+  for(i in 0 until a.length())out+=Song.from(a.getJSONObject(i));return out}
+ private fun putList(c:Context,k:String,l:List<Song>){val a=JSONArray();l.forEach{a.put(it.toJson())};prefs(c).edit().putString(k,a.toString()).apply()}
+ fun fav(c:Context)=getList(c,"fav");fun setFav(c:Context,l:List<Song>)=putList(c,"fav",l)
+ fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
+ fun heard(c:Context)=getList(c,"heard");fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
+ fun history(c:Context):MutableList<String>{val a=JSONArray(prefs(c).getString("hist","[]"));return MutableList(a.length()){a.optString(it)}}
+ fun addHistory(c:Context,q:String){val l=history(c);l.remove(q);l.add(0,q);val a=JSONArray();l.take(20).forEach{a.put(it)};prefs(c).edit().putString("hist",a.toString()).apply()}
+ fun clearHistory(c:Context){prefs(c).edit().remove("hist").apply()}
+ fun playlists(c:Context):MutableList<Playlist>{
+  val a=JSONArray(prefs(c).getString("pl","[]"));val out=mutableListOf<Playlist>()
+  for(i in 0 until a.length()){val o=a.getJSONObject(i);val sa=o.optJSONArray("songs")?:JSONArray()
+   out+=Playlist(o.optString("name"),MutableList(sa.length()){Song.from(sa.getJSONObject(it))})}
+  return out}
+ fun setPlaylists(c:Context,l:List<Playlist>){val a=JSONArray();l.forEach{p->val sa=JSONArray();p.songs.forEach{sa.put(it.toJson())};a.put(JSONObject().put("name",p.name).put("songs",sa))}
+  prefs(c).edit().putString("pl",a.toString()).apply()}
+ fun getStr(c:Context,k:String,d:String="")=prefs(c).getString(k,d)?:d
+ fun putStr(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).apply()}
+ fun downloadFile(c:Context,s:Song):File{val d=File(c.filesDir,"music");d.mkdirs();return File(d,s.key.replace(":","_")+".audio")}
+}
