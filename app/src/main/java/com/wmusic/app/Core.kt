@@ -56,7 +56,7 @@ object MusicApi{
  fun search(keyword:String):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 酷狗
-   val j=JSONObject(Net.get("https://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
+   val j=JSONObject(Net.get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
    val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
     out+=Song(o.optString("hash"),o.optString("songname"),o.optString("singername"),o.optString("album_name"),"kg",o.optInt("duration"),
