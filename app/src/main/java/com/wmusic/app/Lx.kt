@@ -263,7 +263,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      val deadline=System.currentTimeMillis()+25000
      while(System.currentTimeMillis()<deadline){
       val r=runCatching{context.executeStringScript("globalThis.__lxResult||''","poll.js")}.getOrDefault("")
-      if(!r.isNullOrEmpty()){status="解析成功：${src.name}";return r}
+      if(!r.isNullOrEmpty()){
+       // 桌面实测：长青返回的 wy 链接探活 522 死链，若直接采纳会播不了。
+       // musicUrl 先探活，死链不采纳，自动换下一个已导入音源。
+       if(action=="musicUrl"){val u=extractUrl(r);val code=if(u.startsWith("http"))Net.probe(u) else -1
+        if(!(code in 200..399||code==403)){lastErr="链接失效($code)";errs+="${src.name}: 链接失效($code)，换下一个源";break}}
+       status="解析成功：${src.name}";return r}
       val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
       if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
       deliver(context)
