@@ -17,7 +17,7 @@ data class Song(val id:String,val name:String,val singer:String,val album:String
 data class Playlist(val name:String,val songs:MutableList<Song>)
 
 object Net{
- fun get(url:String,headers:Map<String,String>=emptyMap(),timeout:Int=12000):String{
+ fun get(url:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
   c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
@@ -25,7 +25,7 @@ object Net{
   val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
   return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
  }
- fun post(url:String,body:String,headers:Map<String,String>=emptyMap()):String{
+ fun post(url:String,body:String,headers:Map<String,String> =emptyMap()):String{
   val c=URL(url).openConnection() as HttpURLConnection
   c.requestMethod="POST";c.doOutput=true;c.connectTimeout=12000;c.readTimeout=12000
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
@@ -35,7 +35,7 @@ object Net{
   val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
   return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
  }
- fun bytes(url:String,headers:Map<String,String>=emptyMap(),max:Int=Int.MAX_VALUE,range:String?=null):ByteArray{
+ fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=Int.MAX_VALUE,range:String?=null):ByteArray{
   val c=URL(url).openConnection() as HttpURLConnection
   c.connectTimeout=12000;c.readTimeout=30000;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
