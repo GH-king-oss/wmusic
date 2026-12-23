@@ -95,8 +95,9 @@ object MusicApi{
    val j=JSONObject(Net.get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
    val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
+    // 酷狗搜索接口没有 imgurl 字段（2026-12-24 实测），封面靠 album_id 查专辑接口，id 存 raw
     out+=Song(o.optString("hash"),o.optString("songname"),o.optString("singername"),o.optString("album_name"),"kg",o.optInt("duration"),
-     o.optString("imgurl").replace("{size}","240"),"128k,320k,flac","")}
+     o.optString("imgurl").replace("{size}","400"),"128k,320k,flac",o.optString("album_id"))}
   }
   runCatching{ // 网易云
    val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=0&limit=30",
@@ -112,8 +113,9 @@ object MusicApi{
    val arr=j.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val singer=o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:""
     val mid=o.optString("mid");if(mid.isEmpty())continue
+    val albMid=o.optJSONObject("album")?.optString("mid")?:""
     out+=Song(mid,o.optString("name"),singer,o.optJSONObject("album")?.optString("name")?:"","tx",o.optInt("interval"),
-     "https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optJSONObject("album")?.optString("mid")}.jpg","128k,320k,flac",
+     if(albMid.isEmpty())"" else "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albMid.jpg","128k,320k,flac",
      JSONObject().put("songmid",mid).put("strMediaMid",o.optJSONObject("file")?.optString("media_mid")?:"").toString())}
   }
   return out.distinctBy{it.name+"|"+it.singer}.take(60)
@@ -195,7 +197,7 @@ object MusicApi{
   for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
    val mid=o.optString("songmid");if(mid.isEmpty())continue
    out+=Song(mid,o.optString("songname"),o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:"",o.optString("albumname"),"tx",
-    o.optInt("interval"),"https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optString("albummid")}.jpg","128k,320k,flac",
+    o.optInt("interval"),if(o.optString("albummid").isEmpty())"" else "https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optString("albummid")}.jpg","128k,320k,flac",
     JSONObject().put("songmid",mid).put("strMediaMid",o.optString("strMediaMid")).put("albumMid",o.optString("albummid")).toString())}
   return out}
  private fun chartKg(id:String):List<Song>{
@@ -238,6 +240,31 @@ object MusicApi{
    "tx"->lyricTx(runCatching{JSONObject(song.raw).optString("songmid")}.getOrDefault("").ifEmpty{song.id})
    else->""}}.getOrDefault("")
  private fun cleanName(n:String)=n.replace(Regex("[（(\\[【].*?[）)\\]】]"),"").trim()
+ // 封面补图（2026-12-24 实测根因）：酷狗搜索无 imgurl、酷我榜单无封面字段，
+ // 播放页只能显示占位粒子。顺序：已有封面→酷狗专辑接口(album_id)→跨源同名同歌手匹配。
+ fun validCover(u:String)=u.startsWith("http")&&!u.contains("M000.jpg")&&!u.contains("{size}")
+ fun cover(song:Song):String{
+  if(validCover(song.cover))return song.cover
+  if(song.source=="kg"&&song.raw.isNotEmpty()&&song.raw.all{it.isDigit()}){
+   val u=runCatching{JSONObject(Net.get(
+    "http://mobilecdn.kugou.com/api/v3/album/info?albumid=${song.raw}",timeout=8000))
+    .optJSONObject("data")?.optString("imgurl")?.replace("{size}","400")?:""}.getOrDefault("")
+   if(validCover(u))return u}
+  val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
+  for(q in queries){
+   val cands=runCatching{search(q)}.getOrDefault(emptyList())
+    .filter{it.name==song.name||cleanName(it.name)==cleanName(song.name)}
+    .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
+   // 酷狗候选封面为空但带 album_id，递归走专辑接口（只一层，候选已带封面或 album_id）
+   for(alt in cands){if(validCover(alt.cover))return alt.cover
+    if(alt.source=="kg"&&alt.raw.isNotEmpty()&&alt.raw.all{it.isDigit()}){
+     val u=runCatching{JSONObject(Net.get(
+      "http://mobilecdn.kugou.com/api/v3/album/info?albumid=${alt.raw}",timeout=8000))
+      .optJSONObject("data")?.optString("imgurl")?.replace("{size}","400")?:""}.getOrDefault("")
+     if(validCover(u))return u}}
+  }
+  return ""
+ }
  fun lyric(song:Song):String{
   val direct=lyricDirect(song);if(direct.isNotBlank())return direct
   // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
