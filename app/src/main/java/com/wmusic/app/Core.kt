@@ -127,7 +127,10 @@ object MusicApi{
   return out
  }
  fun chartBy(source:String,id:String):List<Song>=when(source){
-  "tx"->chartTx(id);"kg"->chartKg(id);"kw"->chartKw(id);else->chart(id)}
+  "tx"->chartTx(id)
+  "kg"->chartKg(id)
+  "kw"->chartKw(id)
+  else->chart(id)}
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
