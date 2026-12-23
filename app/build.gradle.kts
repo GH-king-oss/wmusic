@@ -36,4 +36,4 @@ dependencies {
 // 定稿图标：配置期解码 icon.b64 成 PNG 资源
 val iconOut = file("src/main/res/drawable-nodpi/app_icon_png.png")
 iconOut.parentFile.mkdirs()
-iconOut.writeBytes(java.util.Base64.getDecoder().decode(file("icon.b64").readText().trim()))
+java.nio.file.Files.write(iconOut.toPath(), java.util.Base64.getMimeDecoder().decode(file("icon.b64").readText()))
