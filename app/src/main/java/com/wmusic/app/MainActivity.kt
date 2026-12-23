@@ -230,7 +230,7 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
     Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "",color=Color.LightGray,fontSize=13.sp)
     Spacer(Modifier.width(10.dp))
     Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp,Gold,CircleShape),contentAlignment=Alignment.Center){
-     Text("▶",color=Gold,fontSize=16.sp,fontWeight=FontWeight.Bold)}}}}
+     Text("▶",color=Gold,fontSize=16.sp,fontWeight=FontWeight.Bold)}}}
   item{Spacer(Modifier.height(20.dp))}
  }
 }
@@ -654,18 +654,67 @@ fun parseLyric(raw:String):List<LyricLine>{
    confirmButton={Button(onClick={showQueue=false}){Text("关闭")}})
  }
  if(showFx){
-  AlertDialog(onDismissRequest={showFx=false},title={Text("音效切换 · 殿堂级")},
+  // 音效管理定稿：黑金殿堂，全景主卡+精选2x2+耳机适配3卡+立即应用
+  AlertDialog(onDismissRequest={showFx=false},
+   containerColor=Color(0xFF0A0812),
+   title={Column{
+    Text("SOUND EFFECT",color=Color(0xFFB89A55),fontSize=11.sp)
+    Text("音效切换",color=Color(0xFFE8D9B0),fontSize=34.sp,fontWeight=FontWeight.Bold)
+    Text("选择你的专属听音空间",color=Color.LightGray,fontSize=14.sp)}},
    text={Column(Modifier.verticalScroll(rememberScrollState())){
-    Effect.values().forEach{e->Row(Modifier.fillMaxWidth().clickable{Player.applyEffect(e)}.padding(vertical=10.dp),
-     verticalAlignment=Alignment.CenterVertically){
-     RadioButton(selected=Player.effect==e,onClick={Player.applyEffect(e)})
-     Text(e.label,fontSize=19.sp,fontWeight=if(e==Effect.PANORAMA_51)FontWeight.Bold else FontWeight.Normal)}}
-    Divider(Modifier.padding(vertical=10.dp))
-    Text("耳机模式（可不勾选，外放关）",fontWeight=FontWeight.Bold,fontSize=17.sp)
-    Headphone.values().forEach{h->Row(Modifier.fillMaxWidth().clickable{Player.applyHeadphone(h)}.padding(vertical=8.dp),
-     verticalAlignment=Alignment.CenterVertically){
-     RadioButton(selected=Player.headphone==h,onClick={Player.applyHeadphone(h)});Text(h.label,fontSize=17.sp)}}}},
-   confirmButton={Button(onClick={showFx=false}){Text("完成")}})
+    // 全景环绕主卡
+    Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(20.dp))
+     .border(if(Player.effect==Effect.PANORAMA_51)2.dp else 1.dp,Gold,RoundedCornerShape(20.dp))
+     .clickable{Player.applyEffect(Effect.PANORAMA_51)}){
+     Image(painterResource(R.drawable.fx_panorama),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+     Column(Modifier.padding(16.dp)){
+      Text("全景环绕",color=Color(0xFFE8D9B0),fontSize=28.sp,fontWeight=FontWeight.Bold)
+      Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)),RoundedCornerShape(14.dp))
+       .padding(horizontal=12.dp,vertical=4.dp)){Text("主音效",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.Bold)}
+      Spacer(Modifier.height(6.dp))
+      Text("360° 空间声场 立体沉浸 影院级体验",color=Color.White,fontSize=12.sp)}
+     if(Player.effect==Effect.PANORAMA_51)Text("✓",color=Gold,fontSize=24.sp,fontWeight=FontWeight.Bold,
+      modifier=Modifier.align(Alignment.TopEnd).padding(12.dp))}
+    Spacer(Modifier.height(14.dp))
+    Row{Text("精选音效",color=Color(0xFFE8D9B0),fontSize=17.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+     Text("原声",color=if(Player.effect==Effect.NONE)Gold else Color.Gray,fontSize=14.sp,
+      modifier=Modifier.clickable{Player.applyEffect(Effect.NONE)})}
+    Spacer(Modifier.height(8.dp))
+    listOf(listOf(Triple(Effect.VOCAL,R.drawable.fx_vocal,"人声清晰 细节真实"),Triple(Effect.BASS,R.drawable.fx_bass,"震撼低频 深沉有力")),
+     listOf(Triple(Effect.HIFI,R.drawable.fx_hifi,"高保真音质 原汁原味"),Triple(Effect.LIVE,R.drawable.fx_live,"身临其境 仿佛在现场"))).forEach{row->
+     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      row.forEach{(e,img,sub)->val sel=Player.effect==e
+       Box(Modifier.weight(1f).height(118.dp).clip(RoundedCornerShape(18.dp))
+        .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.18f),RoundedCornerShape(18.dp))
+        .clickable{Player.applyEffect(e)}){
+        Image(painterResource(img),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.78f)))))
+        Column(Modifier.align(Alignment.BottomStart).padding(12.dp)){
+         Text(e.label,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+         Text(sub,color=Color.LightGray,fontSize=11.sp)}
+        Text(if(sel)"●" else "○",color=Gold,fontSize=16.sp,modifier=Modifier.align(Alignment.BottomEnd).padding(10.dp))}}}
+     Spacer(Modifier.height(10.dp))}
+    Row{Text("🎧 耳机适配",color=Color(0xFFE8D9B0),fontSize=17.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+     Text("不勾选（外放）",color=if(Player.headphone==Headphone.NONE)Gold else Color.Gray,fontSize=13.sp,
+      modifier=Modifier.clickable{Player.applyHeadphone(Headphone.NONE)})}
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     listOf(Triple(Headphone.AKG,R.drawable.hp_akg,"AKG K240 MKII"),Triple(Headphone.SONY,R.drawable.hp_sony,"Sony XM5"),
+      Triple(Headphone.AIRPODS,R.drawable.hp_airpods,"AirPods Pro")).forEach{(h,img,label)->val sel=Player.headphone==h
+      Box(Modifier.weight(1f).height(128.dp).clip(RoundedCornerShape(18.dp))
+       .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.18f),RoundedCornerShape(18.dp))
+       .clickable{Player.applyHeadphone(h)}){
+       Image(painterResource(img),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+       Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.82f)))))
+       Column(Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
+        Text(label,color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold)
+        Text(if(sel)"✓" else "○",color=Gold,fontSize=14.sp)}}}}
+    Spacer(Modifier.height(12.dp))
+    Text("当前效果：${Player.effect.label} · ${Player.headphone.label}",color=Color.LightGray,fontSize=13.sp)
+   }},
+   confirmButton={Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)),RoundedCornerShape(28.dp))
+     .clickable{showFx=false}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
+     Text("立即应用  ›",color=Color.Black,fontSize=18.sp,fontWeight=FontWeight.Bold)}})
  }
  if(showAdd&&song!=null){
   var lists by remember{mutableStateOf<List<Playlist>>(Store.playlists(ctx))}
