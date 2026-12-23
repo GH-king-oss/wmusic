@@ -61,9 +61,12 @@ object LxEngine{
        opt.has("form")&&opt.opt("form") is JSONObject->{val fo=opt.optJSONObject("form");val sb=StringBuilder();val it=fo.keys()
         while(it.hasNext()){val k=it.next();if(sb.isNotEmpty())sb.append('&');sb.append(Net.enc(k)).append('=').append(Net.enc(fo.optString(k)))};sb.toString()}
        else->opt.optString("body","")}
-     val text=if(method=="post")Net.post(url,body,headers) else Net.get(url,headers)
-     val parsed=runCatching{JSONObject(text)}.getOrNull()
-     JSONObject().put("statusCode",200).put("body",parsed?:text).put("raw",text).toString()}
+     val timeout=opt.optInt("timeout",10000).coerceIn(3000,10000)
+     val resp=Net.request(url,method,body,headers,timeout)
+     val parsed=runCatching{JSONObject(resp.text)}.getOrNull()
+       ?:runCatching{JSONArray(resp.text)}.getOrNull()
+     val hm=JSONObject();resp.headers.forEach{(k,v)->hm.put(k,v)}
+     JSONObject().put("statusCode",resp.code).put("headers",hm).put("body",parsed?:resp.text).put("raw",resp.text).toString()}
     "md5"->JSONObject().put("v",Net.md5(o.optString("s"))).toString()
     "aes"->{
      val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
@@ -131,7 +134,7 @@ globalThis.lx={
  request:function(url,options,callback){ if(typeof options==='function'){callback=options;options={}}
    try{var r=__host({op:'http',url:url,options:options||{}});
      if(r.error)callback(new Error(r.error),null,null);
-     else callback(null,{statusCode:r.statusCode,headers:{},body:r.body},r.body);
+     else callback(null,{statusCode:r.statusCode,headers:r.headers||{},body:r.body},r.body);
    }catch(e){callback(e,null,null)}
    return function(){} },
  utils:{
@@ -156,8 +159,10 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  var info=JSON.parse(infoJson);
  var p;
  try{p=globalThis.__lxHandler({action:action,source:source,info:{musicInfo:info,type:quality}})}catch(e){globalThis.__lxError=String(e&&e.message||e);return}
- if(p&&typeof p.then==='function'){p.then(function(r){globalThis.__lxResult=(typeof r==='string')?r:JSON.stringify(r)},
+ if(p&&typeof p.then==='function'){p.then(function(r){if(r===undefined||r===null||r==='')globalThis.__lxError='音源无返回（可能不支持该平台或音质）';
+   else globalThis.__lxResult=(typeof r==='string')?r:JSON.stringify(r)},
    function(e){globalThis.__lxError=String(e&&e.message||e)})}
+ else if(p===undefined||p===null||p==='')globalThis.__lxError='音源无返回（可能不支持该平台或音质）';
  else globalThis.__lxResult=(typeof p==='string')?p:JSON.stringify(p);
 };
 """
@@ -182,7 +187,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   synchronized(lock){
    val list=sources(c).filter{it.enabled}
    if(list.isEmpty())throw IllegalStateException("请先在「我的-音源导入」导入落雪音源")
-   var lastErr="音源解析失败"
+   var lastErr="音源解析失败";val errs=mutableListOf<String>()
    for(src in list){
     try{
      val context=ensure(c,src)
@@ -191,37 +196,59 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       put("img",song.cover);put("source",song.source)
       when(song.source){
        "wy"->put("songmid",song.id.toLongOrNull()?:song.id)
-       "tx"->{val r=runCatching{JSONObject(song.raw)}.getOrNull();put("songmid",r?.optString("songmid")?:song.id);put("strMediaMid",r?.optString("strMediaMid")?:"");put("albumMid","")}
+       "tx"->{val r=runCatching{JSONObject(song.raw)}.getOrNull();put("songmid",r?.optString("songmid")?:song.id);put("strMediaMid",r?.optString("strMediaMid")?:"");put("albumMid",r?.optString("albumMid")?:"")}
        "kg"->put("hash",song.id)
+       "mg"->{put("songmid",song.id);put("copyrightId",song.id)}
        else->put("songmid",song.id)}
-      val types=JSONArray();song.qualities.split(",").forEach{q->types.put(JSONObject().put("type",q.trim()).put("size",""))}
-      put("types",types);put("_types",JSONObject())
+      val types=JSONArray();val _types=JSONObject()
+      song.qualities.split(",").forEach{q->val t=q.trim();val e=JSONObject().put("type",t).put("size","")
+       if(song.source=="kg")e.put("hash",song.id);types.put(e);_types.put(t,e)}
+      put("types",types);put("_types",_types)
      }
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
      context.executeVoidScript(call,"call.js")
      // 等待 Promise 微任务/定时器完成
-     val deadline=System.currentTimeMillis()+20000
+     val deadline=System.currentTimeMillis()+12000
      while(System.currentTimeMillis()<deadline){
       val r=runCatching{context.executeStringScript("globalThis.__lxResult||''","poll.js")}.getOrDefault("")
       if(!r.isNullOrEmpty()){status="解析成功：${src.name}";return r}
       val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
-      if(!e.isNullOrEmpty()){lastErr=e;break}
+      if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
       Thread.sleep(120)
       runCatching{context.executeVoidScript("","tick.js")}
      }
-     lastErr="音源超时：${src.name}"
-    }catch(e:Exception){lastErr=e.message?:"音源异常";loadedFile=null}
+     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时12秒（接口无响应或已失效）"}
+    }catch(e:Exception){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";loadedFile=null}
    }
-   throw IllegalStateException(lastErr)
+   throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
   }
  }
- fun resolveUrl(c:Context,song:Song,quality:String="320k"):String{
-  val r=call(c,"musicUrl",song,quality)
+ private fun extractUrl(r:String):String{
   if(r.startsWith("http"))return r
   val o=runCatching{JSONObject(r)}.getOrNull()
-  val u=o?.optString("url")?:""
-  if(u.startsWith("http"))return u
-  throw IllegalStateException("音源未返回播放链接")}
+  return o?.optString("url")?:""}
+ fun resolveUrl(c:Context,song:Song,quality:String="320k"):String{
+  val errs=mutableListOf<String>()
+  // 本平台：请求音质 -> 128k 兜底；链接探活，死链（404/5xx）换下一个
+  for(q in listOf(quality,"128k").distinct()){
+   try{val u=extractUrl(call(c,"musicUrl",song,q))
+    if(u.startsWith("http")){val code=Net.probe(u)
+     if(code in 200..399||code==403)return u
+     errs+="${song.source}/$q 链接失效($code)"}
+    else errs+="${song.source}/$q 未返回链接"
+   }catch(e:Exception){errs+=e.message?:"解析失败"}
+  }
+  // 跨平台兜底：同名同歌手换平台再解析（最多2个）
+  val alts=runCatching{MusicApi.search(song.name+" "+song.singer)}.getOrDefault(emptyList())
+   .filter{it.source!=song.source&&it.name==song.name}.distinctBy{it.source}.take(2)
+  for(alt in alts){
+   try{val u=extractUrl(call(c,"musicUrl",alt,"128k"))
+    if(u.startsWith("http")){val code=Net.probe(u)
+     if(code in 200..399||code==403){status="跨平台解析成功：${alt.source}";return u}
+     errs+="${alt.source} 链接失效($code)"}
+   }catch(e:Exception){errs+=e.message?:"解析失败"}
+  }
+  throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
  fun lyric(c:Context,song:Song):String{
   val r=runCatching{call(c,"lyric",song,"128k")}.getOrDefault("")
   if(r.contains("["))return r

@@ -25,9 +25,9 @@ object Net{
   val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
   return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
  }
- fun post(url:String,body:String,headers:Map<String,String> =emptyMap()):String{
+ fun post(url:String,body:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
-  c.requestMethod="POST";c.doOutput=true;c.connectTimeout=12000;c.readTimeout=12000
+  c.requestMethod="POST";c.doOutput=true;c.connectTimeout=timeout;c.readTimeout=timeout
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
@@ -45,6 +45,26 @@ object Net{
   c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break;out.write(buf,0,minOf(n,max-out.size()));if(out.size()>=max)break}}
   return out.toByteArray()
  }
+ data class Resp(val code:Int,val text:String,val headers:Map<String,String>)
+ fun request(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int):Resp{
+  val c=URL(url).openConnection() as HttpURLConnection
+  c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
+  c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  headers.forEach{(k,v)->runCatching{c.setRequestProperty(k,v)}}
+  if(method=="post"){c.requestMethod="POST";c.doOutput=true
+   if(headers.keys.none{it.equals("Content-Type",true)})c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
+   c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}}
+  val code=c.responseCode
+  val ins=if(code in 200..299)c.inputStream else c.errorStream
+  val text=ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+  val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
+  return Resp(code,text,hm)}
+ fun probe(url:String):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1
+  return try{val c=URL(url).openConnection() as HttpURLConnection
+   c.connectTimeout=6000;c.readTimeout=6000;c.instanceFollowRedirects=true
+   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+   c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode;runCatching{c.inputStream?.close()};code
+  }catch(e:Exception){-1}}
  fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
 }
