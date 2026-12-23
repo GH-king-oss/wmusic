@@ -123,6 +123,13 @@ object LxEngine{
  }
 
  private val prelude="""
+// 部分聚合音源（如豆包定制）直接调用 console.log/info 等；QuickJS 无 console，
+// 0.3.6 去掉 ConsolePlugin 后脚本初始化即 ReferenceError。提供空实现，日志直接丢弃。
+globalThis.console={log:function(){},info:function(){},warn:function(){},error:function(){},
+ debug:function(){},trace:function(){},dir:function(){},table:function(){},count:function(){},
+ countReset:function(){},time:function(){},timeEnd:function(){},timeLog:function(){},
+ group:function(){},groupCollapsed:function(){},groupEnd:function(){},clear:function(){},
+ assert:function(){},profile:function(){},profileEnd:function(){}};
 globalThis.__lxHandler=null;globalThis.__lxResult='';globalThis.__lxError='';globalThis.__lxInfo='';
 globalThis.__lxCbs={};globalThis.__lxSeq=0;globalThis.__lxTimers={};globalThis.__lxTimerSeq=0;
 globalThis.setTimeout=function(fn,ms){var id=++globalThis.__lxTimerSeq;var args=[].slice.call(arguments,2);
