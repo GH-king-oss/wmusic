@@ -12,8 +12,8 @@ android {
         applicationId = "com.wmusic.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 312
-        versionName = "0.3.12"
+        versionCode = 313
+        versionName = "0.3.13"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {

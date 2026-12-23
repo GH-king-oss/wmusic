@@ -33,6 +33,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlin.math.*
@@ -102,10 +105,12 @@ class MainActivity:ComponentActivity(){
   .border(if(isCur)1.dp else 0.dp,if(isCur)Pink else Color.Transparent,RoundedCornerShape(20.dp))
   .clickable{onClick()}.padding(14.dp),verticalAlignment=Alignment.CenterVertically){
   if(index>=0)Text("${index+1}",color=if(index<3)Gold else Cyan,fontSize=18.sp,fontWeight=FontWeight.Bold,modifier=Modifier.width(36.dp))
+  CoverImage(song.cover,Modifier.size(54.dp).clip(RoundedCornerShape(12.dp)))
+  Spacer(Modifier.width(12.dp))
   Column(Modifier.weight(1f)){
    Text(song.name,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-   Text("${song.singer} · ${song.album}",color=Color.LightGray,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-  Text(srcLabel(song.source),color=Cyan,fontSize=12.sp)
+   Text(song.singer,color=Color(0xFFB9A8FF),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+   Text("↓ ${if(song.duration>0)fmt(song.duration*1000L) else "--:--"}  ◇ ${srcLabel(song.source)}",color=Color.Gray,fontSize=12.sp)}
   Spacer(Modifier.width(8.dp))
   Box(Modifier.size(42.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Pink,Cyan))),contentAlignment=Alignment.Center){
    Text(if(isCur&&Player.playing)"❚❚" else "▶",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}
@@ -114,12 +119,29 @@ class MainActivity:ComponentActivity(){
 }
 fun srcLabel(s:String)=when(s){"wy"->"网易";"tx"->"QQ";"kg"->"酷狗";"kw"->"酷我";"mg"->"咪咕";else->s}
 fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%60)}
+val coverCache=mutableMapOf<String,androidx.compose.ui.graphics.ImageBitmap>()
+@Composable fun CoverImage(url:String,modifier:Modifier){
+ var bmp by remember(url){mutableStateOf(coverCache[url])}
+ LaunchedEffect(url){if(url.isNotEmpty()&&bmp==null){
+  bmp=withContext(Dispatchers.IO){runCatching{
+   val b=Net.bytes(url,max=600_000)
+   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size)?.asImageBitmap()
+    ?.also{synchronized(coverCache){if(coverCache.size>120)coverCache.clear();coverCache[url]=it}}
+  }.getOrNull()}}}
+ Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
+  if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+  else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
+@Composable fun Starfield(){
+ Canvas(Modifier.fillMaxSize()){for(i in 0 until 220){
+  val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
+  drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
 
 @Composable fun HomePage(openSearch:()->Unit,openChart:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
  var mode by remember{mutableStateOf("默认")}
  var newSongs by remember{mutableStateOf<List<Song>>(emptyList())}
  var loading by remember{mutableStateOf(false)}
+ var showAllCat by remember{mutableStateOf(false)}
  LaunchedEffect(Unit){loading=true
   newSongs=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3779629").take(20)}.getOrDefault(emptyList())};loading=false}
  fun playCategory(cat:String){loading=true;scope.launch{
@@ -146,7 +168,7 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
     Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().height(170.dp),contentScale=ContentScale.Crop)
     Row(Modifier.padding(start=20.dp,end=16.dp,top=18.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
-     Text("万律归宗",color=Gold,fontSize=44.sp,fontWeight=FontWeight.Bold)
+     Text("万律归宗",fontSize=46.sp,fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Color(0xFFFFE9B0),Gold,Color(0xFFB87A1E)))))
      Text("因你而聚，为律而归",color=Color(0xFFE8D9B0),fontSize=15.sp)}
     Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF3A2A00),Color(0xFF1A1200))),RoundedCornerShape(28.dp))
      .border(1.dp,Gold,RoundedCornerShape(28.dp)).clickable{openChart()}.padding(horizontal=16.dp,vertical=10.dp)){
@@ -180,20 +202,30 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
       Image(painterResource(when(m){"默认"->R.drawable.mode_default;"熟悉"->R.drawable.mode_familiar;else->R.drawable.mode_fresh}),
        null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
       Box(Modifier.fillMaxSize().background(Color.Black.copy(.25f)))
+      if(sel)Box(Modifier.align(Alignment.TopStart).padding(10.dp).background(Color(0xFFFFD98A),RoundedCornerShape(12.dp))
+        .padding(horizontal=8.dp,vertical=2.dp)){Text("当前",color=Color.Black,fontSize=11.sp,fontWeight=FontWeight.Bold)}
+      Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp).clip(CircleShape)
+        .border(1.dp,Color.White.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
+       Text(if(sel)"✓" else "",color=Gold,fontSize=15.sp,fontWeight=FontWeight.Bold)}
       Column(Modifier.padding(14.dp)){
-       Text(if(sel)"● 当前" else "○",color=if(sel)Gold else Color.White.copy(.6f),fontSize=12.sp,fontWeight=FontWeight.Bold)
-       Spacer(Modifier.height(8.dp))
+       Spacer(Modifier.height(16.dp))
+       Text(when(m){"熟悉"->"♡";"新鲜"->"🌱";else->""},color=Color.White,fontSize=20.sp)
        Text(m+"模式",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
-       Text(sub,color=Color.White.copy(.85f),fontSize=12.sp)
-       Spacer(Modifier.height(6.dp));Text(if(sel)"▶" else "♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}}}
+       Text(sub,color=Color.White.copy(.85f),fontSize=12.sp,maxLines=2)}
+      Row(Modifier.align(Alignment.BottomStart).padding(14.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),
+       verticalAlignment=Alignment.Bottom){listOf(8,14,20,11).forEach{h->
+        Box(Modifier.width(4.dp).height(h.dp).background(Color.White.copy(.85f),RoundedCornerShape(2.dp)))}}
+      if(sel)Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp).clip(CircleShape)
+        .border(2.dp,Color(0xFFFFD98A),CircleShape).background(Gold.copy(.35f),CircleShape),
+        contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}
    Spacer(Modifier.height(20.dp))}
   // 分歌：两列大卡
   item{Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
     Text("分歌",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
     Text(" ●",color=Pink,fontSize=16.sp,modifier=Modifier.weight(1f))
-    Text("全部 ›",color=Color.LightGray,fontSize=14.sp)}
+    Text(if(showAllCat)"收起 ›" else "全部 ›",color=Color.LightGray,fontSize=14.sp,modifier=Modifier.clickable{showAllCat=!showAllCat})}
    Spacer(Modifier.height(12.dp))}
-  itemsIndexed(Categories.chunked(2)){ri,row->
+  itemsIndexed((if(showAllCat)Categories else Categories.take(4)).chunked(2)){ri,row->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
     row.forEachIndexed{ci,c->
      Box(Modifier.weight(1f).height(118.dp).clip(RoundedCornerShape(24.dp))
@@ -203,11 +235,18 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
       val catImg=when(c){"甜美女声"->R.drawable.cat_sweet;"DJ"->R.drawable.cat_dj;"浪漫情歌"->R.drawable.cat_love;"深夜EMO"->R.drawable.cat_night;else->0}
       if(catImg!=0){Image(painterResource(catImg),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.72f)))))}
+      Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(34.dp).clip(CircleShape)
+        .background(Color.Black.copy(.35f),CircleShape).border(1.dp,Color.White.copy(.5f),CircleShape),
+        contentAlignment=Alignment.Center){
+       Text(when(c){"DJ"->"▥";"浪漫情歌"->"♡";"深夜EMO"->"☾";"甜美女声"->"𝄜";else->"♪"},color=Color.White,fontSize=16.sp)}
       Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.Bottom){
-       Text("♪",color=Gold,fontSize=18.sp)
        Text(c,color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
-       Row{Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=12.sp,modifier=Modifier.weight(1f));Text("›",color=Gold,fontSize=16.sp)}}}}
-    if(row.size==1)Spacer(Modifier.weight(1f))}}
+       Row(verticalAlignment=Alignment.CenterVertically){
+        Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=12.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
+        Box(Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(.4f),CircleShape)
+         .border(1.dp,Color.White.copy(.4f),CircleShape),contentAlignment=Alignment.Center){
+         Text("›",color=Color.White,fontSize=15.sp)}}}}}
+    }}
   // 新歌速递
   item{Spacer(Modifier.height(14.dp))
    Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
@@ -219,8 +258,7 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp).background(Color(0xCC14102A),RoundedCornerShape(18.dp))
     .clickable{Player.playList(ctx,newSongs,i);goPlay()}.padding(horizontal=14.dp,vertical=12.dp),
     verticalAlignment=Alignment.CenterVertically){
-    Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(catGrad[i%catGrad.size])),
-     contentAlignment=Alignment.Center){Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}
+CoverImage(s.cover,Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
     Spacer(Modifier.width(12.dp))
     Column(Modifier.weight(1f)){
      Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -312,9 +350,7 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
     .padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     Text("${i+1}",color=if(i<3)Gold else Color.White,fontSize=if(i<3)26.sp else 22.sp,
      fontWeight=FontWeight.Bold,modifier=Modifier.width(44.dp))
-    Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
-     .background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),
-     contentAlignment=Alignment.Center){Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}
+CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
     Spacer(Modifier.width(12.dp))
     Column(Modifier.weight(1f)){
      Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
@@ -347,28 +383,30 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   val t=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
   if(!t.isNullOrBlank())doSearch(t)}
+ Box{Starfield()
  LazyColumn{
   // 热门搜索最顶部，与搜索框拉开距离
   item{Row(Modifier.padding(start=20.dp,end=20.dp,top=16.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("热门搜索",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-    Text("换一批",color=Cyan,fontSize=16.sp,modifier=Modifier.clickable{hot=hot.shuffled()})}
+    Text("🔥 热门搜索",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Text("换一批 ⟳",color=Color(0xFFB9A8FF),fontSize=16.sp,modifier=Modifier.clickable{hot=hot.shuffled()})}
    Spacer(Modifier.height(12.dp))}
-  items(hot.chunked(2)){row->Row(Modifier.padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-   row.forEach{s->val idx=hot.indexOf(s)
-    Row(Modifier.weight(1f).background(Card,RoundedCornerShape(16.dp)).clickable{doSearch(s.name)}.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-     Text("${idx+1}",color=if(idx<3)Pink else Cyan,fontWeight=FontWeight.Bold,fontSize=16.sp);Spacer(Modifier.width(8.dp))
-     Text(s.name,color=Color.White,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}
-   if(row.size==1)Spacer(Modifier.weight(1f))}}
+  items((0 until 5).toList()){ri->Row(Modifier.padding(horizontal=16.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+   listOf(ri,ri+5).forEach{idx->val s=hot.getOrNull(idx)
+    if(s==null){Spacer(Modifier.weight(1f));return@forEach}
+    Row(Modifier.weight(1f).clickable{doSearch(s.name)}.padding(horizontal=6.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+     Text("${idx+1}",color=if(idx==0)Color(0xFFFF3B5C) else if(idx==1)Color(0xFFFF7A3B) else if(idx<5)Pink else Color(0xFF8A7DFF),fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.width(28.dp))
+     Text(s.name+(if(idx==0)" 🔥" else if(idx==1)" ▲热" else ""),color=Color.White,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}
+   }}
   item{Spacer(Modifier.height(36.dp)) // 拉开距离
    Row(Modifier.padding(horizontal=16.dp).fillMaxWidth()
-    .background(Card,RoundedCornerShape(30.dp)).border(2.dp,Pink,RoundedCornerShape(30.dp)).padding(horizontal=8.dp,vertical=4.dp),
+    .background(Brush.linearGradient(listOf(Color(0xFF1A0E4E),Color(0xFF3A0E4E))),RoundedCornerShape(30.dp)).border(2.dp,Brush.linearGradient(listOf(Cyan,Pink)),RoundedCornerShape(30.dp)).padding(horizontal=8.dp,vertical=4.dp),
     verticalAlignment=Alignment.CenterVertically){
     Text("🔍",fontSize=20.sp)
     TextField(value=query,onValueChange={query=it},modifier=Modifier.weight(1f).focusRequester(focus),
      placeholder={Text("搜索歌曲、歌手、专辑",color=Color.Gray)},singleLine=true,
      colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,
       focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
-    Text("🎤",fontSize=22.sp,modifier=Modifier.clickable{
+    Text("🎤",fontSize=20.sp,modifier=Modifier.clip(CircleShape).background(Pink.copy(.85f),CircleShape).padding(8.dp).clickable{
      runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}})
@@ -376,24 +414,24 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
     Box(Modifier.background(Brush.linearGradient(listOf(Pink,Color(0xFF8A4DFF))),RoundedCornerShape(22.dp))
      .clickable{doSearch(query)}.padding(horizontal=20.dp,vertical=10.dp)){
      Text("搜索",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}
-   Spacer(Modifier.height(22.dp))}
+   Spacer(Modifier.height(16.dp))}
   item{Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("搜索历史",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Text("◷ 搜索历史",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
     Text("🗑",fontSize=18.sp,modifier=Modifier.clickable{Store.clearHistory(ctx);history=emptyList()})}
    Spacer(Modifier.height(10.dp))
    FlowRowChips(history){doSearch(it)}
    Spacer(Modifier.height(18.dp))}
   if(searched){
-   item{Text(if(loading)"搜索中…" else "歌曲结果 · 共 ${results.size} 首",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.padding(horizontal=20.dp,vertical=8.dp))}
+   item{Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}}
    items(results){s->SongRow(s){Player.playList(ctx,results,results.indexOf(s));goPlay()}}
   }
   item{Spacer(Modifier.height(24.dp))}
- }
+ }}
 }
 @Composable fun FlowRowChips(items:List<String>,onClick:(String)->Unit){
  Column(Modifier.padding(horizontal=16.dp)){
   items.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(vertical=4.dp)){
-   row.forEach{h->Box(Modifier.background(Card,RoundedCornerShape(18.dp)).clickable{onClick(h)}.padding(horizontal=16.dp,vertical=8.dp)){
+   row.forEach{h->Box(Modifier.background(Color(0xFF1A1440),RoundedCornerShape(18.dp)).border(1.dp,Color(0xFF6A5ACD),RoundedCornerShape(18.dp)).clickable{onClick(h)}.padding(horizontal=16.dp,vertical=8.dp)){
     Text(h,color=Color.LightGray,fontSize=15.sp)}}}}}}
 
 @Composable fun LibraryPage(isDownload:Boolean,showToast:(String)->Unit,goPlay:()->Unit){
@@ -524,8 +562,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.12"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.12\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.13"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.13\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -589,14 +627,27 @@ fun parseLyric(raw:String):List<LyricLine>{
     if(!dragSwitched&&drag<-110){dragSwitched=true;Player.next()}
     else if(!dragSwitched&&drag>110){dragSwitched=true;Player.prev()}})},
   horizontalAlignment=Alignment.CenterHorizontally){
-  Spacer(Modifier.height(14.dp))
-  Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(36.dp))
+  Spacer(Modifier.height(10.dp))
+  Box(Modifier.background(Color(0xFF171233),RoundedCornerShape(20.dp)).border(1.dp,Color.White.copy(.25f),RoundedCornerShape(20.dp))
+   .padding(horizontal=18.dp,vertical=6.dp)){Text("··· 正在播放",color=Color.White,fontSize=14.sp)}
+  Spacer(Modifier.height(12.dp))
+  Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(36.dp))
    .background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg))),contentAlignment=Alignment.Center){
+   if(song!=null&&song.cover.isNotEmpty())CoverImage(song.cover,Modifier.fillMaxSize())
    Particles(Player.playing)
-   Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)}
+   if(song==null||song.cover.isEmpty())Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)
+   Row(Modifier.align(Alignment.BottomCenter).padding(bottom=10.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),
+    verticalAlignment=Alignment.Bottom){(0 until 36).forEach{i->
+     val h=if(Player.playing)8+((i*37)%26) else 6
+     Box(Modifier.width(4.dp).height(h.dp).background(if(i<18)Cyan else Pink,RoundedCornerShape(2.dp)))}}}
   Spacer(Modifier.height(14.dp))
-  Text(song?.name?:"还没播放",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-  Text(song?.singer?:"去主页选分类，或搜索歌曲",color=Cyan,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+  Text(song?.name?:"还没播放",color=Color.White,fontSize=30.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
+  Text(song?.let{"${it.singer}  |  ${it.album.ifEmpty{srcLabel(it.source)}}" }?:"去主页选分类，或搜索歌曲",color=Cyan,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+  if(song!=null)Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(top=8.dp)){
+   Box(Modifier.border(1.dp,Cyan,RoundedCornerShape(16.dp)).padding(horizontal=12.dp,vertical=4.dp)){
+    Text(if(song.qualities.contains("flac"))"Hi-Res 𝄜" else "标准音质",color=Cyan,fontSize=13.sp,fontWeight=FontWeight.Bold)}
+   Box(Modifier.border(1.dp,Pink,RoundedCornerShape(16.dp)).padding(horizontal=12.dp,vertical=4.dp)){
+    Text("✦ ${Player.effect.label}",color=Pink,fontSize=13.sp,fontWeight=FontWeight.Bold)}}
   if(Player.loading)Text("加载中…",color=Gold,fontSize=15.sp)
   if(Player.error.isNotEmpty())Text(Player.error,color=Color(0xFFFF7A7A),fontSize=15.sp)
   // 歌词区（拉宽）+ 右下角收藏/下载
@@ -607,8 +658,8 @@ fun parseLyric(raw:String):List<LyricLine>{
    else LazyColumn(state=listState,userScrollEnabled=false,modifier=Modifier.fillMaxSize().padding(end=64.dp),
     horizontalAlignment=Alignment.CenterHorizontally){
     itemsIndexed(lines){i,l->Text(l.text,
-     color=if(i==curLine)Pink else Color.LightGray,
-     fontSize=if(i==curLine)21.sp else 17.sp,
+     color=if(i==curLine)Color.White else Color(0xFF9A8ACD),
+     fontSize=if(i==curLine)23.sp else 17.sp,
      fontWeight=if(i==curLine)FontWeight.Bold else FontWeight.Normal,
      modifier=Modifier.padding(vertical=6.dp))}}
    Column(Modifier.align(Alignment.BottomEnd),horizontalAlignment=Alignment.CenterHorizontally,

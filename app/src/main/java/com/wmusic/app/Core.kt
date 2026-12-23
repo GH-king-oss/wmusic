@@ -96,7 +96,7 @@ object MusicApi{
    val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
     out+=Song(o.optString("hash"),o.optString("songname"),o.optString("singername"),o.optString("album_name"),"kg",o.optInt("duration"),
-     "","128k,320k,flac","")}
+     o.optString("imgurl").replace("{size}","240"),"128k,320k,flac","")}
   }
   runCatching{ // 网易云
    val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=0&limit=30",
