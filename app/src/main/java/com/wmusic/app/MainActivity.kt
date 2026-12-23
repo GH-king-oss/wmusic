@@ -81,19 +81,77 @@ class MainActivity:ComponentActivity(){
  }
 }
 
+@Composable fun NavGlyph(t:Tab,color:Color,filled:Boolean){
+ Canvas(Modifier.size(27.dp)){
+  val w=size.width;val h=size.height;val sw=w*0.085f
+  val stroke=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round,join=StrokeJoin.Round)
+  when(t){
+   Tab.HOME->{
+    val path=Path().apply{
+     moveTo(w*0.50f,h*0.10f);lineTo(w*0.88f,h*0.43f);lineTo(w*0.78f,h*0.43f)
+     lineTo(w*0.78f,h*0.88f);lineTo(w*0.60f,h*0.88f);lineTo(w*0.60f,h*0.62f)
+     lineTo(w*0.40f,h*0.62f);lineTo(w*0.40f,h*0.88f);lineTo(w*0.22f,h*0.88f)
+     lineTo(w*0.22f,h*0.43f);lineTo(w*0.12f,h*0.43f);close()}
+    if(filled)drawPath(path,color) else drawPath(path,color,style=stroke)}
+   Tab.DOWNLOAD->{
+    drawLine(color,Offset(w*0.50f,h*0.10f),Offset(w*0.50f,h*0.62f),sw,StrokeCap.Round)
+    drawLine(color,Offset(w*0.28f,h*0.42f),Offset(w*0.50f,h*0.64f),sw,StrokeCap.Round)
+    drawLine(color,Offset(w*0.72f,h*0.42f),Offset(w*0.50f,h*0.64f),sw,StrokeCap.Round)
+    drawLine(color,Offset(w*0.16f,h*0.82f),Offset(w*0.84f,h*0.82f),sw,StrokeCap.Round)}
+   Tab.FAV->{
+    val path=Path().apply{
+     moveTo(w*0.50f,h*0.86f)
+     cubicTo(w*0.12f,h*0.62f,w*0.08f,h*0.38f,w*0.24f,h*0.22f)
+     cubicTo(w*0.36f,h*0.10f,w*0.50f,h*0.18f,w*0.50f,h*0.30f)
+     cubicTo(w*0.50f,h*0.18f,w*0.64f,h*0.10f,w*0.76f,h*0.22f)
+     cubicTo(w*0.92f,h*0.38f,w*0.88f,h*0.62f,w*0.50f,h*0.86f);close()}
+    if(filled)drawPath(path,color) else drawPath(path,color,style=stroke)}
+   Tab.MINE->{
+    drawCircle(color,w*0.17f,Offset(w*0.50f,h*0.30f),style=if(filled)androidx.compose.ui.graphics.drawscope.Fill else stroke)
+    val path=Path().apply{
+     moveTo(w*0.14f,h*0.90f)
+     cubicTo(w*0.18f,h*0.66f,w*0.34f,h*0.56f,w*0.50f,h*0.56f)
+     cubicTo(w*0.66f,h*0.56f,w*0.82f,h*0.66f,w*0.86f,h*0.90f);close()}
+    if(filled)drawPath(path,color) else drawPath(path,color,style=stroke)}
+   Tab.PLAY->{}
+  }
+ }
+}
+
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
- Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp,8.dp)
-  .background(Color(0xCC12082E),RoundedCornerShape(32.dp)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(32.dp)).padding(vertical=10.dp),
-  horizontalArrangement=Arrangement.SpaceEvenly){
-  Tab.values().forEach{t->val sel=t==cur
-   val sc by animateFloatAsState(if(sel)1.38f else 1f,tween(260),label="sel")
-   val glow by animateFloatAsState(if(sel)0.9f else 0f,tween(260),label="glow")
-   Column(Modifier.scale(sc)
-    .background(Brush.radialGradient(listOf(Pink.copy(glow),Cyan.copy(glow*.4f),Color.Transparent)),RoundedCornerShape(28.dp))
-    .border(if(sel)1.dp else 0.dp,if(sel)Pink else Color.Transparent,RoundedCornerShape(28.dp))
-    .clickable{on(t)}.padding(horizontal=10.dp,vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally){
-    Text(t.icon,color=if(sel)Pink else Color(0xFF9DB8FF),fontSize=if(t==Tab.PLAY)30.sp else 24.sp,fontWeight=FontWeight.Bold)
-    Text(t.label,color=if(sel)Color.White else Color.Gray,fontSize=14.sp)}}}
+ // 定稿底栏：全宽深棕黑栏、金色顶线、中央凸起金环播放键；选中金色+圆点
+ Box(Modifier.fillMaxWidth().height(88.dp).navigationBarsPadding()){
+  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(70.dp)
+   .background(Brush.verticalGradient(listOf(Color(0xFF21180F),Color(0xFF0D0A07)))))
+  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(70.dp).padding(bottom=69.dp)
+   .background(Brush.horizontalGradient(listOf(Color.Transparent,Color(0xFF9A7434),Gold,Color(0xFF9A7434),Color.Transparent))))
+  Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(70.dp).padding(horizontal=8.dp),
+   verticalAlignment=Alignment.CenterVertically){
+   Tab.values().forEach{t->val sel=t==cur
+    if(t==Tab.PLAY){
+     Box(Modifier.weight(1f).fillMaxHeight(),contentAlignment=Alignment.BottomCenter){
+      Text(t.label,color=if(sel)Gold else Color(0xFFB8AA96),fontSize=12.sp,modifier=Modifier.padding(bottom=5.dp))
+      if(sel)Box(Modifier.padding(bottom=1.dp).size(4.dp).background(Gold,CircleShape))}
+    }else{
+     Column(Modifier.weight(1f).fillMaxHeight().clickable{on(t)}.padding(top=9.dp),
+      horizontalAlignment=Alignment.CenterHorizontally){
+      NavGlyph(t,if(sel)Gold else Color(0xFFB8AA96),sel)
+      Text(t.label,color=if(sel)Gold else Color(0xFFB8AA96),fontSize=12.sp,lineHeight=14.sp)
+      Box(Modifier.size(4.dp).background(if(sel)Gold else Color.Transparent,CircleShape))}}}
+  }
+  val playSel=cur==Tab.PLAY
+  Box(Modifier.align(Alignment.TopCenter).size(62.dp).clip(CircleShape)
+   .background(Brush.radialGradient(listOf(Color(0xFF3A2A12),Color(0xFF120D07))),CircleShape)
+   .border(2.dp,Brush.linearGradient(listOf(Color(0xFFFFE3A3),Gold,Color(0xFF9A6420))),CircleShape)
+   .clickable{on(Tab.PLAY)},contentAlignment=Alignment.Center){
+   Box(Modifier.size(52.dp).border(1.dp,Gold.copy(.55f),CircleShape),contentAlignment=Alignment.Center){
+    Canvas(Modifier.size(28.dp)){
+     val path=Path().apply{
+      moveTo(size.width*0.34f,size.height*0.22f)
+      lineTo(size.width*0.78f,size.height*0.50f)
+      lineTo(size.width*0.34f,size.height*0.78f);close()}
+     drawPath(path,if(playSel)Color(0xFFFFE3A3) else Gold)}}}
+ }
 }
 
 @Composable fun Title(t:String,s:String=""){Column(Modifier.padding(20.dp,14.dp)){
@@ -149,14 +207,21 @@ val coverUrlCache=mutableMapOf<String,String>()
   val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
   drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
 
-@Composable fun SearchGlyph(){Canvas(Modifier.size(20.dp)){
- drawCircle(Color.White,7.5f,Offset(size.width*0.42f,size.height*0.42f),style=androidx.compose.ui.graphics.drawscope.Stroke(2.2f))
- drawLine(Color.White,Offset(size.width*0.62f,size.height*0.62f),Offset(size.width*0.88f,size.height*0.88f),2.6f,androidx.compose.ui.graphics.StrokeCap.Round)}}
-@Composable fun MicGlyph(){Canvas(Modifier.size(20.dp)){
- val w=size.width;val h=size.height
- drawRoundRect(Color.White,Offset(w*0.38f,h*0.08f),androidx.compose.ui.geometry.Size(w*0.24f,h*0.44f),androidx.compose.ui.geometry.CornerRadius(w*0.12f,w*0.12f))
- drawArc(Color.White,0f,180f,false,Offset(w*0.22f,h*0.30f),androidx.compose.ui.geometry.Size(w*0.56f,h*0.44f),style=androidx.compose.ui.graphics.drawscope.Stroke(2.2f))
- drawLine(Color.White,Offset(w*0.5f,h*0.74f),Offset(w*0.5f,h*0.92f),2.2f,androidx.compose.ui.graphics.StrokeCap.Round)}}
+@Composable fun SearchGlyph(){Canvas(Modifier.size(21.dp)){
+ val w=size.width;val h=size.height;val sw=w*0.09f
+ drawCircle(Color.White,w*0.33f,Offset(w*0.42f,h*0.42f),
+  style=androidx.compose.ui.graphics.drawscope.Stroke(sw))
+ drawLine(Color.White,Offset(w*0.66f,h*0.66f),Offset(w*0.90f,h*0.90f),sw*1.15f,StrokeCap.Round)}}
+@Composable fun MicGlyph(){Canvas(Modifier.size(21.dp)){
+ val w=size.width;val h=size.height;val sw=w*0.09f
+ val stroke=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round)
+ // 定稿麦克风：白色描边胶囊 + U 形托架 + 竖杆底座
+ drawRoundRect(Color.White,Offset(w*0.36f,h*0.06f),androidx.compose.ui.geometry.Size(w*0.28f,h*0.50f),
+  androidx.compose.ui.geometry.CornerRadius(w*0.14f,w*0.14f),style=stroke)
+ drawArc(Color.White,15f,150f,false,Offset(w*0.20f,h*0.28f),
+  androidx.compose.ui.geometry.Size(w*0.60f,h*0.52f),style=stroke)
+ drawLine(Color.White,Offset(w*0.50f,h*0.80f),Offset(w*0.50f,h*0.92f),sw,StrokeCap.Round)
+ drawLine(Color.White,Offset(w*0.34f,h*0.94f),Offset(w*0.66f,h*0.94f),sw,StrokeCap.Round)}}
 @Composable fun HomePage(openSearch:()->Unit,openChart:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
  var mode by remember{mutableStateOf("默认")}
@@ -187,13 +252,12 @@ val coverUrlCache=mutableMapOf<String,String>()
  LazyColumn(Modifier.background(Color(0xFF030202))){
   // 定稿头图整幅裁入：金色书法万律归宗+副标题+排行榜胶囊，胶囊区透明点击
   item{Box(Modifier.fillMaxWidth()){
-    // 素材原生比例 1152/238 满幅显示，不拉伸不裁切（旧 1152/300 纵向拉伸 16%）
-    Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().aspectRatio(1152f/238f),contentScale=ContentScale.Crop)
-    Box(Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.34f).fillMaxHeight().clickable{openChart()})}
-   Spacer(Modifier.height(6.dp))
-   // 搜索栏：定稿深色胶囊，放大镜+分隔线+麦克风+金色搜索
-   Row(Modifier.padding(horizontal=12.dp).fillMaxWidth().height(42.dp)
-    .background(Color(0xE60A0A12),RoundedCornerShape(21.dp))
+    // 定稿头图满宽：1152/348 整幅（含搜索栏后星云背景），不拉伸不裁切，搜索栏叠在定稿位置
+    Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().aspectRatio(1152f/348f),contentScale=ContentScale.Crop)
+    Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.34f).fillMaxHeight(0.62f).clickable{openChart()})
+   // 搜索栏：定稿深色胶囊，叠在头图星云上（定稿位置），放大镜+分隔线+麦克风+金色搜索
+   Row(Modifier.align(Alignment.BottomCenter).padding(horizontal=12.dp).padding(bottom=8.dp).fillMaxWidth().height(42.dp)
+    .background(Color(0xFF0A0A12),RoundedCornerShape(21.dp))
     .border(1.dp,Color(0xFF8A743F),RoundedCornerShape(21.dp)).clickable{openSearch()}
     .padding(start=18.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
     SearchGlyph();Spacer(Modifier.width(9.dp))
@@ -201,7 +265,7 @@ val coverUrlCache=mutableMapOf<String,String>()
     Box(Modifier.width(1.dp).height(20.dp).background(Color.White.copy(.35f)))
     Box(Modifier.padding(horizontal=12.dp)){MicGlyph()}
     Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFFFE3A3),Color(0xFFE8B45A))),RoundedCornerShape(24.dp))
-     .padding(horizontal=18.dp,vertical=7.dp)){Text("搜索",color=Color(0xFF3A2800),fontSize=14.sp,fontWeight=FontWeight.Bold)}}
+     .padding(horizontal=18.dp,vertical=7.dp)){Text("搜索",color=Color(0xFF3A2800),fontSize=14.sp,fontWeight=FontWeight.Bold)}}}
    Spacer(Modifier.height(12.dp))}
   // 听歌模式：三卡整幅定稿素材，选中金框
   item{Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
