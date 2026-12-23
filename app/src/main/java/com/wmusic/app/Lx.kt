@@ -1,10 +1,10 @@
 package com.wmusic.app
 import android.content.Context
 import android.util.Base64
-import com.quickjs.JSArray
-import com.quickjs.JSContext
-import com.quickjs.JSObject
-import com.quickjs.QuickJS
+import com.hippo.quickjs.android.JSContext
+import com.hippo.quickjs.android.JSRuntime
+import com.hippo.quickjs.android.JSString
+import com.hippo.quickjs.android.QuickJS
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -18,7 +18,7 @@ data class LxSource(val name:String,val author:String,val version:String,val fil
 
 /** 落雪 LX 自定义源兼容：QuickJS 沙箱，只暴露 lx API 与受控网络代理，无文件/系统访问。 */
 object LxEngine{
- private var runtime:QuickJS?=null
+ private var runtime:JSRuntime?=null
  private var ctx:JSContext?=null
  private var loadedFile:String?=null
  @Volatile var status:String="未导入音源"
@@ -36,6 +36,13 @@ object LxEngine{
   catch(e:java.util.concurrent.ExecutionException){throw e.cause?:e}
   catch(e:java.util.concurrent.TimeoutException){throw IllegalStateException("音源引擎超时")}}
  private fun closeCtx(){runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null;loadedFile=null;httpResults.clear()}
+ // 根因（0.3.7 真机卡 lx invoke handler）：旧库 taoweiji quickjs 从不调用 JS_ExecutePendingJob，
+ // Promise/async 的微任务只入队不执行，handler 第一个 await 后永远不返回；桌面 Node 自动推进所以测不出。
+ // 换 seven332 库后，每次 eval/回投/定时器后必须主动 pump 微任务队列。
+ private fun pump(context:JSContext){var n=0;while(n++<10000&&runCatching{context.executePendingJob()}.getOrDefault(false)){}}
+ private fun evalVoid(context:JSContext,script:String,file:String){context.evaluate(script,file);pump(context)}
+ private fun evalString(context:JSContext,script:String):String{
+  val r=runCatching{context.evaluate(script,"poll.js",String::class.java)}.getOrNull();pump(context);return r?:""}
 
  fun sources(c:Context):MutableList<LxSource>{
   val a=JSONArray(Store.getStr(c,"lx_sources","[]"));val out=mutableListOf<LxSource>()
@@ -207,14 +214,14 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private fun ensure(c:Context,src:LxSource):JSContext{
   if(ctx!=null&&loadedFile==src.file)return ctx!!
   closeCtx();Stage.log(c,"lx ensure ${src.name}")
-  val rt=QuickJS.createRuntime();val context=rt.createContext()
-  context.registerJavaMethod(object:com.quickjs.JavaCallback{
-   override fun invoke(receiver:JSObject,args:JSArray):Any?{
-    val s=runCatching{args.getString(0)}.getOrDefault("{}");return hostCall(s)}},"__hostCall")
-  context.executeVoidScript(prelude,"lx-prelude.js")
+  val rt=QuickJS.Builder().build().createJSRuntime();val context=rt.createJSContext()
+  context.globalObject.setProperty("__hostCall",context.createJSFunction{_,args->
+   val s=runCatching{args[0].cast(JSString::class.java).string}.getOrDefault("{}")
+   context.createJSString(hostCall(s))})
+  evalVoid(context,prelude,"lx-prelude.js")
   val script=File(File(c.filesDir,"lx"),src.file).readText()
   Stage.log(c,"lx exec script ${script.length}")
-  context.executeVoidScript(script,src.file)
+  evalVoid(context,script,src.file)
   Stage.log(c,"lx script ok")
   runtime=rt;ctx=context;loadedFile=src.file
   // 给脚本初始化的异步请求/定时器一点时间（最多1.5秒，不阻塞太久）
@@ -222,8 +229,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   while(System.currentTimeMillis()<until){
    var any=false
    if(httpResults.isNotEmpty())any=true;deliver(context)
-   runCatching{context.executeVoidScript("__lxTick()","tick.js")}
-   val has=runCatching{context.executeStringScript("globalThis.__lxHandler?'1':''","poll.js")}.getOrDefault("")
+   runCatching{evalVoid(context,"__lxTick()","tick.js")}
+   val has=evalString(context,"globalThis.__lxHandler?'1':''")
    if(!has.isNullOrEmpty()&&httpResults.isEmpty())break
    Thread.sleep(50)}
   status="音源已加载：${src.name}"
@@ -232,7 +239,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private fun deliver(context:JSContext){
   while(true){val h=httpResults.poll()?:break
    val payload=if(h.second.length>2_500_000)JSONObject().put("error","response too large").toString() else h.second
-   runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(payload)})","deliver.js")}}}
+   runCatching{evalVoid(context,"__lxDeliver(${h.first},${JSONObject.quote(payload)})","deliver.js")}}}
  private fun call(c:Context,action:String,song:Song,quality:String):String=onJs{callInner(c,action,song,quality)}
  private fun callInner(c:Context,action:String,song:Song,quality:String):String{
   synchronized(lock){
@@ -258,22 +265,21 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       put("types",types);put("_types",_types)
      }
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
-     Stage.log(c,"lx invoke handler");context.executeVoidScript(call,"call.js")
+     Stage.log(c,"lx invoke handler");evalVoid(context,call,"call.js");Stage.log(c,"lx handler invoked, pumping")
      // 等待 Promise 微任务/定时器完成
      val deadline=System.currentTimeMillis()+25000
      while(System.currentTimeMillis()<deadline){
-      val r=runCatching{context.executeStringScript("globalThis.__lxResult||''","poll.js")}.getOrDefault("")
+      deliver(context);runCatching{evalVoid(context,"__lxTick()","tick.js")};pump(context)
+      val r=evalString(context,"globalThis.__lxResult||''")
       if(!r.isNullOrEmpty()){
        // 桌面实测：长青返回的 wy 链接探活 522 死链，若直接采纳会播不了。
        // musicUrl 先探活，死链不采纳，自动换下一个已导入音源。
        if(action=="musicUrl"){val u=extractUrl(r);val code=if(u.startsWith("http"))Net.probe(u) else -1
         if(!(code in 200..399||code==403)){lastErr="链接失效($code)";errs+="${src.name}: 链接失效($code)，换下一个源";break}}
        status="解析成功：${src.name}";return r}
-      val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
+      val e=evalString(context,"globalThis.__lxError||''")
       if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
-      deliver(context)
-      runCatching{context.executeVoidScript("__lxTick()","tick.js")}
-      Thread.sleep(50)
+      Thread.sleep(30)
      }
      if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时25秒（接口无响应或已失效）"}
     }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx()}
