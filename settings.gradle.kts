@@ -32,6 +32,6 @@ try {
     val loggingManager = internal.services.get(org.gradle.internal.logging.LoggingManagerInternal::class.java)
     loggingManager.addOutputEventListener { event ->
         val msg = event.toString()
-        if (msg.contains("e:") || msg.contains("error")) println("error: CAPTURE " + msg.take(500))
+        if (msg.contains("e: file")) println("error: CAPTURE " + msg.take(500))
     }
 } catch (e: Exception) { println("error: listener setup " + e.message) }
