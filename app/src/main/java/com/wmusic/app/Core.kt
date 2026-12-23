@@ -16,6 +16,15 @@ data class Song(val id:String,val name:String,val singer:String,val album:String
 }
 data class Playlist(val name:String,val songs:MutableList<Song>)
 
+/** 阶段面包屑：native 闪退无 crash.log 时，关于页看最后一步定位。同步落盘。 */
+object Stage{
+ @Synchronized fun log(c:Context,msg:String){runCatching{
+  val f=File(c.filesDir,"stage.log");val old=if(f.exists())f.readText().takeLast(3000) else ""
+  f.writeText(old+java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date())+" "+msg+"\n")}}
+ fun tail(c:Context,n:Int=6):String=runCatching{
+  File(c.filesDir,"stage.log").readLines().takeLast(n).joinToString("\n")}.getOrDefault("")
+}
+
 object Net{
  fun get(url:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
@@ -56,7 +65,8 @@ object Net{
    c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}}
   val code=c.responseCode
   val ins=if(code in 200..299)c.inputStream else c.errorStream
-  val text=ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+  val text=ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
+   while(sb.length<=2_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""
   val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
   return Resp(code,text,hm)}
  fun probe(url:String):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1

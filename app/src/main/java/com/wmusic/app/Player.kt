@@ -9,12 +9,11 @@ import android.os.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import java.io.File
-import `is`.xyz.mpv.BaseMPVView
 
 enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场")}
 enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
 
-/** 播放内核：先 MediaPlayer 直连兜底（mpv 精简音频内核后续替换同一接口），内存预取下一首。 */
+/** 播放内核：0.3.6 隔离闪退版只用 MediaPlayer 直连，不加载 mpv .so（后续带 Surface 再接回）。 */
 object Player{
  var queue by mutableStateOf<List<Song>>(emptyList())
  var index by mutableIntStateOf(-1)
@@ -28,9 +27,9 @@ object Player{
  var lyricText by mutableStateOf("")
  val current:Song? get()=queue.getOrNull(index)
  private var mp:MediaPlayer?=null
- private var mpvView:BaseMPVView?=null
- @Volatile var usingMpv=false
  var engineName by mutableStateOf("MediaPlayer")
+ private val playGen=java.util.concurrent.atomic.AtomicInteger(0)
+ private var playJob:Job?=null
  private var eq:Equalizer?=null;private var bass:BassBoost?=null;private var virt:Virtualizer?=null
  private var reverb:PresetReverb?=null;private var loud:LoudnessEnhancer?=null
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -48,91 +47,62 @@ object Player{
  fun playList(c:Context,list:List<Song>,start:Int){
   init(c);queue=list;index=start.coerceIn(0,maxOf(0,list.size-1));playCurrent()}
  fun playCurrent(){
-  val song=current?:return;val c=ctx();loading=true;error="";lyricText="";position=0;duration=0;playing=false
-  scope.launch{
+  val song=current?:return;val c=ctx();val gen=playGen.incrementAndGet()
+  playJob?.cancel()
+  loading=true;error="";lyricText="";position=0;duration=0;playing=false
+  Stage.log(c,"tap ${song.source} ${song.name}")
+  playJob=scope.launch{
    try{
     val local=Store.downloadFile(c,song)
     val url=if(local.exists()&&local.length()>10000)local.absolutePath
      else urlCache[song.key]?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{urlCache[song.key]=it}
-    withContext(Dispatchers.Main){startMedia(url,song)}
+    Stage.log(c,"resolved gen=$gen")
+    if(gen!=playGen.get())return@launch
+    withContext(Dispatchers.Main){if(gen==playGen.get())startMedia(url,song,gen)}
     Store.addHeard(c,song)
-    // 歌词：平台优先，音源兜底
-    var ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
-    if(ly.isBlank())ly=runCatching{LxEngine.lyric(c,song)}.getOrDefault("")
-    withContext(Dispatchers.Main){if(current?.key==song.key)lyricText=ly}
-    prefetchNext()
-   }catch(e:Throwable){withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
+    // 歌词只走平台接口：不再用 QuickJS 抢解析队列（隔离重入），音源歌词后续再加
+    val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
+    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}
+    prefetchNext(gen)
+   }catch(e:Throwable){if(gen==playGen.get())withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
   }}
- private fun prefetchNext(){
-  val next=queue.getOrNull(index+1)?:return;val c=ctx()
-  scope.launch{runCatching{
-   if(urlCache[next.key]==null){val u=LxEngine.resolveUrl(c,next,Store.getStr(c,"quality","320k"));urlCache[next.key]=u
-    val head=Net.bytes(u,max=512*1024,range="bytes=0-524287");headCache[next.key]=head;prefetchedHeadBytes=head.size}
-  }}}
- private fun startMedia(url:String,song:Song){
-  // mpv 无 Surface 初始化在部分机型 native 闪退（Java 抓不住），默认 MediaPlayer 直连，mpv 需手动开启
-  if(Store.getStr(ctx(),"use_mpv","0")=="1"&&startMpv(url,song))return
-  try{startMediaPlayer(url,song)}catch(e:Throwable){loading=false;playing=false;error="播放失败：${e.message}"}}
- private fun startMpv(url:String,song:Song):Boolean{
-  return try{
-   releaseFx();runCatching{mp?.release()};mp=null
-   val c=ctx()
-   if(mpvView==null){
-    val v=object:BaseMPVView(c,null){
-     override fun postInitOptions(){}
-     override fun observeProperties(){}
-     override fun initOptions(){
-      mpv.setOptionString("vo","null");mpv.setOptionString("vid","no")
-      mpv.setOptionString("ao","aaudio,audiotrack,opensles")
-      mpv.setOptionString("msg-level","all=fatal");mpv.setOptionString("cache","yes")
-      mpv.setOptionString("cache-secs","20");mpv.setOptionString("demuxer-max-bytes","67108864")
-      mpv.setOptionString("demuxer-lavf-o","extension_picky=0")
-      mpv.setOptionString("demuxer-lavf-probesize","131072");mpv.setOptionString("demuxer-lavf-analyzeduration","0.3")
-      mpv.setOptionString("network-timeout","10");mpv.setOptionString("keep-open","no")
-      mpv.setOptionString("audio-pitch-correction","yes")}}
-    v.initialize(File(c.filesDir,"mpv").apply{mkdirs()}.absolutePath,File(c.cacheDir,"mpv").apply{mkdirs()}.absolutePath)
-    mpvView=v}
-   val v=mpvView!!
-   usingMpv=true;engineName="mpv"
-   runCatching{v.mpv.command("stop")}
-   v.mpv.command("loadfile",url,"replace")
-   v.mpv.setPropertyString("pause","no")
-   applyMpvFx()
-   PlaybackService.start(c);startTicker()
-   // 看门狗：6秒无时长/进度 -> MediaPlayer兜底
-   scope.launch{delay(6000);withContext(Dispatchers.Main){
-    if(usingMpv&&current?.key==song.key&&duration<=0L&&position<=0L){
-     usingMpv=false;engineName="MediaPlayer兜底";runCatching{v.mpv.command("stop")};startMediaPlayer(url,song)}}}
-   true
-  }catch(e:Throwable){usingMpv=false;mpvView=null;engineName="MediaPlayer兜底";false}}
- private fun applyMpvFx(){
-  val v=mpvView?:return;if(!usingMpv)return
-  val g=gains();val freqs=intArrayOf(60,230,910,3600,14000)
-  val eq=freqs.indices.joinToString(","){"equalizer=f=${freqs[it]}:t=o:w=1:g=${g[it]}"}
-  val extra=when(effect){Effect.PANORAMA_51->",extrastereo=m=2.5";Effect.LIVE->",extrastereo=m=1.8,aecho=0.8:0.7:60:0.25";Effect.BASS->",bass=g=6";else->""}
-  runCatching{v.mpv.setPropertyString("af","lavfi=[$eq$extra]")}}
- private fun startMediaPlayer(url:String,song:Song){
-  usingMpv=false;releaseFx();runCatching{mp?.release()}
+ private fun prefetchNext(gen:Int){
+  // 只预取已缓存链接的头部字节，不再预解析下一首，避免占住 QuickJS 单线程堵住用户点歌
+  val next=queue.getOrNull(index+1)?:return;val u=urlCache[next.key]?:return
+  scope.launch{delay(4000);if(gen!=playGen.get())return@launch;runCatching{
+   val head=Net.bytes(u,max=512*1024,range="bytes=0-524287");headCache[next.key]=head;prefetchedHeadBytes=head.size}}}
+ private fun startMedia(url:String,song:Song,gen:Int){
+  Stage.log(ctx(),"startMediaPlayer")
+  try{startMediaPlayer(url,song,gen)}catch(e:Throwable){loading=false;playing=false;error="播放失败：${e.message}"}}
+ private fun releasePlayer(){
+  val old=mp;mp=null
+  if(old!=null)runCatching{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null)}
+  runCatching{old?.stop()};runCatching{old?.reset()};runCatching{old?.release()}}
+ private fun startMediaPlayer(url:String,song:Song,gen:Int){
+  releaseFx();releasePlayer()
   val player=MediaPlayer()
   player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-  player.setDataSource(url)
-  player.setOnPreparedListener{try{loading=false;duration=maxOf(0,it.duration).toLong();it.start();playing=true;applyFx()}catch(e:Throwable){error="起播失败：${e.message}"};runCatching{PlaybackService.refresh(ctx())}}
-  player.setOnCompletionListener{next(auto=true)}
-  player.setOnErrorListener{_,what,extra->loading=false;playing=false;error="播放器错误 $what/$extra";true}
-  mp=player;player.prepareAsync()
-  runCatching{PlaybackService.start(ctx())}
+  if(url.startsWith("http"))player.setDataSource(ctx(),android.net.Uri.parse(url),
+   mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"))
+  else player.setDataSource(url)
+  player.setOnPreparedListener{
+   if(gen!=playGen.get())return@setOnPreparedListener
+   try{loading=false;duration=maxOf(0,it.duration).toLong();it.start();playing=true
+    Stage.log(ctx(),"prepared playing dur=$duration");applyFx()}catch(e:Throwable){error="起播失败：${e.message}"}
+   // 前台服务只在真正起播后启动一次，避免未起播先 startForegroundService 被系统杀（无日志闪退）
+   runCatching{PlaybackService.start(ctx())}}
+  player.setOnCompletionListener{if(gen==playGen.get())next(auto=true)}
+  player.setOnErrorListener{_,what,extra->if(gen==playGen.get()){loading=false;playing=false;error="播放器错误 $what/$extra";Stage.log(ctx(),"mp error $what/$extra")};true}
+  mp=player;Stage.log(ctx(),"prepareAsync");player.prepareAsync()
   startTicker()}
  private var ticker:Job?=null
  private fun startTicker(){ticker?.cancel();ticker=scope.launch{while(true){delay(500)
   withContext(Dispatchers.Main){runCatching{
-   if(usingMpv){val v=mpvView;position=((v?.mpv?.getPropertyString("time-pos")?.toDoubleOrNull()?:0.0)*1000).toLong()
-    duration=((v?.mpv?.getPropertyString("duration")?.toDoubleOrNull()?:0.0)*1000).toLong()
-    playing=v?.mpv?.getPropertyString("pause")=="no";if(duration>0)loading=false
-    if(v?.mpv?.getPropertyString("eof-reached")=="yes"&&duration>0)next(auto=true)}
-   else{position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong();playing=mp?.isPlaying==true}}}}}}
+   position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong()
+   playing=mp?.isPlaying==true}}}}}
  fun toggle(){try{toggleInner()}catch(e:Throwable){error="操作失败：${e.message}"}}
- private fun toggleInner(){if(usingMpv){val v=mpvView?:return;val paused=v.mpv.getPropertyString("pause")=="yes";v.mpv.setPropertyString("pause",if(paused)"no" else "yes");playing=paused}else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}};PlaybackService.refresh(ctx())}
- fun seekTo(ms:Long){if(usingMpv)runCatching{mpvView?.mpv?.command("seek",(ms/1000.0).toString(),"absolute")} else runCatching{mp?.seekTo(ms.toInt())};position=ms}
+ private fun toggleInner(){val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true};PlaybackService.refresh(ctx())}
+ fun seekTo(ms:Long){runCatching{mp?.seekTo(ms.toInt())};position=ms}
  fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
  fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
  fun applyEffect(e:Effect){effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
@@ -155,7 +125,6 @@ object Player{
   return FloatArray(5){(base[it]+hp[it]).coerceIn(-10f,10f)}}
  private fun releaseFx(){listOf(eq,bass,virt,reverb,loud).forEach{runCatching{it?.release()}};eq=null;bass=null;virt=null;reverb=null;loud=null}
  fun applyFx(){
-  if(usingMpv){applyMpvFx();return}
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
   if(effect==Effect.NONE&&headphone==Headphone.NONE){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
   runCatching{
@@ -183,7 +152,7 @@ object Player{
     tmp.writeBytes(Net.bytes(url));tmp.renameTo(f)
     val l=Store.downloads(c);l.removeAll{it.key==song.key};l.add(0,song);Store.setDownloads(c,l)
     withContext(Dispatchers.Main){onDone("已下载 ${song.name}")}}
-   catch(e:Exception){withContext(Dispatchers.Main){onDone("下载失败：${e.message}")}}}}
+   catch(e:Throwable){withContext(Dispatchers.Main){onDone("下载失败：${e.message}")}}}}
 }
 
 class PlaybackService:Service(){
@@ -198,7 +167,9 @@ class PlaybackService:Service(){
     override fun onSkipToNext(){Player.next()};override fun onSkipToPrevious(){Player.prev()}
     override fun onSeekTo(pos:Long){Player.seekTo(pos)}})
    isActive=true}
-  runCatching{if(Build.VERSION.SDK_INT>=29)startForeground(1,buildNotification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(1,buildNotification())}}
+  Stage.log(this,"service onCreate")
+  val ok=runCatching{if(Build.VERSION.SDK_INT>=29)startForeground(1,buildNotification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(1,buildNotification())}.isSuccess
+  Stage.log(this,"startForeground ok=$ok");if(!ok)stopSelf()}
  override fun onStartCommand(i:Intent?,f:Int,id:Int):Int{
   when(i?.action){"toggle"->Player.toggle();"next"->Player.next();"prev"->Player.prev()}
   runCatching{runCatching{if(Build.VERSION.SDK_INT>=29)startForeground(1,buildNotification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(1,buildNotification())}};updateState();return START_STICKY}

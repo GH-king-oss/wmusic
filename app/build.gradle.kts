@@ -12,8 +12,8 @@ android {
         applicationId = "com.wmusic.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.3.5"
+        versionCode = 9
+        versionName = "0.3.6"
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
@@ -32,7 +32,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("io.github.taoweiji.quickjs:quickjs-android:1.4.6")
-    implementation("io.github.abdallahmehiz:mpv-android-lib:0.1.12")
+    // 0.3.6 隔离闪退：暂时不打包/不加载 mpv .so，先保证能播；后续带 Surface 再接回
 }
 
 // 定稿图标：配置期解码 icon.b64 成 PNG 资源

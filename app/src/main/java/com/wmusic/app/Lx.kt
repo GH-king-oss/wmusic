@@ -5,7 +5,6 @@ import com.quickjs.JSArray
 import com.quickjs.JSContext
 import com.quickjs.JSObject
 import com.quickjs.QuickJS
-import com.quickjs.plugin.ConsolePlugin
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -25,7 +24,18 @@ object LxEngine{
  @Volatile var status:String="未导入音源"
  private val lock=Any()
  private val httpResults=java.util.concurrent.ConcurrentLinkedQueue<Pair<Int,String>>()
- @Volatile private var httpSeq=0
+ private val httpSeq=java.util.concurrent.atomic.AtomicInteger(0)
+ // QuickJS 上下文线程亲和：创建/执行/关闭必须同一线程。旧版在 Dispatchers.IO 线程池间迁移，
+ // synchronized 只防并发不防迁移，native 层闪退且无 crash.log。现固定专用单线程（8MB 栈，混淆大脚本）。
+ private val jsExecutor=java.util.concurrent.Executors.newSingleThreadExecutor{r->
+  Thread(null,r,"lx-js",8L*1024*1024).apply{isDaemon=true}}
+ private fun <T> onJs(block:()->T):T{
+  if(Thread.currentThread().name=="lx-js")return block()
+  try{return jsExecutor.submit(java.util.concurrent.Callable{block()})
+   .get(70,java.util.concurrent.TimeUnit.SECONDS)}
+  catch(e:java.util.concurrent.ExecutionException){throw e.cause?:e}
+  catch(e:java.util.concurrent.TimeoutException){throw IllegalStateException("音源引擎超时")}}
+ private fun closeCtx(){runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null;loadedFile=null;httpResults.clear()}
 
  fun sources(c:Context):MutableList<LxSource>{
   val a=JSONArray(Store.getStr(c,"lx_sources","[]"));val out=mutableListOf<LxSource>()
@@ -43,22 +53,23 @@ object LxEngine{
   val f=File(dir,Net.md5(name+script.take(500))+".js");f.writeText(script)
   val src=LxSource(name,meta(script,"author"),meta(script,"version"),f.name,true)
   val l=sources(c);l.removeAll{it.name==name};l.add(0,src);saveSources(c,l)
-  synchronized(lock){loadedFile=null}
+  runCatching{onJs{closeCtx()}}
   status="已导入 $name（$origin）"
   return src}
  fun importOnline(c:Context,url:String):LxSource=importScript(c,Net.get(url.trim(),timeout=20000),"在线")
- fun delete(c:Context,s:LxSource){File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
+ fun delete(c:Context,s:LxSource){runCatching{onJs{if(loadedFile==s.file)closeCtx()}}
+  File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
 
  private fun hostCall(json:String):String{
   // JS -> native 同步代理：http / md5 / aes / random
   return try{
    val o=JSONObject(json);when(o.optString("op")){
     "httpAsync"->{
-     val id=o.optInt("id");val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
+     val id=httpSeq.incrementAndGet();val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
      Thread{val r=try{hostCall(JSONObject().put("op","http").put("url",url).put("options",opt).toString())}
-       catch(e:Exception){JSONObject().put("error",e.message?:"net").toString()}
-      httpResults.add(id to r)}.apply{isDaemon=true}.start()
-     JSONObject().put("ok",true).toString()}
+       catch(e:Throwable){JSONObject().put("error",e.message?:"net").toString()}
+      httpResults.add(id to r)}.apply{isDaemon=true;name="lx-http"}.start()
+     JSONObject().put("ok",true).put("id",id).toString()}
     "http"->{
      val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
      val method=opt.optString("method","get").lowercase()
@@ -152,8 +163,9 @@ globalThis.lx={
  on:function(name,fn){if(name==='request')globalThis.__lxHandler=fn},
  send:function(name,data){if(name==='inited')globalThis.__lxInfo=JSON.stringify(data||{})},
  request:function(url,options,callback){ if(typeof options==='function'){callback=options;options={}}
-   var id=++globalThis.__lxSeq;globalThis.__lxCbs[id]=callback;
-   try{__host({op:'httpAsync',id:id,url:url,options:options||{}})}catch(e){delete globalThis.__lxCbs[id];setTimeout(function(){callback(e,null,null)},0)}
+   var id=0;
+   try{var r=__host({op:'httpAsync',url:url,options:options||{}});id=r.id;globalThis.__lxCbs[id]=callback}
+   catch(e){setTimeout(function(){callback(e,null,null)},0)}
    return function(){delete globalThis.__lxCbs[id]} },
  utils:{
   crypto:{
@@ -187,22 +199,22 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
 
  private fun ensure(c:Context,src:LxSource):JSContext{
   if(ctx!=null&&loadedFile==src.file)return ctx!!
-  runCatching{ctx?.close()};runCatching{runtime?.close()}
+  closeCtx();Stage.log(c,"lx ensure ${src.name}")
   val rt=QuickJS.createRuntime();val context=rt.createContext()
-  runCatching{context.addPlugin(ConsolePlugin())}
   context.registerJavaMethod(object:com.quickjs.JavaCallback{
    override fun invoke(receiver:JSObject,args:JSArray):Any?{
     val s=runCatching{args.getString(0)}.getOrDefault("{}");return hostCall(s)}},"__hostCall")
   context.executeVoidScript(prelude,"lx-prelude.js")
   val script=File(File(c.filesDir,"lx"),src.file).readText()
+  Stage.log(c,"lx exec script ${script.length}")
   context.executeVoidScript(script,src.file)
+  Stage.log(c,"lx script ok")
   runtime=rt;ctx=context;loadedFile=src.file
   // 给脚本初始化的异步请求/定时器一点时间（最多1.5秒，不阻塞太久）
   val until=System.currentTimeMillis()+1500
   while(System.currentTimeMillis()<until){
    var any=false
-   while(true){val h=httpResults.poll()?:break;any=true
-    runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(h.second)})","deliver.js")}}
+   if(httpResults.isNotEmpty())any=true;deliver(context)
    runCatching{context.executeVoidScript("__lxTick()","tick.js")}
    val has=runCatching{context.executeStringScript("globalThis.__lxHandler?'1':''","poll.js")}.getOrDefault("")
    if(!has.isNullOrEmpty()&&httpResults.isEmpty())break
@@ -210,8 +222,14 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   status="音源已加载：${src.name}"
   return context}
 
- private fun call(c:Context,action:String,song:Song,quality:String):String{
+ private fun deliver(context:JSContext){
+  while(true){val h=httpResults.poll()?:break
+   val payload=if(h.second.length>2_500_000)JSONObject().put("error","response too large").toString() else h.second
+   runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(payload)})","deliver.js")}}}
+ private fun call(c:Context,action:String,song:Song,quality:String):String=onJs{callInner(c,action,song,quality)}
+ private fun callInner(c:Context,action:String,song:Song,quality:String):String{
   synchronized(lock){
+   Stage.log(c,"lx call $action ${song.source} ${song.name}")
    val list=sources(c).filter{it.enabled}
    if(list.isEmpty())throw IllegalStateException("请先在「我的-音源导入」导入落雪音源")
    var lastErr="音源解析失败";val errs=mutableListOf<String>()
@@ -233,7 +251,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       put("types",types);put("_types",_types)
      }
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
-     context.executeVoidScript(call,"call.js")
+     Stage.log(c,"lx invoke handler");context.executeVoidScript(call,"call.js")
      // 等待 Promise 微任务/定时器完成
      val deadline=System.currentTimeMillis()+25000
      while(System.currentTimeMillis()<deadline){
@@ -241,13 +259,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       if(!r.isNullOrEmpty()){status="解析成功：${src.name}";return r}
       val e=runCatching{context.executeStringScript("globalThis.__lxError||''","poll.js")}.getOrDefault("")
       if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
-      while(true){val h=httpResults.poll()?:break
-       runCatching{context.executeVoidScript("__lxDeliver(${h.first},${JSONObject.quote(h.second)})","deliver.js")}}
+      deliver(context)
       runCatching{context.executeVoidScript("__lxTick()","tick.js")}
       Thread.sleep(50)
      }
      if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时25秒（接口无响应或已失效）"}
-    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";loadedFile=null;runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null}
+    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx()}
    }
    throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
   }

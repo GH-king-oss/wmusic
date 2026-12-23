@@ -375,7 +375,9 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("下载设置","下载到应用本地，下载页批量删除"){showToast("播放页点下载图标")}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
-   MineRow("关于","万律归宗 0.3.5"+if(crash.isNotEmpty())" · 有崩溃日志" else ""){showToast(if(crash.isEmpty())"万律归宗 0.3.5" else crash.take(300))}}
+   val stage=Stage.tail(ctx,1)
+   MineRow("关于","万律归宗 0.3.6"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.6\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){

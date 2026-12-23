@@ -18,3 +18,5 @@ AKG K240 MKII/Sony XM5/AirPods Pro（可不勾选外放）。
 - 落雪 rsaEncrypt / zlib inflate/deflate 兼容
 
 - 真机反馈：导入有效；排行榜已扩到15个实测榜，后续继续补全各音源榜单。
+
+- 0.3.6 隔离闪退：不打包/不加载 mpv .so；QuickJS 固定专用单线程（防 IO 线程池迁移 native 崩）；点歌代际保护、预取/歌词不抢解析队列；前台服务起播后才启动；关于页显示最后阶段日志。
