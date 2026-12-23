@@ -191,7 +191,6 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   runCatching{ctx?.close()};runCatching{runtime?.close()}
   val rt=QuickJS.createRuntime();val context=rt.createContext()
   runCatching{context.addPlugin(ConsolePlugin())}
-  runCatching{context.addPlugin(SetTimeoutPlugin())}
   context.registerJavaMethod(object:com.quickjs.JavaCallback{
    override fun invoke(receiver:JSObject,args:JSArray):Any?{
     val s=runCatching{args.getString(0)}.getOrDefault("{}");return hostCall(s)}},"__hostCall")
@@ -249,7 +248,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       Thread.sleep(50)
      }
      if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时25秒（接口无响应或已失效）"}
-    }catch(e:Exception){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";loadedFile=null}
+    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";loadedFile=null;runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null}
    }
    throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
   }

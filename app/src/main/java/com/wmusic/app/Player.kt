@@ -30,7 +30,7 @@ object Player{
  private var mp:MediaPlayer?=null
  private var mpvView:BaseMPVView?=null
  @Volatile var usingMpv=false
- var engineName by mutableStateOf("mpv")
+ var engineName by mutableStateOf("MediaPlayer")
  private var eq:Equalizer?=null;private var bass:BassBoost?=null;private var virt:Virtualizer?=null
  private var reverb:PresetReverb?=null;private var loud:LoudnessEnhancer?=null
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -61,7 +61,7 @@ object Player{
     if(ly.isBlank())ly=runCatching{LxEngine.lyric(c,song)}.getOrDefault("")
     withContext(Dispatchers.Main){if(current?.key==song.key)lyricText=ly}
     prefetchNext()
-   }catch(e:Exception){withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
+   }catch(e:Throwable){withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
   }}
  private fun prefetchNext(){
   val next=queue.getOrNull(index+1)?:return;val c=ctx()
@@ -70,8 +70,9 @@ object Player{
     val head=Net.bytes(u,max=512*1024,range="bytes=0-524287");headCache[next.key]=head;prefetchedHeadBytes=head.size}
   }}}
  private fun startMedia(url:String,song:Song){
-  if(startMpv(url,song))return
-  startMediaPlayer(url,song)}
+  // mpv 无 Surface 初始化在部分机型 native 闪退（Java 抓不住），默认 MediaPlayer 直连，mpv 需手动开启
+  if(Store.getStr(ctx(),"use_mpv","0")=="1"&&startMpv(url,song))return
+  try{startMediaPlayer(url,song)}catch(e:Throwable){loading=false;playing=false;error="播放失败：${e.message}"}}
  private fun startMpv(url:String,song:Song):Boolean{
   return try{
    releaseFx();runCatching{mp?.release()};mp=null
@@ -103,7 +104,7 @@ object Player{
     if(usingMpv&&current?.key==song.key&&duration<=0L&&position<=0L){
      usingMpv=false;engineName="MediaPlayer兜底";runCatching{v.mpv.command("stop")};startMediaPlayer(url,song)}}}
    true
-  }catch(e:Exception){usingMpv=false;engineName="MediaPlayer兜底";false}}
+  }catch(e:Throwable){usingMpv=false;mpvView=null;engineName="MediaPlayer兜底";false}}
  private fun applyMpvFx(){
   val v=mpvView?:return;if(!usingMpv)return
   val g=gains();val freqs=intArrayOf(60,230,910,3600,14000)
@@ -129,7 +130,8 @@ object Player{
     playing=v?.mpv?.getPropertyString("pause")=="no";if(duration>0)loading=false
     if(v?.mpv?.getPropertyString("eof-reached")=="yes"&&duration>0)next(auto=true)}
    else{position=mp?.currentPosition?.toLong()?:0L;duration=mp?.duration?.toLong()?:duration;playing=mp?.isPlaying==true}}}}}}
- fun toggle(){if(usingMpv){val v=mpvView?:return;val paused=v.mpv.getPropertyString("pause")=="yes";v.mpv.setPropertyString("pause",if(paused)"no" else "yes");playing=paused}else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}};PlaybackService.refresh(ctx())}
+ fun toggle(){try{toggleInner()}catch(e:Throwable){error="操作失败：${e.message}"}}
+ private fun toggleInner(){if(usingMpv){val v=mpvView?:return;val paused=v.mpv.getPropertyString("pause")=="yes";v.mpv.setPropertyString("pause",if(paused)"no" else "yes");playing=paused}else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}};PlaybackService.refresh(ctx())}
  fun seekTo(ms:Long){if(usingMpv)runCatching{mpvView?.mpv?.command("seek",(ms/1000.0).toString(),"absolute")} else runCatching{mp?.seekTo(ms.toInt())};position=ms}
  fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
  fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
