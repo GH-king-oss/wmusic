@@ -20,6 +20,8 @@ import java.io.File
 
 enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场")}
 enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
+enum class PlayMode(val label:String,val icon:String){
+ SEQUENCE("顺序播放","≡→"),LOOP("列表循环","↻"),SINGLE("单曲循环","↻¹"),SHUFFLE("随机播放","⇄")}
 
 /** 播放内核：ExoPlayer + 自研环绕 DSP（Dsp.kt）优先，失败自动 MediaPlayer+系统音效兜底；不加载 mpv .so。 */
 object Player{
@@ -32,6 +34,8 @@ object Player{
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
  var headphone by mutableStateOf(Headphone.NONE)
+ var mode by mutableStateOf(PlayMode.LOOP)
+ private val shuffleHistory=mutableListOf<Int>()
  var lyricText by mutableStateOf("")
  val current:Song? get()=queue.getOrNull(index)
  private var mp:MediaPlayer?=null
@@ -53,6 +57,7 @@ object Player{
  fun init(c:Context){appCtx=c.applicationContext
   effect=runCatching{Effect.valueOf(Store.getStr(c,"effect","NONE"))}.getOrDefault(Effect.NONE)
   headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE"))}.getOrDefault(Headphone.NONE)
+  mode=runCatching{PlayMode.valueOf(Store.getStr(c,"playmode","LOOP"))}.getOrDefault(PlayMode.LOOP)
   DspState.effect=effect;DspState.headphone=headphone}
  private fun ctx()=appCtx!!
 
@@ -150,8 +155,38 @@ object Player{
   else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}}
   PlaybackService.refresh(ctx())}
  fun seekTo(ms:Long){runCatching{exo?.seekTo(ms)};runCatching{mp?.seekTo(ms.toInt())};position=ms}
- fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
- fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
+ fun cycleMode():PlayMode{
+  mode=PlayMode.values()[(mode.ordinal+1)%PlayMode.values().size]
+  shuffleHistory.clear();Store.putStr(ctx(),"playmode",mode.name);return mode}
+ fun next(auto:Boolean=false){
+  if(queue.isEmpty())return
+  when(mode){
+   PlayMode.SINGLE->if(auto){ // 单曲循环：原地重播，不重新解析/取歌词
+     val e=exo;val p=mp
+     if(e!=null){e.seekTo(0);e.play();playing=true}
+     else if(p!=null){runCatching{p.seekTo(0);p.start()};playing=true}
+     else playCurrent()
+     position=0}
+    else{index=if(index+1<queue.size)index+1 else 0;playCurrent()}
+   PlayMode.SHUFFLE->{
+    if(queue.size==1){if(auto)nextSingleReplay() else playCurrent();return}
+    shuffleHistory.add(index);if(shuffleHistory.size>100)shuffleHistory.removeAt(0)
+    var n=index;while(n==index)n=queue.indices.random()
+    index=n;playCurrent()}
+   PlayMode.SEQUENCE->{
+    if(auto&&index+1>=queue.size){playing=false;loading=false;position=duration;return} // 播完停，不绕回
+    index=if(index+1<queue.size)index+1 else 0;playCurrent()}
+   PlayMode.LOOP->{index=if(index+1<queue.size)index+1 else 0;playCurrent()}}}
+ private fun nextSingleReplay(){
+  val e=exo;val p=mp
+  if(e!=null){e.seekTo(0);e.play();playing=true}
+  else if(p!=null){runCatching{p.seekTo(0);p.start()};playing=true}
+  else playCurrent();position=0}
+ fun prev(){
+  if(queue.isEmpty())return
+  if(mode==PlayMode.SHUFFLE&&shuffleHistory.isNotEmpty()){
+   index=shuffleHistory.removeAt(shuffleHistory.size-1);playCurrent();return}
+  index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
  fun applyEffect(e:Effect){effect=e;DspState.effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
  fun applyHeadphone(h:Headphone){headphone=h;DspState.headphone=h;Store.putStr(ctx(),"headphone",h.name);applyFx()}
 

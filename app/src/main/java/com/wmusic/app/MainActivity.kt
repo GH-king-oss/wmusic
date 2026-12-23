@@ -753,8 +753,11 @@ fun parseLyric(raw:String):List<LyricLine>{
    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{showFx=true}.padding(horizontal=4.dp)){
     Text("𝄜✦",color=Cyan,fontSize=21.sp,fontWeight=FontWeight.Bold)
     Text("音效",color=Color.White,fontSize=11.sp)}
-   Text("⇄",color=Color(0xFFBFEFFF),fontSize=24.sp,modifier=Modifier.clickable{
-    if(Player.queue.size>1){Player.index=(Player.queue.indices).filter{it!=Player.index}.random();Player.playCurrent()}})
+   Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{
+     showToast(Player.cycleMode().label)}.padding(horizontal=2.dp)){
+    Text(Player.mode.icon,color=Color(0xFFBFEFFF),fontSize=21.sp,fontWeight=FontWeight.Bold)
+    Text(Player.mode.label.removeSuffix("播放").removeSuffix("循环").ifEmpty{Player.mode.label},
+     color=Color.White,fontSize=11.sp)}
    val isFav2=song!=null&&Store.fav(ctx).any{it.key==song.key}
    Text(if(isFav2)"♥" else "♡",color=Pink,fontSize=28.sp,modifier=Modifier.clickable{
     if(song!=null){val l=Store.fav(ctx);if(isFav2)l.removeAll{it.key==song.key} else l.add(0,song)
@@ -767,7 +770,6 @@ fun parseLyric(raw:String):List<LyricLine>{
     modifier=Modifier.clickable{if(song!=null)Player.downloadCurrent(ctx){showToast(it)}})
    Text("☰▶",color=Color(0xFFBFEFFF),fontSize=19.sp,modifier=Modifier.clickable{showQueue=true}.padding(horizontal=2.dp))
   }
- }
  }
  }
  if(showQueue){
