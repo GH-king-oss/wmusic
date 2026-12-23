@@ -162,16 +162,25 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
 
 @Composable fun ChartPage(showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
+ var srcIdx by remember{mutableIntStateOf(0)}
  var chartIdx by remember{mutableIntStateOf(0)}
  var songs by remember{mutableStateOf<List<Song>>(emptyList())}
  var loading by remember{mutableStateOf(false)}
- LaunchedEffect(chartIdx){loading=true
-  songs=withContext(Dispatchers.IO){runCatching{MusicApi.chart(MusicApi.charts[chartIdx].second)}.getOrDefault(emptyList())}
+ val src=MusicApi.chartSources[srcIdx]
+ LaunchedEffect(srcIdx,chartIdx){loading=true
+  songs=withContext(Dispatchers.IO){runCatching{MusicApi.chartBy(src.first,src.third[chartIdx].second)}.getOrDefault(emptyList())}
   loading=false;if(songs.isEmpty())showToast("排行榜加载失败")}
  Column{
-  Title("TOP500","各音源排行榜")
+  Title("TOP500","各音源排行榜 · ${src.second}")
+  Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+   MusicApi.chartSources.forEachIndexed{i,(_,label,_)->val sel=i==srcIdx
+    Box(Modifier.weight(1f).background(if(sel)Brush.linearGradient(listOf(Gold,Pink)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(20.dp))
+     .border(1.dp,if(sel)Gold else Cyan.copy(.4f),RoundedCornerShape(20.dp))
+     .clickable{srcIdx=i;chartIdx=0}.padding(vertical=12.dp),contentAlignment=Alignment.Center){
+     Text(label,color=if(sel)Color.Black else Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}
+  Spacer(Modifier.height(10.dp))
   Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   MusicApi.charts.forEachIndexed{i,(name,_)->val sel=i==chartIdx
+   src.third.forEachIndexed{i,(name,_)->val sel=i==chartIdx
     Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Pink,Cyan)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(20.dp))
      .clickable{chartIdx=i}.padding(horizontal=18.dp,vertical=10.dp)){
      Text(name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}}
@@ -376,8 +385,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.10"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.10\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.11"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.11\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -425,6 +434,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  val ctx=LocalContext.current
  val song=Player.current
  var showFx by remember{mutableStateOf(false)}
+ var showQueue by remember{mutableStateOf(false)}
  var showAdd by remember{mutableStateOf(false)}
  var drag by remember{mutableFloatStateOf(0f)}
  var dragSwitched by remember{mutableStateOf(false)}
@@ -493,11 +503,19 @@ fun parseLyric(raw:String):List<LyricLine>{
     .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()},contentAlignment=Alignment.Center){
     Text(if(Player.playing)"❚❚" else "▶",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)}
    Text("⏭",color=Color.White,fontSize=30.sp,modifier=Modifier.clickable{Player.next()})
-   Text("☰",color=Cyan,fontSize=26.sp,modifier=Modifier.clickable{showToast("队列 ${Player.queue.size} 首")})
+   Text("☰",color=Cyan,fontSize=26.sp,modifier=Modifier.clickable{showQueue=true})
   }
  }
+ if(showQueue){
+  AlertDialog(onDismissRequest={showQueue=false},title={Text("播放队列 ${Player.queue.size} 首")},
+   text={LazyColumn(Modifier.heightIn(max=420.dp)){itemsIndexed(Player.queue){i,s->
+    Text("${i+1}. ${s.name} · ${s.singer}",fontSize=17.sp,
+     color=if(s.key==song?.key)Pink else Color.Unspecified,fontWeight=if(s.key==song?.key)FontWeight.Bold else FontWeight.Normal,
+     modifier=Modifier.fillMaxWidth().clickable{Player.playList(ctx,Player.queue,i);showQueue=false}.padding(vertical=10.dp))}}},
+   confirmButton={Button(onClick={showQueue=false}){Text("关闭")}})
+ }
  if(showFx){
-  AlertDialog(onDismissRequest={showFx=false},title={Text("音效切换")},
+  AlertDialog(onDismissRequest={showFx=false},title={Text("音效切换 · 殿堂级")},
    text={Column(Modifier.verticalScroll(rememberScrollState())){
     Effect.values().forEach{e->Row(Modifier.fillMaxWidth().clickable{Player.applyEffect(e)}.padding(vertical=10.dp),
      verticalAlignment=Alignment.CenterVertically){

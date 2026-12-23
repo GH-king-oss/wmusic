@@ -82,7 +82,13 @@ object Net{
 /** 平台公开接口：搜索/排行榜/分类/新歌（同落雪思路，播放链接由用户导入音源解析） */
 object MusicApi{
  // 网易云榜单 id：热歌/新歌/飙升/原创
- val charts=listOf("热歌榜" to "3778678","新歌榜" to "3779629","飙升榜" to "19723756","原创榜" to "2884035","说唱榜" to "991319590","电音榜" to "10520166","抖音榜" to "2250011882","国风榜" to "5059642708","ACG榜" to "3001835560","古典榜" to "71384707","民谣榜" to "5059661515","摇滚榜" to "5059633707","Billboard" to "60198","UK榜" to "180106","Oricon" to "60131") // 2026-12-23接口实测有数据；各音源榜单后续继续补全
+ // 各音源排行榜（2026-12-24 接口实测有数据才列）：网易15/QQ13/酷狗5/酷我7
+ val chartSources=listOf(
+  Triple("wy","网易",listOf("热歌榜" to "3778678","新歌榜" to "3779629","飙升榜" to "19723756","原创榜" to "2884035","说唱榜" to "991319590","电音榜" to "10520166","抖音榜" to "2250011882","国风榜" to "5059642708","ACG榜" to "3001835560","古典榜" to "71384707","民谣榜" to "5059661515","摇滚榜" to "5059633707","Billboard" to "60198","UK榜" to "180106","Oricon" to "60131")),
+  Triple("tx","QQ",listOf("热歌榜" to "26","新歌榜" to "27","飙升榜" to "62","原创榜" to "52","流行指数" to "4","内地榜" to "5","DJ舞曲" to "63","国风榜" to "65","动漫榜" to "72","KTV榜" to "101","Billboard" to "108","UK榜" to "107","日本榜" to "105","韩国榜" to "129")),
+  Triple("kg","酷狗",listOf("TOP500" to "8888","飙升榜" to "6666","网络红歌" to "23784","DJ热歌" to "24971","说唱榜" to "44412")),
+  Triple("kw","酷我",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
+ val charts=chartSources[0].third
  fun search(keyword:String):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 酷狗
@@ -120,6 +126,31 @@ object MusicApi{
     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   return out
  }
+ fun chartBy(source:String,id:String):List<Song>=when(source){
+  "tx"->chartTx(id);"kg"->chartKg(id);"kw"->chartKw(id);else->chart(id)}
+ private fun chartTx(id:String):List<Song>{
+  val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
+  val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
+  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
+   val mid=o.optString("songmid");if(mid.isEmpty())continue
+   out+=Song(mid,o.optString("songname"),o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:"",o.optString("albumname"),"tx",
+    o.optInt("interval"),"https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optString("albummid")}.jpg","128k,320k,flac",
+    JSONObject().put("songmid",mid).put("strMediaMid",o.optString("strMediaMid")).put("albumMid",o.optString("albummid")).toString())}
+  return out}
+ private fun chartKg(id:String):List<Song>{
+  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=2&plat=0&pagesize=100&area_code=1&page=1&rankid=$id&with_res_tag=0&show_portrait_mv=1"))
+  val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray();val out=mutableListOf<Song>()
+  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val hash=o.optString("hash");if(hash.isEmpty())continue
+   out+=Song(hash,o.optString("songname"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("author_name")?:"","","kg",
+    o.optInt("duration"),o.optString("album_sizable_cover").replace("{size}","240"),"128k,320k,flac")}
+  return out}
+ private fun chartKw(id:String):List<Song>{
+  val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=100&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1"))
+  val arr=j.optJSONArray("musiclist")?:JSONArray();val out=mutableListOf<Song>()
+  for(i in 0 until minOf(arr.length(),100)){val o=arr.getJSONObject(i);val sid=o.optString("id");if(sid.isEmpty())continue
+   out+=Song(sid,o.optString("name"),o.optString("artist"),o.optString("album"),"kw",
+    o.optString("song_duration").toIntOrNull()?:o.optString("duration").toIntOrNull()?:0,"","128k,320k,flac")}
+  return out}
  // 歌词多源（2026-12-24 桌面实测）：旧版只取网易，酷狗/QQ 来源歌曲全无歌词。
  // 实测可用：网易直取、酷狗 lyrics.kugou.com 搜索+下载(base64 lrc)；QQ 标准接口按 mid 直取
  // (nobase64，失败再 base64 解)；酷我歌词接口实测失效，不直取、走跨源匹配。
