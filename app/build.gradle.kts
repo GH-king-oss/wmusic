@@ -1,3 +1,5 @@
+import java.util.Base64
+import java.nio.file.Files
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -36,4 +38,4 @@ dependencies {
 // 定稿图标：配置期解码 icon.b64 成 PNG 资源
 val iconOut = file("src/main/res/drawable-nodpi/app_icon_png.png")
 iconOut.parentFile.mkdirs()
-java.nio.file.Files.write(iconOut.toPath(), java.util.Base64.getMimeDecoder().decode(file("icon.b64").readText()))
+Files.write(iconOut.toPath(), Base64.getMimeDecoder().decode(file("icon.b64").readText()))
