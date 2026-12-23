@@ -376,8 +376,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.9"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.9\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.10"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.10\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -427,12 +427,18 @@ fun parseLyric(raw:String):List<LyricLine>{
  var showFx by remember{mutableStateOf(false)}
  var showAdd by remember{mutableStateOf(false)}
  var drag by remember{mutableFloatStateOf(0f)}
+ var dragSwitched by remember{mutableStateOf(false)}
  val lines=remember(Player.lyricText){parseLyric(Player.lyricText)}
  val curLine=lines.indexOfLast{it.timeMs<=Player.position}
  Column(Modifier.fillMaxSize().padding(horizontal=20.dp)
+  // 整页上下滑切歌（参考汽水）：滑过阈值立即切，不等松手；歌词列表禁用手动滚动只自动滚，不抢手势
   .pointerInput(Unit){detectVerticalDragGestures(
-   onDragEnd={if(drag<-90)Player.next() else if(drag>90)Player.prev();drag=0f},
-   onVerticalDrag={_,dy->drag+=dy})},
+   onDragStart={drag=0f;dragSwitched=false},
+   onDragEnd={drag=0f;dragSwitched=false},
+   onDragCancel={drag=0f;dragSwitched=false},
+   onVerticalDrag={change,dy->change.consume();drag+=dy
+    if(!dragSwitched&&drag<-110){dragSwitched=true;Player.next()}
+    else if(!dragSwitched&&drag>110){dragSwitched=true;Player.prev()}})},
   horizontalAlignment=Alignment.CenterHorizontally){
   Spacer(Modifier.height(14.dp))
   Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(36.dp))
@@ -449,7 +455,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    val listState=rememberLazyListState()
    LaunchedEffect(curLine){if(curLine>=0)runCatching{listState.animateScrollToItem(maxOf(0,curLine-2))}}
    if(lines.isEmpty())Text(if(song==null)"" else "暂无歌词",color=Color.Gray,fontSize=17.sp,modifier=Modifier.align(Alignment.Center))
-   else LazyColumn(state=listState,modifier=Modifier.fillMaxSize().padding(end=64.dp),
+   else LazyColumn(state=listState,userScrollEnabled=false,modifier=Modifier.fillMaxSize().padding(end=64.dp),
     horizontalAlignment=Alignment.CenterHorizontally){
     itemsIndexed(lines){i,l->Text(l.text,
      color=if(i==curLine)Pink else Color.LightGray,
