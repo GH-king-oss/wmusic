@@ -79,6 +79,7 @@ object Player{
    if(mpvView==null){
     val v=object:BaseMPVView(c,null){
      override fun postInitOptions(){}
+     override fun observeProperties(){}
      override fun initOptions(){
       mpv.setOptionString("vo","null");mpv.setOptionString("vid","no")
       mpv.setOptionString("ao","aaudio,audiotrack,opensles")

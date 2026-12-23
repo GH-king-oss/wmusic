@@ -16,3 +16,5 @@ AKG K240 MKII/Sony XM5/AirPods Pro（可不勾选外放）。
 - 定稿图标（icon.b64 构建解码 PNG）
 - mpv 音频内核优先（vo=null/vid=no 精简音频，af 音效），6秒无进度自动 MediaPlayer 兜底
 - 落雪 rsaEncrypt / zlib inflate/deflate 兼容
+
+- 真机反馈：导入有效；排行榜已扩到15个实测榜，后续继续补全各音源榜单。
