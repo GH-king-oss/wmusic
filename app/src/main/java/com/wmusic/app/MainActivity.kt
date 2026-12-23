@@ -477,15 +477,15 @@ fun parseLyric(raw:String):List<LyricLine>{
  if(showFx){
   AlertDialog(onDismissRequest={showFx=false},title={Text("音效切换")},
    text={Column(Modifier.verticalScroll(rememberScrollState())){
-    Effect.values().forEach{e->Row(Modifier.fillMaxWidth().clickable{Player.setEffect(e)}.padding(vertical=10.dp),
+    Effect.values().forEach{e->Row(Modifier.fillMaxWidth().clickable{Player.applyEffect(e)}.padding(vertical=10.dp),
      verticalAlignment=Alignment.CenterVertically){
-     RadioButton(selected=Player.effect==e,onClick={Player.setEffect(e)})
+     RadioButton(selected=Player.effect==e,onClick={Player.applyEffect(e)})
      Text(e.label,fontSize=19.sp,fontWeight=if(e==Effect.PANORAMA_51)FontWeight.Bold else FontWeight.Normal)}}
     Divider(Modifier.padding(vertical=10.dp))
     Text("耳机模式（可不勾选，外放关）",fontWeight=FontWeight.Bold,fontSize=17.sp)
-    Headphone.values().forEach{h->Row(Modifier.fillMaxWidth().clickable{Player.setHeadphone(h)}.padding(vertical=8.dp),
+    Headphone.values().forEach{h->Row(Modifier.fillMaxWidth().clickable{Player.applyHeadphone(h)}.padding(vertical=8.dp),
      verticalAlignment=Alignment.CenterVertically){
-     RadioButton(selected=Player.headphone==h,onClick={Player.setHeadphone(h)});Text(h.label,fontSize=17.sp)}}}},
+     RadioButton(selected=Player.headphone==h,onClick={Player.applyHeadphone(h)});Text(h.label,fontSize=17.sp)}}}},
    confirmButton={Button(onClick={showFx=false}){Text("完成")}})
  }
  if(showAdd&&song!=null){

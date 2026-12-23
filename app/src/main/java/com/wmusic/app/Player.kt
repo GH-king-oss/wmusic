@@ -83,8 +83,8 @@ object Player{
  fun seekTo(ms:Long){runCatching{mp?.seekTo(ms.toInt())};position=ms}
  fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
  fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
- fun setEffect(e:Effect){effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
- fun setHeadphone(h:Headphone){headphone=h;Store.putStr(ctx(),"headphone",h.name);applyFx()}
+ fun applyEffect(e:Effect){effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
+ fun applyHeadphone(h:Headphone){headphone=h;Store.putStr(ctx(),"headphone",h.name);applyFx()}
 
  // 酷我听感近似（非私有算法复刻）+ 耳机官方曲线校正（频段增益 dB，60/230/910/3.6k/14k）
  private fun gains():FloatArray{
