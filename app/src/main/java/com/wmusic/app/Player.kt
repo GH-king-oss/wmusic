@@ -8,12 +8,20 @@ import android.media.session.PlaybackState
 import android.os.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import java.io.File
 
 enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场")}
 enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
 
-/** 播放内核：0.3.6 隔离闪退版只用 MediaPlayer 直连，不加载 mpv .so（后续带 Surface 再接回）。 */
+/** 播放内核：ExoPlayer + 自研环绕 DSP（Dsp.kt）优先，失败自动 MediaPlayer+系统音效兜底；不加载 mpv .so。 */
 object Player{
  var queue by mutableStateOf<List<Song>>(emptyList())
  var index by mutableIntStateOf(-1)
@@ -27,7 +35,10 @@ object Player{
  var lyricText by mutableStateOf("")
  val current:Song? get()=queue.getOrNull(index)
  private var mp:MediaPlayer?=null
- var engineName by mutableStateOf("MediaPlayer")
+ private var exo:ExoPlayer?=null
+ private val dsp=SurroundProcessor()
+ private var lastUrl="";private var exoFellBackGen=-1
+ var engineName by mutableStateOf("ExoPlayer+DSP")
  private val playGen=java.util.concurrent.atomic.AtomicInteger(0)
  private var playJob:Job?=null
  private var eq:Equalizer?=null;private var bass:BassBoost?=null;private var virt:Virtualizer?=null
@@ -41,7 +52,8 @@ object Player{
 
  fun init(c:Context){appCtx=c.applicationContext
   effect=runCatching{Effect.valueOf(Store.getStr(c,"effect","NONE"))}.getOrDefault(Effect.NONE)
-  headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE"))}.getOrDefault(Headphone.NONE)}
+  headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE"))}.getOrDefault(Headphone.NONE)
+  DspState.effect=effect;DspState.headphone=headphone}
  private fun ctx()=appCtx!!
 
  fun playList(c:Context,list:List<Song>,start:Int){
@@ -51,6 +63,9 @@ object Player{
   playJob?.cancel()
   loading=true;error="";lyricText="";position=0;duration=0;playing=false
   Stage.log(c,"tap ${song.source} ${song.name}")
+  // 歌词与解析并行取（平台多源，不占 QuickJS 队列），不等起播才显示
+  scope.launch{val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
+   withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}}
   playJob=scope.launch{
    try{
     val local=Store.downloadFile(c,song)
@@ -60,9 +75,6 @@ object Player{
     if(gen!=playGen.get())return@launch
     withContext(Dispatchers.Main){if(gen==playGen.get())startMedia(url,song,gen)}
     Store.addHeard(c,song)
-    // 歌词只走平台接口：不再用 QuickJS 抢解析队列（隔离重入），音源歌词后续再加
-    val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
-    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}
     prefetchNext(gen)
    }catch(e:Throwable){if(gen==playGen.get())withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
   }}
@@ -72,14 +84,44 @@ object Player{
   scope.launch{delay(4000);if(gen!=playGen.get())return@launch;runCatching{
    val head=Net.bytes(u,max=512*1024,range="bytes=0-524287");headCache[next.key]=head;prefetchedHeadBytes=head.size}}}
  private fun startMedia(url:String,song:Song,gen:Int){
-  Stage.log(ctx(),"startMediaPlayer")
-  try{startMediaPlayer(url,song,gen)}catch(e:Throwable){loading=false;playing=false;error="播放失败：${e.message}"}}
+  lastUrl=url;Stage.log(ctx(),"startExo dsp=${effect.name}")
+  try{startExo(url,song,gen)}catch(e:Throwable){Stage.log(ctx(),"exo fail ${e.message}")
+   try{startMediaPlayer(url,song,gen)}catch(e2:Throwable){loading=false;playing=false;error="播放失败：${e2.message}"}}}
+ private fun releaseExo(){val old=exo;exo=null;runCatching{old?.stop()};runCatching{old?.release()}}
+ private fun startExo(url:String,song:Song,gen:Int){
+  releaseFx();releasePlayer();releaseExo();engineName="ExoPlayer+DSP"
+  val c=ctx()
+  val renderers=object:DefaultRenderersFactory(c){
+   override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink=
+    DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(dsp)).build()}
+  val player=ExoPlayer.Builder(c,renderers).build()
+  player.addListener(object:androidx.media3.common.Player.Listener{
+   override fun onPlaybackStateChanged(state:Int){
+    if(gen!=playGen.get())return
+    if(state==androidx.media3.common.Player.STATE_READY){loading=false
+     duration=maxOf(0,player.duration);Stage.log(c,"exo ready dur=$duration")
+     runCatching{PlaybackService.start(c)}}
+    if(state==androidx.media3.common.Player.STATE_ENDED)next(auto=true)}
+   override fun onIsPlayingChanged(isPlaying:Boolean){if(gen==playGen.get())playing=isPlaying}
+   override fun onPlayerError(e:PlaybackException){
+    if(gen!=playGen.get())return
+    Stage.log(c,"exo error ${e.errorCodeName} ${e.message}")
+    if(exoFellBackGen!=gen){exoFellBackGen=gen;engineName="MediaPlayer"
+     runCatching{startMediaPlayer(lastUrl,song,gen)}}
+    else{loading=false;playing=false;error="播放器错误 ${e.errorCodeName}"}}})
+  if(url.startsWith("http")){
+   val ds=DefaultHttpDataSource.Factory()
+    .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+    .setAllowCrossProtocolRedirects(true)
+   player.setMediaSource(ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(url)))}
+  else player.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(File(url))))
+  exo=player;player.prepare();player.playWhenReady=true;startTicker()}
  private fun releasePlayer(){
   val old=mp;mp=null
   if(old!=null)runCatching{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null)}
   runCatching{old?.stop()};runCatching{old?.reset()};runCatching{old?.release()}}
  private fun startMediaPlayer(url:String,song:Song,gen:Int){
-  releaseFx();releasePlayer()
+  releaseFx();releasePlayer();releaseExo();engineName="MediaPlayer"
   val player=MediaPlayer()
   player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
   if(url.startsWith("http"))player.setDataSource(ctx(),android.net.Uri.parse(url),
@@ -98,31 +140,36 @@ object Player{
  private var ticker:Job?=null
  private fun startTicker(){ticker?.cancel();ticker=scope.launch{while(true){delay(500)
   withContext(Dispatchers.Main){runCatching{
-   position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong()
-   playing=mp?.isPlaying==true}}}}}
+   val e=exo
+   if(e!=null){position=maxOf(0,e.currentPosition);duration=maxOf(0,e.duration);playing=e.isPlaying}
+   else{position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong()
+    playing=mp?.isPlaying==true}}}}}}
  fun toggle(){try{toggleInner()}catch(e:Throwable){error="操作失败：${e.message}"}}
- private fun toggleInner(){val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true};PlaybackService.refresh(ctx())}
- fun seekTo(ms:Long){runCatching{mp?.seekTo(ms.toInt())};position=ms}
+ private fun toggleInner(){val e=exo
+  if(e!=null){if(e.isPlaying){e.pause();playing=false}else{e.play();playing=true}}
+  else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}}
+  PlaybackService.refresh(ctx())}
+ fun seekTo(ms:Long){runCatching{exo?.seekTo(ms)};runCatching{mp?.seekTo(ms.toInt())};position=ms}
  fun next(auto:Boolean=false){if(queue.isEmpty())return;index=if(index+1<queue.size)index+1 else 0;playCurrent()}
  fun prev(){if(queue.isEmpty())return;index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
- fun applyEffect(e:Effect){effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
- fun applyHeadphone(h:Headphone){headphone=h;Store.putStr(ctx(),"headphone",h.name);applyFx()}
+ fun applyEffect(e:Effect){effect=e;DspState.effect=e;Store.putStr(ctx(),"effect",e.name);applyFx()}
+ fun applyHeadphone(h:Headphone){headphone=h;DspState.headphone=h;Store.putStr(ctx(),"headphone",h.name);applyFx()}
 
  // 酷我听感近似（非私有算法复刻）+ 耳机官方曲线校正（频段增益 dB，60/230/910/3.6k/14k）
  private fun gains():FloatArray{
   val base=when(effect){
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
-   Effect.PANORAMA_51->floatArrayOf(3f,1f,0f,2f,4f)
-   Effect.VOCAL->floatArrayOf(-2f,0f,4f,3f,1f)
-   Effect.BASS->floatArrayOf(7f,4f,0f,0f,0f)
-   Effect.HIFI->floatArrayOf(2f,0f,1f,2f,3f)
-   Effect.LIVE->floatArrayOf(2f,2f,0f,1f,2f)}
+   Effect.PANORAMA_51->floatArrayOf(6f,3f,-1f,4f,7f)
+   Effect.VOCAL->floatArrayOf(-4f,-1f,7f,6f,2f)
+   Effect.BASS->floatArrayOf(11f,7f,0f,-1f,0f)
+   Effect.HIFI->floatArrayOf(4f,1f,2f,4f,6f)
+   Effect.LIVE->floatArrayOf(4f,3f,0f,3f,4f)}
   val hp=when(headphone){
    Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
-   Headphone.AKG->floatArrayOf(4f,2f,0f,-1f,2f)      // K240 MKII 低频补足
-   Headphone.SONY->floatArrayOf(-3f,-1f,1f,2f,2f)    // XM5 低频收敛、高频提亮
-   Headphone.AIRPODS->floatArrayOf(1f,0f,2f,2f,1f)}  // AirPods Pro 人声/高频
-  return FloatArray(5){(base[it]+hp[it]).coerceIn(-10f,10f)}}
+   Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)      // K240 MKII 低频补足
+   Headphone.SONY->floatArrayOf(-5f,-2f,2f,3f,3f)    // XM5 低频收敛、高频提亮
+   Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}  // AirPods Pro 人声/高频
+  return FloatArray(5){(base[it]+hp[it]).coerceIn(-12f,12f)}}
  private fun releaseFx(){listOf(eq,bass,virt,reverb,loud).forEach{runCatching{it?.release()}};eq=null;bass=null;virt=null;reverb=null;loud=null}
  fun applyFx(){
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
@@ -133,17 +180,17 @@ object Player{
    if(virt==null)virt=runCatching{Virtualizer(0,session)}.getOrNull()
    if(reverb==null)reverb=runCatching{PresetReverb(0,session)}.getOrNull()
    if(loud==null)loud=runCatching{LoudnessEnhancer(session)}.getOrNull()
-   if(eq==null)return
-   val g=gains();val bands=eq!!.numberOfBands.toInt()
-   for(b in 0 until bands){val freq=eq!!.getCenterFreq(b.toShort())/1000
-    val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
-    eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
-   eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE
-   bass?.setStrength(when(effect){Effect.BASS->900;Effect.PANORAMA_51->500;else->0}.toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51
-   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->700;Effect.HIFI->400;else->0};virt?.setStrength(vs.toShort());virt?.enabled=vs>0
-   reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEROOM;Effect.PANORAMA_51->PresetReverb.PRESET_MEDIUMHALL;else->PresetReverb.PRESET_NONE}
+   // eq 创建失败不 return：virtualizer/bass/reverb 仍要生效（旧版整链被挡也是没感觉的原因之一）
+   if(eq!=null){val g=gains();val bands=eq!!.numberOfBands.toInt()
+    for(b in 0 until bands){val freq=eq!!.getCenterFreq(b.toShort())/1000
+     val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
+     eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
+    eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE}
+   bass?.setStrength(when(effect){Effect.BASS->1000;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0}.toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE
+   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0};virt?.setStrength(vs.toShort());virt?.enabled=vs>0
+   reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEHALL;Effect.PANORAMA_51->PresetReverb.PRESET_LARGEHALL;else->PresetReverb.PRESET_NONE}
    reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
-   loud?.setTargetGain(if(effect==Effect.HIFI)300 else 0);loud?.enabled=effect==Effect.HIFI
+   loud?.setTargetGain(when(effect){Effect.HIFI->500;Effect.PANORAMA_51->300;Effect.BASS->200;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return;scope.launch{

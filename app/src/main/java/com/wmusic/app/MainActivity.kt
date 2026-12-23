@@ -376,8 +376,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.7"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.7\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.9"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.9\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -389,13 +389,22 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
 
 data class LyricLine(val timeMs:Long,val text:String)
 fun parseLyric(raw:String):List<LyricLine>{
- val out=mutableListOf<LyricLine>();val re=Regex("""\[(\d+):(\d+)(?:[.:](\d+))?]""")
- raw.lineSequence().forEach{line->val ms=re.findAll(line).toList()
-  val text=line.replace(re,"").trim();if(text.isEmpty())return@forEach
+ // 兼容：[offset:±ms]、逐字 <mm:ss.xx> 标签、HTML 实体、纯文本无时间戳歌词
+ val offset=Regex("""\[offset:\s*([+-]?\d+)]""").find(raw)?.groupValues?.get(1)?.toLongOrNull()?:0L
+ val out=mutableListOf<LyricLine>();val plain=mutableListOf<String>()
+ val re=Regex("""\[(\d+):(\d+)(?:[.:](\d+))?]""")
+ val wordTag=Regex("""<\d+:\d+(?:[.:]\d+)?>""")
+ raw.lineSequence().forEach{line->
+  val ms=re.findAll(line).toList()
+  var text=line.replace(re,"").replace(wordTag,"").trim()
+  text=text.replace("&apos;","'").replace("&quot;","\"").replace("&amp;","&").replace("&lt;","<").replace("&gt;",">")
+  if(text.isEmpty())return@forEach
+  if(ms.isEmpty()){if(!text.startsWith("["))plain+=text;return@forEach}
   ms.forEach{m->val min=m.groupValues[1].toLong();val sec=m.groupValues[2].toLong()
    val frac=m.groupValues[3].padEnd(3,'0').take(3).toLongOrNull()?:0
-   out+=LyricLine((min*60+sec)*1000+frac,text)}}
- return out.sortedBy{it.timeMs}}
+   out+=LyricLine(maxOf(0,(min*60+sec)*1000+frac+offset),text)}}
+ if(out.isNotEmpty())return out.sortedBy{it.timeMs}
+ return plain.map{LyricLine(Long.MAX_VALUE,it)}}
 
 @Composable fun Particles(playing:Boolean){
  val t by rememberInfiniteTransition(label="p").animateFloat(0f,(2*PI).toFloat(),

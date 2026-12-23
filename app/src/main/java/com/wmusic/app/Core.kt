@@ -120,10 +120,42 @@ object MusicApi{
     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   return out
  }
+ // 歌词多源（2026-12-24 桌面实测）：旧版只取网易，酷狗/QQ 来源歌曲全无歌词。
+ // 实测可用：网易直取、酷狗 lyrics.kugou.com 搜索+下载(base64 lrc)；QQ 标准接口按 mid 直取
+ // (nobase64，失败再 base64 解)；酷我歌词接口实测失效，不直取、走跨源匹配。
+ private fun lyricWy(id:String):String{
+  val j=JSONObject(Net.get("https://music.163.com/api/song/lyric?id=$id&lv=1&kv=1&tv=-1",mapOf("Referer" to "https://music.163.com"),8000))
+  val t=j.optJSONObject("lrc")?.optString("lyric")?:""
+  return if(t.isNotBlank())t else j.optJSONObject("tlyric")?.optString("lyric")?:""}
+ private fun lyricKg(song:Song):String{
+  val kw=Net.enc((song.singer+" "+song.name).trim())
+  val j=JSONObject(Net.get("http://lyrics.kugou.com/search?ver=1&man=yes&client=mobi&keyword=$kw&duration=${song.duration*1000}&hash=${song.id}",timeout=8000))
+  val cand=j.optJSONArray("candidates")?.optJSONObject(0)?:return ""
+  val d=JSONObject(Net.get("http://lyrics.kugou.com/download?ver=1&client=pc&id=${cand.optString("id")}&accesskey=${cand.optString("accesskey")}&fmt=lrc&charset=utf8",timeout=8000))
+  val b64=d.optString("content");if(b64.isEmpty())return ""
+  return String(android.util.Base64.decode(b64,android.util.Base64.DEFAULT),Charsets.UTF_8)}
+ private fun lyricTx(mid:String):String{
+  val t=Net.get("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=$mid&format=json&nobase64=1&g_tk=5381",
+   mapOf("Referer" to "https://y.qq.com"),8000)
+  val raw=runCatching{JSONObject(t).optString("lyric")}.getOrDefault("")
+  if(raw.contains("["))return raw
+  return runCatching{String(android.util.Base64.decode(raw,android.util.Base64.DEFAULT),Charsets.UTF_8)}.getOrDefault("")}
+ private fun lyricDirect(song:Song):String=runCatching{when(song.source){
+   "wy"->lyricWy(song.id)
+   "kg"->lyricKg(song)
+   "tx"->lyricTx(runCatching{JSONObject(song.raw).optString("songmid")}.getOrDefault("").ifEmpty{song.id})
+   else->""}}.getOrDefault("")
+ private fun cleanName(n:String)=n.replace(Regex("[（(\\[【].*?[）)\\]】]"),"").trim()
  fun lyric(song:Song):String{
-  runCatching{
-   if(song.source=="wy"){val j=JSONObject(Net.get("https://music.163.com/api/song/lyric?id=${song.id}&lv=1&kv=1&tv=-1",mapOf("Referer" to "https://music.163.com")))
-    val t=j.optJSONObject("lrc")?.optString("lyric")?:"";if(t.isNotBlank())return t}
+  val direct=lyricDirect(song);if(direct.isNotBlank())return direct
+  // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
+  val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
+  for(q in queries){
+   val cands=runCatching{search(q)}.getOrDefault(emptyList())
+    .filter{it.key!=song.key&&(it.name==song.name||cleanName(it.name)==cleanName(song.name))}
+    .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
+    .distinctBy{it.key}.take(4)
+   for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank())return t}
   }
   return ""
  }
