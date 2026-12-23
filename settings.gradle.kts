@@ -27,3 +27,11 @@ gradle.beforeProject {
         if (msg.contains("e: file")) println("error: " + msg.trim())
     }
 }
+try {
+    val internal = gradle as org.gradle.api.internal.GradleInternal
+    val loggingManager = internal.services.get(org.gradle.internal.logging.LoggingManagerInternal::class.java)
+    loggingManager.addOutputEventListener { event ->
+        val msg = event.toString()
+        if (msg.contains("e:") || msg.contains("error")) println("error: CAPTURE " + msg.take(500))
+    }
+} catch (e: Exception) { println("error: listener setup " + e.message) }
