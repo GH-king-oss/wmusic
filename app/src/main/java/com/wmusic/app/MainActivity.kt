@@ -33,7 +33,7 @@ class MainActivity:ComponentActivity(){override fun onCreate(b:Bundle?){super.on
  items(Categories.chunked(2)){row->Row(Modifier.padding(horizontal=20.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){row.forEach{c->Box(Modifier.weight(1f).height(86.dp).background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E))),RoundedCornerShape(24.dp)).padding(16.dp)){Text(c,color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)}};if(row.size==1)Spacer(Modifier.weight(1f))}}
  item{Title("新歌","新鲜发现 · 换一批")}}}
 @Composable fun ListPage(t:String,s:String){Column{Title(t,s)
- Box(Modifier.padding(horizontal=20.dp).fillMaxWidth().background(Card,RoundedCornerShape(28.dp)).padding(18.dp)){Text("🔍  搜索$t的音乐",color=Color.LightGray,fontSize=18.sp)}
+ Box(Modifier.padding(horizontal=20.dp).fillMaxWidth().background(Card,RoundedCornerShape(28.dp)).padding(18.dp)){Text("🔍  搜索${t}的音乐",color=Color.LightGray,fontSize=18.sp)}
  Spacer(Modifier.height(18.dp));Text("暂无歌曲",color=Color.Gray,fontSize=18.sp,modifier=Modifier.padding(horizontal=24.dp))}}
 @Composable fun Play(){Column(Modifier.fillMaxSize().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
  Spacer(Modifier.height(30.dp));Box(Modifier.size(260.dp).background(Brush.radialGradient(listOf(Pink,Cyan,Color.Transparent)),RoundedCornerShape(36.dp)),contentAlignment=Alignment.Center){Text("✦ ♪ ✦",color=Color.White,fontSize=52.sp)}
