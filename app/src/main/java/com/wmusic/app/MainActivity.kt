@@ -227,31 +227,92 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
 
 @Composable fun ChartPage(showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
- var srcIdx by remember{mutableIntStateOf(0)}
+ // 定稿图：第一排音源切换（全部/网易云/QQ/酷狗/酷我，有数据才显示），第二排该源排行类目（目录自动识别）
+ var srcIdx by remember{mutableIntStateOf(1)} // 默认网易云
  var chartIdx by remember{mutableIntStateOf(0)}
  var songs by remember{mutableStateOf<List<Song>>(emptyList())}
  var loading by remember{mutableStateOf(false)}
- val src=MusicApi.chartSources[srcIdx]
- LaunchedEffect(srcIdx,chartIdx){loading=true
-  songs=withContext(Dispatchers.IO){runCatching{MusicApi.chartBy(src.first,src.third[chartIdx].second)}.getOrDefault(emptyList())}
+ val commonCats=listOf("热歌榜","新歌榜","飙升榜","电音榜","说唱榜")
+ var catalog by remember{mutableStateOf<List<Pair<String,String>>>(MusicApi.chartSources[0].third)}
+ val srcLabels=listOf("全部","网易云","QQ音乐","酷狗音乐","酷我音乐")
+ LaunchedEffect(srcIdx){chartIdx=0
+  if(srcIdx==0){catalog=commonCats.map{it to it}}
+  else{val src=MusicApi.chartSources[srcIdx-1];catalog=src.third
+   val cat=withContext(Dispatchers.IO){runCatching{MusicApi.chartCatalog(ctx,src.first)}.getOrDefault(emptyList())}
+   if(cat.isNotEmpty())catalog=cat}}
+ LaunchedEffect(srcIdx,catalog,chartIdx){if(catalog.isEmpty())return@LaunchedEffect;loading=true
+  val catName=catalog[chartIdx.coerceIn(0,catalog.size-1)].first
+  songs=withContext(Dispatchers.IO){runCatching{
+   if(srcIdx==0){
+    // 全部：各源同名类目聚合，去重交错
+    val perSource=MusicApi.chartSources.map{src->
+     val cat=runCatching{MusicApi.chartCatalog(ctx,src.first)}.getOrDefault(src.third)
+     val hit=cat.firstOrNull{it.first.contains(catName.removeSuffix("榜"))}?:cat.firstOrNull()
+     if(hit==null)emptyList() else runCatching{MusicApi.chartBy(src.first,hit.second)}.getOrDefault(emptyList())}
+    val merged=mutableListOf<Song>();val seen=mutableSetOf<String>()
+    for(i in 0 until 100)for(list in perSource)if(i<list.size){
+     val s=list[i];if(seen.add(s.name+"|"+s.singer))merged+=s}
+    merged.take(100)
+   }else{
+    val src=MusicApi.chartSources[srcIdx-1]
+    MusicApi.chartBy(src.first,catalog[chartIdx.coerceIn(0,catalog.size-1)].second)
+   }}.getOrDefault(emptyList())}
   loading=false;if(songs.isEmpty())showToast("排行榜加载失败")}
  Column{
-  Title("TOP500","各音源排行榜 · ${src.second}")
-  Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   MusicApi.chartSources.forEachIndexed{i,(_,label,_)->val sel=i==srcIdx
-    Box(Modifier.weight(1f).background(if(sel)Brush.linearGradient(listOf(Gold,Pink)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(20.dp))
-     .border(1.dp,if(sel)Gold else Cyan.copy(.4f),RoundedCornerShape(20.dp))
-     .clickable{srcIdx=i;chartIdx=0}.padding(vertical=12.dp),contentAlignment=Alignment.Center){
-     Text(label,color=if(sel)Color.Black else Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}
-  Spacer(Modifier.height(10.dp))
-  Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   src.third.forEachIndexed{i,(name,_)->val sel=i==chartIdx
-    Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Pink,Cyan)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(20.dp))
-     .clickable{chartIdx=i}.padding(horizontal=18.dp,vertical=10.dp)){
-     Text(name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}}
-  Spacer(Modifier.height(10.dp))
+  // 头部：排行榜 TOP500 金字
+  Column(Modifier.padding(start=20.dp,end=20.dp,top=16.dp)){
+   Text("MUSIC CHART · ${catalog.getOrNull(chartIdx)?.first?:"热歌榜"}",color=Color(0xFFB89A55),fontSize=12.sp)
+   Row(verticalAlignment=Alignment.Bottom){
+    Text("排行榜",color=Color.White,fontSize=40.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.width(10.dp))
+    Text("TOP 500",color=Gold,fontSize=36.sp,fontWeight=FontWeight.Bold)}
+   Text("全网热度实时聚合 · ${srcLabels[srcIdx]} · ${catalog.size}个榜",color=Color.LightGray,fontSize=13.sp)}
+  Spacer(Modifier.height(12.dp))
+  // 第一排：音源切换
+  Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),
+   horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+   Text("音源",color=Color.LightGray,fontSize=14.sp)
+   srcLabels.forEachIndexed{i,label->val sel=i==srcIdx
+    Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(22.dp))
+     .border(1.dp,if(sel)Gold else Color.White.copy(.2f),RoundedCornerShape(22.dp))
+     .clickable{srcIdx=i}.padding(horizontal=16.dp,vertical=9.dp)){
+     Text(if(i==0&&sel)"全部 👑" else label,color=if(sel)Color.Black else Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}
+  Spacer(Modifier.height(12.dp))
+  // 第二排：该源排行类目（文字页签，金色下划线选中）
+  Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),
+   horizontalArrangement=Arrangement.spacedBy(22.dp)){
+   catalog.forEachIndexed{i,(name,_)->val sel=i==chartIdx
+    Column(Modifier.clickable{chartIdx=i},horizontalAlignment=Alignment.CenterHorizontally){
+     Text(name,color=if(sel)Color.White else Color.Gray,fontSize=17.sp,fontWeight=if(sel)FontWeight.Bold else FontWeight.Normal)
+     Spacer(Modifier.height(4.dp))
+     Box(Modifier.width(28.dp).height(3.dp).background(if(sel)Gold else Color.Transparent,RoundedCornerShape(2.dp)))}}}
+  Spacer(Modifier.height(8.dp))
+  Row(Modifier.padding(horizontal=20.dp)){
+   Text("排名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp))
+   Text("歌名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.weight(1f))
+   Text("音质",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(64.dp))
+   Text("歌手",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(90.dp))
+   Text("时长",color=Color.Gray,fontSize=12.sp)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
-  LazyColumn{itemsIndexed(songs){i,s->SongRow(s,i){Player.playList(ctx,songs,i);goPlay()}}}
+  LazyColumn{itemsIndexed(songs){i,s->
+   Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,songs,i);goPlay()}
+    .padding(horizontal=20.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
+    Text("${i+1}",color=if(i<3)Gold else Color.White,fontSize=if(i<3)26.sp else 22.sp,
+     fontWeight=FontWeight.Bold,modifier=Modifier.width(44.dp))
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp))
+     .background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),
+     contentAlignment=Alignment.Center){Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}
+    Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)){
+     Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Text("● ${srcLabel(s.source)}",color=Cyan,fontSize=12.sp)}
+    Box(Modifier.width(64.dp).border(1.dp,Gold.copy(.7f),RoundedCornerShape(8.dp)).padding(vertical=3.dp),
+     contentAlignment=Alignment.Center){
+     Text(if(s.qualities.contains("flac"))"SQ 无损" else "标准",color=Gold,fontSize=11.sp)}
+    Spacer(Modifier.width(8.dp))
+    Text(s.singer,color=Color.LightGray,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.width(82.dp))
+    Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "--:--",color=Color.LightGray,fontSize=13.sp)}
+   Divider(color=Color.White.copy(.06f),modifier=Modifier.padding(horizontal=20.dp))}}
  }
 }
 

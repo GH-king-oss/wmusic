@@ -126,11 +126,69 @@ object MusicApi{
     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   return out
  }
- fun chartBy(source:String,id:String):List<Song>=when(source){
-  "tx"->chartTx(id)
-  "kg"->chartKg(id)
-  "kw"->chartKw(id)
-  else->chart(id)}
+ // 榜单目录自动识别（2026-12-24 实测）：网易/QQ/酷狗有目录接口直接拉全；
+ // 酷我无目录接口，并行探测 id 1..400（rn=1），只收有歌且 90 天内更新的，过滤测试/MV/相声等。
+ // 结果缓存 7 天；目录拉不到回退静态表。每个音源榜单不一样，靠目录自动添加不写死。
+ fun chartCatalog(c:Context,source:String):List<Pair<String,String>>{
+  val key="chartcat_$source";val raw=Store.getStr(c,key)
+  if(raw.isNotEmpty()){val parts=raw.split("\n",limit=2)
+   if(parts.size==2&&(System.currentTimeMillis()-parts[0].toLongOrNull()!!)<7L*24*3600*1000){
+    val a=JSONArray(parts[1]);if(a.length()>0)return List(a.length()){val o=a.getJSONObject(it);o.optString("n") to o.optString("i")}}}
+  val list=runCatching{when(source){
+   "wy"->catalogWy()
+   "tx"->catalogTx()
+   "kg"->catalogKg()
+   "kw"->catalogKw()
+   else->emptyList()}}.getOrDefault(emptyList())
+   .filter{it.first.isNotBlank()&&it.second.isNotBlank()}.distinctBy{it.second}
+  if(list.isEmpty())return chartSources.firstOrNull{it.first==source}?.third?:emptyList()
+  val sorted=list.sortedBy{when{
+   it.first.contains("热歌")||it.first=="TOP500"->0
+   it.first.contains("新歌")->1
+   it.first.contains("飙升")->2
+   else->3}}
+  val a=JSONArray();sorted.forEach{a.put(JSONObject().put("n",it.first).put("i",it.second))}
+  Store.putStr(c,key,System.currentTimeMillis().toString()+"\n"+a.toString())
+  return sorted}
+ private fun catalogWy():List<Pair<String,String>>{
+  val j=JSONObject(Net.get("https://music.163.com/api/toplist",mapOf("Referer" to "https://music.163.com")))
+  val arr=j.optJSONArray("list")?:JSONArray();val out=mutableListOf<Pair<String,String>>()
+  for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
+   out+=o.optString("name").removePrefix("网易云") to o.optLong("id").toString()}
+  return out}
+ private fun catalogTx():List<Pair<String,String>>{
+  val data="{\"comm\":{\"ct\":24},\"toplist\":{\"module\":\"musicToplist.ToplistInfoServer\",\"method\":\"GetAll\",\"param\":{}}}"
+  val j=JSONObject(Net.get("https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data="+Net.enc(data),mapOf("Referer" to "https://y.qq.com")))
+  val groups=j.optJSONObject("toplist")?.optJSONObject("data")?.optJSONArray("group")?:JSONArray()
+  val out=mutableListOf<Pair<String,String>>()
+  for(g in 0 until groups.length()){val tops=groups.getJSONObject(g).optJSONArray("toplist")?:continue
+   for(i in 0 until tops.length()){val o=tops.getJSONObject(i)
+    out+=o.optString("title") to o.optInt("topId").toString()}}
+  return out}
+ private fun catalogKg():List<Pair<String,String>>{
+  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/list?version=9108&plat=0&showtype=2&parentid=0&apiver=6&area_code=1&with_res_tag=0"))
+  val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray();val out=mutableListOf<Pair<String,String>>()
+  fun walk(a:JSONArray){for(i in 0 until a.length()){val o=a.getJSONObject(i)
+   out+=o.optString("rankname") to o.optInt("rankid").toString()
+   o.optJSONArray("children")?.let{walk(it)}}}
+  walk(arr);return out}
+ private fun catalogKw():List<Pair<String,String>>{
+  val cut=java.text.SimpleDateFormat("yyyy-MM-dd").format(java.util.Date(System.currentTimeMillis()-90L*24*3600*1000))
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(24)
+  val bad=listOf("测试","置灰","MV","相声","佛","子榜")
+  val futures=(1..400).map{id->pool.submit<Pair<String,String>?>{
+   runCatching{val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=1&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1",timeout=8000))
+    val name=j.optString("name");val pub=j.optString("pub")
+    if((j.optJSONArray("musiclist")?.length()?:0)>0&&pub>=cut&&bad.none{name.contains(it)})
+     name.removePrefix("酷我") to id.toString() else null}.getOrNull()}}
+  val out=futures.mapNotNull{runCatching{it.get()}.getOrNull()}
+  pool.shutdown();return out}
+ fun chartBy(source:String,id:String):List<Song>{
+  return when(source){
+   "tx"->chartTx(id)
+   "kg"->chartKg(id)
+   "kw"->chartKw(id)
+   else->chart(id)}}
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
