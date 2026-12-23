@@ -217,7 +217,7 @@ val coverCache=mutableMapOf<String,androidx.compose.ui.graphics.ImageBitmap>()
         Box(Modifier.width(4.dp).height(h.dp).background(Color.White.copy(.85f),RoundedCornerShape(2.dp)))}}
       if(sel)Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp).clip(CircleShape)
         .border(2.dp,Color(0xFFFFD98A),CircleShape).background(Gold.copy(.35f),CircleShape),
-        contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}
+        contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}}
    Spacer(Modifier.height(20.dp))}
   // 分歌：两列大卡
   item{Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
