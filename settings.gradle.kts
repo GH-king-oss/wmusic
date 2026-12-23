@@ -19,3 +19,11 @@ gradle.buildFinished {
     var c: Throwable? = failure
     while (c != null) { println("error: " + c.javaClass.simpleName + ": " + c.message); c = c.cause }
 }
+gradle.beforeProject {
+    logging.addStandardOutputListener { msg ->
+        if (msg.contains("e: file") || msg.contains("Unresolved") || msg.contains("error:")) println("error: " + msg.trim())
+    }
+    logging.addStandardErrorListener { msg ->
+        if (msg.contains("e: file")) println("error: " + msg.trim())
+    }
+}
