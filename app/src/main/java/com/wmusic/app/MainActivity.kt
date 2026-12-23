@@ -61,7 +61,7 @@ class MainActivity:ComponentActivity(){
  var toast by remember{mutableStateOf("")}
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
  Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).statusBarsPadding()){
-  Box(Modifier.weight(1f).fillMaxWidth()){
+  Box(Modifier.weight(1f).fillMaxWidth()){Starfield()
    when{
     overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
@@ -110,10 +110,10 @@ class MainActivity:ComponentActivity(){
   Column(Modifier.weight(1f)){
    Text(song.name,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
    Text(song.singer,color=Color(0xFFB9A8FF),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-   Text("↓ ${if(song.duration>0)fmt(song.duration*1000L) else "--:--"}  ◇ ${srcLabel(song.source)}",color=Color.Gray,fontSize=12.sp)}
+   Text("♪ ${if(song.duration>0)fmt(song.duration*1000L) else "--:--"}  ·  ${srcLabel(song.source)}",color=Color(0xFF9A8ACD),fontSize=12.sp)}
   Spacer(Modifier.width(8.dp))
-  Box(Modifier.size(42.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Pink,Cyan))),contentAlignment=Alignment.Center){
-   Text(if(isCur&&Player.playing)"❚❚" else "▶",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}
+  Box(Modifier.size(40.dp).clip(CircleShape).background(Pink.copy(.18f),CircleShape).border(1.dp,Pink,CircleShape),contentAlignment=Alignment.Center){
+   Text(if(isCur&&Player.playing)"❚❚" else "▶",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
   trailing?.invoke()
  }
 }
@@ -145,131 +145,105 @@ val coverCache=mutableMapOf<String,androidx.compose.ui.graphics.ImageBitmap>()
  LaunchedEffect(Unit){loading=true
   newSongs=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3779629").take(20)}.getOrDefault(emptyList())};loading=false}
  fun playCategory(cat:String){loading=true;scope.launch{
-  val list=withContext(Dispatchers.IO){runCatching{MusicApi.search(cat)}.getOrDefault(emptyList())}
+  val list=withContext(Dispatchers.IO){runCatching{MusicApi.search(if(cat=="深夜电台")"深夜EMO" else cat)}.getOrDefault(emptyList())}
   loading=false
   if(list.isEmpty())showToast("分类加载失败，检查网络") else{
    val heard=Store.heard(ctx).map{it.key}.toSet()
    val picked=when(mode){"熟悉"->list.filter{it.key in heard}.ifEmpty{list}
     "新鲜"->list.filter{it.key !in heard}.ifEmpty{list};else->list}.shuffled()
    Player.playList(ctx,picked,0);goPlay()}}}
- val catSub=mapOf("甜美女声" to "温柔治愈 每一句都心动","DJ" to "节奏现场 尽享律动","浪漫情歌" to "把爱意 唱进耳朵里",
+ val catSub=mapOf("甜美女声" to "温柔治愈 每一句都心动","DJ" to "节奏现场 尽享律动","浪漫情歌" to "把爱意 唱进耳朵里","深夜电台" to "慢下来 陪你入眠",
   "KTV必点" to "开口就唱 全场合唱","粤语" to "经典粤韵 情怀满满","快乐时光" to "开心一刻 扫走烦恼",
   "抖音漫游" to "热门神曲 刷到停不下","Chill放松" to "慢下来 享受此刻","图书馆" to "安静专注 陪你读书",
   "深夜EMO" to "夜深了 懂你的情绪","助眠" to "轻声入梦 安稳好眠","动感健身" to "燃起来 跟上节奏",
   "洗澡" to "哼着歌 放松一下","电音" to "电子浪潮 嗨翻全场","音乐视频" to "视听盛宴 精彩呈现",
   "好运" to "好运连连 心想事成","通勤必听" to "路上时光 刚刚好","怀旧老歌" to "岁月金曲 回忆杀",
   "国风" to "东方韵律 国潮当道","欧美" to "全球热单 潮流前线","说唱" to "节奏押韵 态度拉满","轻音乐" to "纯净旋律 舒缓身心")
+ val homeCats=listOf("甜美女声","DJ","浪漫情歌","深夜电台")
  val catGrad=listOf(listOf(Color(0xFF7A1E5E),Color(0xFF2A1160)),listOf(Color(0xFF1E2A7A),Color(0xFF4A0E4E)),
   listOf(Color(0xFF5E1E3A),Color(0xFF1A0E3A)),listOf(Color(0xFF0E3A4A),Color(0xFF12082E)),
   listOf(Color(0xFF4A2A00),Color(0xFF2A1160)),listOf(Color(0xFF0E4A2A),Color(0xFF12082E)))
- LazyColumn{
-  // 定稿主页：金字万律归宗+因你而聚为律而归，右上排行榜胶囊
+ LazyColumn(Modifier.background(Color(0xFF030202))){
+  // 定稿头图整幅裁入：金色书法万律归宗+副标题+排行榜胶囊，胶囊区透明点击
   item{Box(Modifier.fillMaxWidth()){
-    Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().height(170.dp),contentScale=ContentScale.Crop)
-    Row(Modifier.padding(start=20.dp,end=16.dp,top=18.dp),verticalAlignment=Alignment.CenterVertically){
-    Column(Modifier.weight(1f)){
-     Text("万律归宗",fontSize=46.sp,fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Color(0xFFFFE9B0),Gold,Color(0xFFB87A1E)))))
-     Text("因你而聚，为律而归",color=Color(0xFFE8D9B0),fontSize=15.sp)}
-    Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF3A2A00),Color(0xFF1A1200))),RoundedCornerShape(28.dp))
-     .border(1.dp,Gold,RoundedCornerShape(28.dp)).clickable{openChart()}.padding(horizontal=16.dp,vertical=10.dp)){
-     Column(horizontalAlignment=Alignment.CenterHorizontally){
-      Text("🏆 排行榜 ›",color=Gold,fontSize=17.sp,fontWeight=FontWeight.Bold)
-      Text("CHART",color=Color(0xFFB89A55),fontSize=10.sp)}}}}}
-  // 搜索栏：放大镜+语音+金色搜索
-  item{Spacer(Modifier.height(14.dp))
-   Row(Modifier.padding(horizontal=16.dp).fillMaxWidth().background(Color(0xCC0A0A18),RoundedCornerShape(30.dp))
-    .border(1.dp,Color(0xFF6A5A33),RoundedCornerShape(30.dp)).clickable{openSearch()}.padding(horizontal=16.dp,vertical=8.dp),
-    verticalAlignment=Alignment.CenterVertically){
-    Text("🔍  搜索歌曲、歌手、专辑...",color=Color.LightGray,fontSize=16.sp,modifier=Modifier.weight(1f))
-    Text("🎤",fontSize=20.sp);Spacer(Modifier.width(10.dp))
-    Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)),RoundedCornerShape(22.dp))
-     .padding(horizontal=18.dp,vertical=8.dp)){Text("搜索",color=Color.Black,fontSize=16.sp,fontWeight=FontWeight.Bold)}}
-   Spacer(Modifier.height(18.dp))}
-  // 听歌模式三卡：金/紫/绿，选中金框+当前
-  item{Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("听歌模式",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
-    Spacer(Modifier.width(10.dp));Text("LISTENING MODE",color=Color.Gray,fontSize=11.sp,modifier=Modifier.weight(1f))
-    Text("为你而懂 因你而变 ›",color=Color.LightGray,fontSize=13.sp)}
-   Spacer(Modifier.height(12.dp))
-   Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    listOf(Triple("默认","智能推荐 懂你所爱",listOf(Color(0xFFB87A1E),Color(0xFF5E3A00))),
-     Triple("熟悉","常听的歌 收藏的旋律",listOf(Color(0xFF3A1E8A),Color(0xFF1A0E4E))),
-     Triple("新鲜","发现新歌 拓宽热爱",listOf(Color(0xFF0E6A4A),Color(0xFF062A1E)))).forEach{(m,sub,grad)->
+    Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().aspectRatio(1152f/258f),contentScale=ContentScale.FillBounds)
+    Box(Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.34f).fillMaxHeight().clickable{openChart()})}
+   Spacer(Modifier.height(10.dp))
+   // 搜索栏：定稿深色胶囊，放大镜+分隔线+麦克风+金色搜索
+   Row(Modifier.padding(horizontal=12.dp).fillMaxWidth().height(52.dp)
+    .background(Color(0xE60A0A12),RoundedCornerShape(28.dp))
+    .border(1.dp,Color(0xFF8A743F),RoundedCornerShape(28.dp)).clickable{openSearch()}
+    .padding(start=18.dp,end=6.dp),verticalAlignment=Alignment.CenterVertically){
+    Text("⌕",color=Color.White,fontSize=26.sp);Spacer(Modifier.width(10.dp))
+    Text("搜索歌曲、歌手、专辑...",color=Color(0xFFCFC8B8),fontSize=16.sp,modifier=Modifier.weight(1f))
+    Box(Modifier.width(1.dp).height(24.dp).background(Color.White.copy(.35f)))
+    Text("🎤",fontSize=19.sp,modifier=Modifier.padding(horizontal=12.dp))
+    Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFFFE3A3),Color(0xFFE8B45A))),RoundedCornerShape(24.dp))
+     .padding(horizontal=22.dp,vertical=10.dp)){Text("搜索",color=Color(0xFF3A2800),fontSize=16.sp,fontWeight=FontWeight.Bold)}}
+   Spacer(Modifier.height(16.dp))}
+  // 听歌模式：三卡整幅定稿素材，选中金框
+  item{Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+    Text("听歌模式",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.width(10.dp));Text("LISTENING MODE",color=Color(0xFFB8A888),fontSize=10.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
+    Text("为你而懂  因你而变  ›",color=Color(0xFFE8DCC0),fontSize=12.sp)}
+   Spacer(Modifier.height(10.dp))
+   Row(Modifier.padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    listOf("默认" to R.drawable.mode_default,"熟悉" to R.drawable.mode_familiar,"新鲜" to R.drawable.mode_fresh).forEach{(m,img)->
      val sel=mode==m
-     Box(Modifier.weight(1f).height(128.dp).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(grad))
-      .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.15f),RoundedCornerShape(22.dp))
+     Box(Modifier.weight(1f).aspectRatio(355f/270f).clip(RoundedCornerShape(18.dp))
+      .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.18f),RoundedCornerShape(18.dp))
       .clickable{mode=m}){
-      Image(painterResource(when(m){"默认"->R.drawable.mode_default;"熟悉"->R.drawable.mode_familiar;else->R.drawable.mode_fresh}),
-       null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-      Box(Modifier.fillMaxSize().background(Color.Black.copy(.25f)))
-      if(sel)Box(Modifier.align(Alignment.TopStart).padding(10.dp).background(Color(0xFFFFD98A),RoundedCornerShape(12.dp))
-        .padding(horizontal=8.dp,vertical=2.dp)){Text("当前",color=Color.Black,fontSize=11.sp,fontWeight=FontWeight.Bold)}
-      Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(26.dp).clip(CircleShape)
-        .border(1.dp,Color.White.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
-       Text(if(sel)"✓" else "",color=Gold,fontSize=15.sp,fontWeight=FontWeight.Bold)}
-      Column(Modifier.padding(14.dp)){
-       Spacer(Modifier.height(16.dp))
-       Text(when(m){"熟悉"->"♡";"新鲜"->"🌱";else->""},color=Color.White,fontSize=20.sp)
-       Text(m+"模式",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
-       Text(sub,color=Color.White.copy(.85f),fontSize=12.sp,maxLines=2)}
-      Row(Modifier.align(Alignment.BottomStart).padding(14.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),
-       verticalAlignment=Alignment.Bottom){listOf(8,14,20,11).forEach{h->
-        Box(Modifier.width(4.dp).height(h.dp).background(Color.White.copy(.85f),RoundedCornerShape(2.dp)))}}
-      if(sel)Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(42.dp).clip(CircleShape)
-        .border(2.dp,Color(0xFFFFD98A),CircleShape).background(Gold.copy(.35f),CircleShape),
-        contentAlignment=Alignment.Center){Text("▶",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}}
-   Spacer(Modifier.height(20.dp))}
-  // 分歌：两列大卡
-  item{Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("分歌",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
-    Text(" ●",color=Pink,fontSize=16.sp,modifier=Modifier.weight(1f))
-    Text(if(showAllCat)"收起 ›" else "全部 ›",color=Color.LightGray,fontSize=14.sp,modifier=Modifier.clickable{showAllCat=!showAllCat})}
-   Spacer(Modifier.height(12.dp))}
-  itemsIndexed((if(showAllCat)Categories else Categories.take(4)).chunked(2)){ri,row->
-   Row(Modifier.padding(horizontal=16.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+      Image(painterResource(img),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}}}
+   Spacer(Modifier.height(18.dp))}
+  // 分歌：定稿四张照片卡整幅裁入，全部展开其余分类
+  item{Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+    Text("分歌",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
+    Text("  ●",color=Pink,fontSize=11.sp,modifier=Modifier.weight(1f))
+    Text(if(showAllCat)"收起  ›" else "全部  ›",color=Color(0xFFE8DCC0),fontSize=13.sp,modifier=Modifier.clickable{showAllCat=!showAllCat})}
+   Spacer(Modifier.height(10.dp))}
+  itemsIndexed((if(showAllCat)homeCats+Categories.filter{it !in homeCats&&it!="深夜EMO"} else homeCats).chunked(2)){ri,row->
+   Row(Modifier.padding(horizontal=12.dp,vertical=5.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
     row.forEachIndexed{ci,c->
-     Box(Modifier.weight(1f).height(118.dp).clip(RoundedCornerShape(24.dp))
+     val catImg=when(c){"甜美女声"->R.drawable.cat_sweet;"DJ"->R.drawable.cat_dj;"浪漫情歌"->R.drawable.cat_love;"深夜电台"->R.drawable.cat_night;else->0}
+     Box(Modifier.weight(1f).aspectRatio(536f/280f).clip(RoundedCornerShape(18.dp))
       .background(Brush.linearGradient(catGrad[(ri*2+ci)%catGrad.size]))
-      .border(1.dp,Color.White.copy(.18f),RoundedCornerShape(24.dp))
+      .border(1.dp,Color.White.copy(.2f),RoundedCornerShape(18.dp))
       .clickable{playCategory(c)}){
-      val catImg=when(c){"甜美女声"->R.drawable.cat_sweet;"DJ"->R.drawable.cat_dj;"浪漫情歌"->R.drawable.cat_love;"深夜EMO"->R.drawable.cat_night;else->0}
-      if(catImg!=0){Image(painterResource(catImg),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-       Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.72f)))))}
-      Box(Modifier.align(Alignment.TopStart).padding(12.dp).size(34.dp).clip(CircleShape)
-        .background(Color.Black.copy(.35f),CircleShape).border(1.dp,Color.White.copy(.5f),CircleShape),
-        contentAlignment=Alignment.Center){
-       Text(when(c){"DJ"->"▥";"浪漫情歌"->"♡";"深夜EMO"->"☾";"甜美女声"->"𝄜";else->"♪"},color=Color.White,fontSize=16.sp)}
-      Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.Bottom){
-       Text(c,color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
-       Row(verticalAlignment=Alignment.CenterVertically){
-        Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=12.sp,modifier=Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-        Box(Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(.4f),CircleShape)
-         .border(1.dp,Color.White.copy(.4f),CircleShape),contentAlignment=Alignment.Center){
-         Text("›",color=Color.White,fontSize=15.sp)}}}}}
-    }}
-  // 新歌速递
+      if(catImg!=0)Image(painterResource(catImg),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+      else Column(Modifier.fillMaxSize().padding(14.dp),verticalArrangement=Arrangement.Bottom){
+       Text(c,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
+       Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}}
+    if(row.size==1)Spacer(Modifier.weight(1f))}}
+  // 新歌速递：定稿单容器列表，封面/NEW/时长/金圈播放/爱心
   item{Spacer(Modifier.height(14.dp))
-   Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("新歌速递",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
-    Spacer(Modifier.width(10.dp));Text("NEW RELEASES",color=Color.Gray,fontSize=11.sp,modifier=Modifier.weight(1f))
-    Text("换一批 ›",color=Color.LightGray,fontSize=14.sp,modifier=Modifier.clickable{newSongs=newSongs.shuffled()})}
-   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp,vertical=8.dp))}
-  itemsIndexed(newSongs){i,s->
-   Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp).background(Color(0xCC14102A),RoundedCornerShape(18.dp))
-    .clickable{Player.playList(ctx,newSongs,i);goPlay()}.padding(horizontal=14.dp,vertical=12.dp),
-    verticalAlignment=Alignment.CenterVertically){
-CoverImage(s.cover,Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
-    Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f)){
-     Text(s.name,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-     Text(s.singer,color=Color.LightGray,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-    if(i<3){Box(Modifier.background(Color(0xFF8A5A00),RoundedCornerShape(8.dp)).padding(horizontal=8.dp,vertical=3.dp)){
-     Text("NEW",color=Color(0xFFFFD98A),fontSize=11.sp,fontWeight=FontWeight.Bold)};Spacer(Modifier.width(8.dp))}
-    Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "",color=Color.LightGray,fontSize=13.sp)
-    Spacer(Modifier.width(10.dp))
-    Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp,Gold,CircleShape),contentAlignment=Alignment.Center){
-     Text("▶",color=Gold,fontSize=16.sp,fontWeight=FontWeight.Bold)}}}
-  item{Spacer(Modifier.height(20.dp))}
+   Row(Modifier.padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+    Text("新歌速递",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.width(10.dp));Text("NEW RELEASES",color=Color(0xFFB8A888),fontSize=10.sp,letterSpacing=2.sp,modifier=Modifier.weight(1f))
+    Text("全部  ›",color=Color(0xFFE8DCC0),fontSize=13.sp,modifier=Modifier.clickable{newSongs=newSongs.shuffled()})}
+   Spacer(Modifier.height(10.dp))
+   if(loading)Text("加载中…",color=Gold,modifier=Modifier.padding(horizontal=14.dp,vertical=6.dp))}
+  item{Column(Modifier.padding(horizontal=12.dp).clip(RoundedCornerShape(18.dp))
+    .background(Color(0xE612100E)).border(1.dp,Color.White.copy(.12f),RoundedCornerShape(18.dp))){
+   newSongs.take(8).forEachIndexed{i,s->
+    val isFav=Store.fav(ctx).any{it.key==s.key}
+    Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,newSongs,i);goPlay()}
+     .padding(horizontal=12.dp,vertical=9.dp),verticalAlignment=Alignment.CenterVertically){
+     CoverImage(s.cover,Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)))
+     Spacer(Modifier.width(12.dp))
+     Column(Modifier.weight(1f)){
+      Text(s.name,color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis)
+      Text(s.singer,color=Color(0xFFB8B0A0),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+     if(i==0){Box(Modifier.background(Color(0xFF9A6A1E),RoundedCornerShape(6.dp)).padding(horizontal=7.dp,vertical=2.dp)){
+      Text("NEW",color=Color(0xFFFFE3A3),fontSize=10.sp,fontWeight=FontWeight.Bold)};Spacer(Modifier.width(10.dp))}
+     Text(if(s.duration>0)"%02d:%02d".format(s.duration/60,s.duration%60) else "",color=Color(0xFFD8D0C0),fontSize=13.sp)
+     Spacer(Modifier.width(12.dp))
+     Box(Modifier.size(36.dp).clip(CircleShape).border(1.dp,Color(0xFFD8A84E),CircleShape),contentAlignment=Alignment.Center){
+      Text("▶",color=Color(0xFFFFE3A3),fontSize=14.sp)}
+     Spacer(Modifier.width(12.dp))
+     Text(if(isFav)"♥" else "♡",color=if(isFav)Pink else Color(0xFFD8D0C0),fontSize=21.sp,
+      modifier=Modifier.clickable{val l=Store.fav(ctx);if(isFav)l.removeAll{it.key==s.key} else l.add(0,s);Store.setFav(ctx,l);newSongs=newSongs.toList()})}
+    if(i<minOf(7,newSongs.size-1))Divider(color=Color.White.copy(.07f),modifier=Modifier.padding(start=70.dp,end=12.dp))}}}
+  item{Spacer(Modifier.height(18.dp))}
  }
 }
 
@@ -307,17 +281,7 @@ CoverImage(s.cover,Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)))
    }}.getOrDefault(emptyList())}
   loading=false;if(songs.isEmpty())showToast("排行榜加载失败")}
  Column{
-  // 头部：排行榜 TOP500 金字
-  Column(Modifier.padding(start=20.dp,end=20.dp,top=16.dp)){
-   Text("MUSIC CHART · ${catalog.getOrNull(chartIdx)?.first?:"热歌榜"}",color=Color(0xFFB89A55),fontSize=12.sp)
-   Row(verticalAlignment=Alignment.Bottom){
-    Text("排行榜",color=Color.White,fontSize=40.sp,fontWeight=FontWeight.Bold)
-    Spacer(Modifier.width(10.dp))
-    Text("TOP 500",color=Gold,fontSize=36.sp,fontWeight=FontWeight.Bold)}
-   Text("全网热度实时聚合 · ${srcLabels[srcIdx]} · ${catalog.size}个榜",color=Color.LightGray,fontSize=13.sp)}
-  Image(painterResource(R.drawable.chart500),null,
-   Modifier.align(Alignment.End).padding(end=16.dp).size(120.dp).clip(RoundedCornerShape(18.dp))
-    .border(1.dp,Gold.copy(.6f),RoundedCornerShape(18.dp)),contentScale=ContentScale.Crop)
+  Image(painterResource(R.drawable.chart_head),null,Modifier.fillMaxWidth().aspectRatio(1152f/495f),contentScale=ContentScale.FillBounds)
   Spacer(Modifier.height(12.dp))
   // 第一排：音源切换
   Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),
@@ -441,13 +405,28 @@ CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
  var batch by remember{mutableStateOf(false)}
  val shown=songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}
  Column{
-  Row(Modifier.padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f)){Title(if(isDownload)"下载" else "收藏",if(isDownload)"本地已下载歌曲" else "本地收藏歌曲")}
-   if(isDownload)Text("⋮",color=Color.White,fontSize=30.sp,modifier=Modifier.clickable{batch=!batch}.padding(12.dp))}
-  Box(Modifier.padding(horizontal=16.dp).fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E))),RoundedCornerShape(26.dp)).padding(20.dp)){
-   Column{Text(if(isDownload)"我的下载" else "我的收藏",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)
-    Text("${songs.size} 首",color=Cyan,fontSize=16.sp)
-    Text(if(isDownload)"把喜欢的歌，下载到本地" else "把喜欢的歌，留在这里",color=Color.LightGray,fontSize=15.sp)}}
+  Row(Modifier.padding(start=16.dp,end=8.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text(if(isDownload)"下载" else "收藏",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)
+     Text("  ●",color=Pink,fontSize=10.sp)}
+    Text(if(isDownload)"本地已下载歌曲" else "本地收藏歌曲",color=Color(0xFFB9A8FF),fontSize=13.sp)}
+   Box(Modifier.size(38.dp).clip(CircleShape).border(1.dp,Color.White.copy(.35f),CircleShape)
+    .clickable{if(isDownload)batch=!batch},contentAlignment=Alignment.Center){
+    Text("···",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)}}
+  Spacer(Modifier.height(12.dp))
+  Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().height(138.dp).clip(RoundedCornerShape(22.dp))
+   .border(1.dp,Pink.copy(.65f),RoundedCornerShape(22.dp))){
+   Image(painterResource(if(isDownload)R.drawable.down_card else R.drawable.fav_card),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+   Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xFF12082E),Color(0x8812082E),Color.Transparent))))
+   Column(Modifier.padding(18.dp)){
+    Box(Modifier.size(38.dp).clip(CircleShape).background(Pink.copy(.25f),CircleShape)
+     .border(1.dp,Pink.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
+     Text(if(isDownload)"↓" else "♡",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)}
+    Spacer(Modifier.height(8.dp))
+    Text(if(isDownload)"我的下载" else "我的收藏",color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Bold)
+    Text("${songs.size} 首",color=Color.White.copy(.9f),fontSize=14.sp)
+    Text(if(isDownload)"把喜欢的歌，下载到本地" else "把喜欢的歌，留在这里",color=Color(0xFFE8D9FF),fontSize=13.sp)}}
   Spacer(Modifier.height(14.dp))
   TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth(),
    placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
@@ -484,9 +463,22 @@ CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
       pl.songs.removeAll{it.key==s.key};Store.setPlaylists(ctx,lists);lists=Store.playlists(ctx)}.padding(start=10.dp))}){
     Player.playList(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
   return}
- Column{Title("我的歌单","自建歌单")
-  Box(Modifier.padding(horizontal=16.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).clickable{showNew=true}.padding(20.dp)){
-   Text("＋ 新建歌单",color=Pink,fontSize=20.sp,fontWeight=FontWeight.Bold)}
+ Column{
+  Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Text("我的歌单 ✦",color=Color.White,fontSize=27.sp,fontWeight=FontWeight.Bold)
+    Text("共 ${lists.size} 个歌单 · ${lists.sumOf{it.songs.size}} 首歌曲",color=Color(0xFFB9A8FF),fontSize=13.sp)}
+   Text("⌕",color=Color.White,fontSize=24.sp);Spacer(Modifier.width(16.dp));Text("⚙",color=Color.White,fontSize=20.sp)}
+  Spacer(Modifier.height(12.dp))
+  Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+   listOf("全部","自建","收藏","最近").forEachIndexed{i,t->
+    Box(Modifier.background(if(i==0)Brush.linearGradient(listOf(Pink,Color(0xFF8A4DFF))) else Brush.linearGradient(listOf(Color(0xFF1A1440),Color(0xFF1A1440))),RoundedCornerShape(20.dp))
+     .border(1.dp,if(i==0)Pink else Color.White.copy(.25f),RoundedCornerShape(20.dp)).padding(horizontal=18.dp,vertical=7.dp)){
+     Text(t,color=Color.White,fontSize=14.sp,fontWeight=if(i==0)FontWeight.Bold else FontWeight.Normal)}}}
+  Spacer(Modifier.height(14.dp))
+  Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(917f/208f).clip(RoundedCornerShape(20.dp))
+   .border(1.dp,Pink.copy(.6f),RoundedCornerShape(20.dp)).clickable{showNew=true}){
+   Image(painterResource(R.drawable.playlist_new),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
   Spacer(Modifier.height(10.dp))
   LazyColumn{itemsIndexed(lists){i,pl->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).clickable{openIdx=i}.padding(18.dp),
@@ -543,11 +535,25 @@ CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
  val ctx=LocalContext.current
  var quality by remember{mutableStateOf(Store.getStr(ctx,"quality","320k"))}
  LazyColumn{
-  item{Title("我的","音乐爱好者")
-   Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-    listOf("${Store.fav(ctx).size}\n收藏歌曲","${Store.downloads(ctx).size}\n下载歌曲","${Store.playlists(ctx).size}\n我的歌单").forEach{t->
-     Box(Modifier.weight(1f).background(Card,RoundedCornerShape(22.dp)).padding(vertical=16.dp),contentAlignment=Alignment.Center){
-      Text(t,color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}}
+  item{
+   Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.weight(1f)){
+     Text("我的",fontSize=34.sp,fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Cyan,Pink))))
+     Text("MY MUSIC · 音乐让生活更动听",color=Color(0xFFB9A8FF),fontSize=11.sp,letterSpacing=1.sp)}
+    Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp,Cyan.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
+     Text("⚙",color=Cyan,fontSize=20.sp)}}
+   Spacer(Modifier.height(12.dp))
+   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(1083f/327f).clip(RoundedCornerShape(22.dp))
+    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(22.dp))){
+    Image(painterResource(R.drawable.mine_profile),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
+   Spacer(Modifier.height(12.dp))
+   Row(Modifier.padding(horizontal=14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    .background(Color(0xCC171233)).border(1.dp,Color.White.copy(.15f),RoundedCornerShape(18.dp)).padding(vertical=14.dp)){
+    listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单").forEachIndexed{i,(n,t)->
+     if(i>0)Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(.18f)))
+     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+      Text("$n",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
+      Text(t,color=Color(0xFFB9A8FF),fontSize=12.sp)}}}
    Spacer(Modifier.height(14.dp))}
   item{MineRow("音源导入管理","在线 / 本地"){openSources()}}
   item{MineRow("我的歌单","自建歌单"){openPlaylists()}}
@@ -562,16 +568,21 @@ CoverImage(s.cover,Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.13"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.13\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.15"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.15\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
- Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).clickable{onClick()}.padding(18.dp),
+ Row(Modifier.padding(horizontal=14.dp,vertical=5.dp).fillMaxWidth().background(Color(0xCC171233),RoundedCornerShape(20.dp))
+  .border(1.dp,Color.White.copy(.12f),RoundedCornerShape(20.dp)).clickable{onClick()}.padding(horizontal=16.dp,vertical=14.dp),
   verticalAlignment=Alignment.CenterVertically){
-  Column(Modifier.weight(1f)){Text(t,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
-   Text(s,color=Color.LightGray,fontSize=14.sp)}
-  Text("›",color=Cyan,fontSize=26.sp)}}
+  Box(Modifier.size(42.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Pink.copy(.5f),Cyan.copy(.25f))),CircleShape)
+   .border(1.dp,Pink.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
+   Text(when(t){"音源导入管理"->"▣";"我的歌单"->"♪";"音效设置"->"𝄜";"下载设置"->"↓";"皮肤切换"->"🎨";else->"ⓘ"},color=Color.White,fontSize=18.sp)}
+  Spacer(Modifier.width(14.dp))
+  Column(Modifier.weight(1f)){Text(t,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+   Text(s,color=Color(0xFFB9A8FF),fontSize=13.sp)}
+  Text("›",color=Color.LightGray,fontSize=24.sp)}}
 
 data class LyricLine(val timeMs:Long,val text:String)
 fun parseLyric(raw:String):List<LyricLine>{
@@ -631,7 +642,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   Box(Modifier.background(Color(0xFF171233),RoundedCornerShape(20.dp)).border(1.dp,Color.White.copy(.25f),RoundedCornerShape(20.dp))
    .padding(horizontal=18.dp,vertical=6.dp)){Text("··· 正在播放",color=Color.White,fontSize=14.sp)}
   Spacer(Modifier.height(12.dp))
-  Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(36.dp))
+  Box(Modifier.size(252.dp).clip(RoundedCornerShape(28.dp)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp))
    .background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg))),contentAlignment=Alignment.Center){
    if(song!=null&&song.cover.isNotEmpty())CoverImage(song.cover,Modifier.fillMaxSize())
    Particles(Player.playing)
@@ -641,7 +652,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      val h=if(Player.playing)8+((i*37)%26) else 6
      Box(Modifier.width(4.dp).height(h.dp).background(if(i<18)Cyan else Pink,RoundedCornerShape(2.dp)))}}}
   Spacer(Modifier.height(14.dp))
-  Text(song?.name?:"还没播放",color=Color.White,fontSize=30.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center)
+  Text(song?.name?:"还没播放",fontSize=32.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis,textAlign=TextAlign.Center,style=TextStyle(brush=Brush.linearGradient(listOf(Color.White,Cyan,Pink))))
   Text(song?.let{"${it.singer}  |  ${it.album.ifEmpty{srcLabel(it.source)}}" }?:"去主页选分类，或搜索歌曲",color=Cyan,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   if(song!=null)Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(top=8.dp)){
    Box(Modifier.border(1.dp,Cyan,RoundedCornerShape(16.dp)).padding(horizontal=12.dp,vertical=4.dp)){
