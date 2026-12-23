@@ -651,7 +651,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   Spacer(Modifier.height(10.dp))
   // 定稿：大标题左对齐渐变，歌手|专辑，徽章行
   Column(Modifier.fillMaxWidth()){
-   Text(song?.name?:"还没播放",fontSize=40.sp,fontWeight=FontWeight.Bold,lineHeight=44.sp,maxLines=2,
+   Text(song?.name?:"还没播放",fontSize=34.sp,fontWeight=FontWeight.Bold,lineHeight=38.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
     style=TextStyle(brush=Brush.linearGradient(listOf(Color.White,Color(0xFF9FE8FF),Cyan))))
    Spacer(Modifier.height(4.dp))
    Row(verticalAlignment=Alignment.CenterVertically){
@@ -667,37 +667,34 @@ fun parseLyric(raw:String):List<LyricLine>{
      Text("✦ ${Player.effect.label}",color=Color(0xFFFFC7F2),fontSize=13.sp,fontWeight=FontWeight.Bold)}
     Spacer(Modifier.weight(1f))
     Text(if(song.duration>0)fmt(song.duration*1000L) else "",color=Color.LightGray,fontSize=13.sp)}}
-  Spacer(Modifier.height(16.dp))
+  Spacer(Modifier.height(10.dp))
   // 定稿封面：居中方图+粒子+底部频谱
-  Box(Modifier.size(238.dp).clip(RoundedCornerShape(24.dp)).border(1.dp,Pink.copy(.65f),RoundedCornerShape(24.dp))
+  Box(Modifier.size(204.dp).clip(RoundedCornerShape(24.dp)).border(1.dp,Pink.copy(.65f),RoundedCornerShape(24.dp))
    .background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg))),contentAlignment=Alignment.Center){
+   // 真实封面干净显示，粒子只作无封面时的星光封面，不叠加遮挡专辑图
    if(song!=null&&song.cover.isNotEmpty())CoverImage(song.cover,Modifier.fillMaxSize())
-   Particles(Player.playing)
-   if(song==null||song.cover.isEmpty())Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)
-   Row(Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(3.dp),
-    verticalAlignment=Alignment.Bottom){(0 until 36).forEach{i->
-     val h=if(Player.playing)8+((i*37)%26) else 6
-     Box(Modifier.width(4.dp).height(h.dp).background(if(i<18)Cyan else Pink,RoundedCornerShape(2.dp)))}}}
-  Spacer(Modifier.height(12.dp))
+   else{Particles(Player.playing)
+    Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)}}
+  Spacer(Modifier.height(8.dp))
   if(Player.loading)Text("加载中…",color=Gold,fontSize=15.sp)
-  if(Player.error.isNotEmpty())Text(Player.error,color=Color(0xFFFF7A7A),fontSize=15.sp)
+  if(Player.error.isNotEmpty())Text(Player.error,color=Color(0xFFFF7A7A),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
   // 歌词区定稿：五句窗口居中，当前句大字发光，收藏/下载右下
   Box(Modifier.fillMaxWidth().weight(1f)){
    if(lines.isEmpty())Text(if(song==null)"" else "暂无歌词",color=Color.Gray,fontSize=17.sp,modifier=Modifier.align(Alignment.Center))
    else Column(Modifier.fillMaxSize().padding(end=52.dp),horizontalAlignment=Alignment.CenterHorizontally,
     verticalArrangement=Arrangement.Center){
     val center=if(curLine>=0)curLine else 0
-    for(off in -2..2){
+    for(off in -1..2){
      val idx=center+off
      if(idx in lines.indices){
       Text(lines[idx].text,textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis,
        color=when(off){0->Color.White;-2,-1->Color(0xFF7FB8FF);1->Color(0xFFFF8FE8);else->Color(0xFFB48CFF)},
-       fontSize=when(off){0->27.sp;-1,1->18.sp;else->15.sp},
+       fontSize=when(off){0->24.sp;-1,1->16.sp;else->15.sp},
        fontWeight=if(off==0)FontWeight.Bold else FontWeight.Normal,
-       lineHeight=when(off){0->32.sp;else->22.sp},
-       modifier=Modifier.padding(vertical=if(off==0)8.dp else 4.dp))}}}
-   Column(Modifier.align(Alignment.BottomEnd),horizontalAlignment=Alignment.CenterHorizontally,
-    verticalArrangement=Arrangement.spacedBy(14.dp)){
+       lineHeight=when(off){0->29.sp;else->20.sp},
+       modifier=Modifier.padding(vertical=if(off==0)5.dp else 3.dp))}}}
+   Column(Modifier.align(Alignment.CenterEnd),horizontalAlignment=Alignment.CenterHorizontally,
+    verticalArrangement=Arrangement.spacedBy(10.dp)){
     val isFav=song!=null&&Store.fav(ctx).any{it.key==song.key}
     Text(if(isFav)"♥" else "♡",color=Pink,fontSize=34.sp,modifier=Modifier.clickable{
      if(song!=null){val l=Store.fav(ctx);if(isFav)l.removeAll{it.key==song.key} else l.add(0,song)

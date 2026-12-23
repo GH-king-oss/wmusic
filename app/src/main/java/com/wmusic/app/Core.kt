@@ -274,5 +274,6 @@ object Store{
   prefs(c).edit().putString("pl",a.toString()).apply()}
  fun getStr(c:Context,k:String,d:String="")=prefs(c).getString(k,d)?:d
  fun putStr(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).apply()}
+ fun putStrSync(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).commit()}
  fun downloadFile(c:Context,s:Song):File{val d=File(c.filesDir,"music");d.mkdirs();return File(d,s.key.replace(":","_")+".audio")}
 }

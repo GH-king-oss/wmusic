@@ -44,11 +44,26 @@ object LxEngine{
  private fun evalString(context:JSContext,script:String):String{
   val r=runCatching{context.evaluate(script,"poll.js",String::class.java)}.getOrNull();pump(context);return r?:""}
 
- fun sources(c:Context):MutableList<LxSource>{
-  val a=JSONArray(Store.getStr(c,"lx_sources","[]"));val out=mutableListOf<LxSource>()
-  for(i in 0 until a.length()){val o=a.getJSONObject(i);out+=LxSource(o.optString("name"),o.optString("author"),o.optString("version"),o.optString("file"),o.optBoolean("enabled",true))}
+ private fun parseSources(raw:String):MutableList<LxSource>{
+  val out=mutableListOf<LxSource>();runCatching{val a=JSONArray(raw)
+   for(i in 0 until a.length()){val o=a.getJSONObject(i)
+    out+=LxSource(o.optString("name"),o.optString("author"),o.optString("version"),o.optString("file"),o.optBoolean("enabled",true))}}
   return out}
- fun saveSources(c:Context,l:List<LxSource>){val a=JSONArray();l.forEach{a.put(it.toJson())};Store.putStr(c,"lx_sources",a.toString())}
+ fun sources(c:Context):MutableList<LxSource>{
+  // 音源不能丢：prefs 为空时先读文件备份，再扫描脚本目录自动恢复并回写
+  var out=parseSources(Store.getStr(c,"lx_sources","[]"))
+  val dir=File(c.filesDir,"lx")
+  if(out.isEmpty())out=parseSources(runCatching{File(dir,"sources.json").readText()}.getOrDefault("[]"))
+  if(out.isEmpty()&&dir.isDirectory){
+   dir.listFiles{ f->f.extension=="js"}?.sortedByDescending{it.lastModified()}?.forEach{f->
+    val head=runCatching{f.readText().take(3000)}.getOrDefault("")
+    out+=LxSource(meta(head,"name").ifEmpty{"自定义音源"},meta(head,"author"),meta(head,"version"),f.name,true)}}
+  out=out.filter{it.file.isNotEmpty()&&File(dir,it.file).exists()}.toMutableList()
+  if(out.isNotEmpty())saveSources(c,out)
+  return out}
+ fun saveSources(c:Context,l:List<LxSource>){val a=JSONArray();l.forEach{a.put(it.toJson())}
+  Store.putStrSync(c,"lx_sources",a.toString())
+  runCatching{val dir=File(c.filesDir,"lx");dir.mkdirs();File(dir,"sources.json").writeText(a.toString())}}
 
  private fun meta(script:String,key:String):String{
   val m=Regex("""@\s*$key\s+(.+)""").find(script.take(3000));return m?.groupValues?.get(1)?.trim()?:""}
