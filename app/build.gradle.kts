@@ -42,3 +42,9 @@ dependencies {
 val iconOut = file("src/main/res/drawable-nodpi/app_icon_png.png")
 iconOut.parentFile.mkdirs()
 Files.write(iconOut.toPath(), Base64.getMimeDecoder().decode(file("icon.b64").readText()))
+
+// 生图素材（主页横幅/模式卡/分类卡/排行榜500）：配置期解码 assets-b64 成 JPG 资源
+file("assets-b64").listFiles()?.filter{it.name.endsWith(".b64")}?.forEach{f->
+ val out=file("src/main/res/drawable-nodpi/"+f.name.removeSuffix(".b64")+".jpg")
+ out.parentFile.mkdirs()
+ Files.write(out.toPath(),Base64.getMimeDecoder().decode(f.readText()))}

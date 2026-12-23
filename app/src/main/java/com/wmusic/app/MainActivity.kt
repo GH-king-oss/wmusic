@@ -28,6 +28,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,7 +142,9 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   listOf(Color(0xFF4A2A00),Color(0xFF2A1160)),listOf(Color(0xFF0E4A2A),Color(0xFF12082E)))
  LazyColumn{
   // 定稿主页：金字万律归宗+因你而聚为律而归，右上排行榜胶囊
-  item{Row(Modifier.padding(start=20.dp,end=16.dp,top=18.dp),verticalAlignment=Alignment.CenterVertically){
+  item{Box(Modifier.fillMaxWidth()){
+    Image(painterResource(R.drawable.home_banner),null,Modifier.fillMaxWidth().height(170.dp),contentScale=ContentScale.Crop)
+    Row(Modifier.padding(start=20.dp,end=16.dp,top=18.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
      Text("万律归宗",color=Gold,fontSize=44.sp,fontWeight=FontWeight.Bold)
      Text("因你而聚，为律而归",color=Color(0xFFE8D9B0),fontSize=15.sp)}
@@ -148,7 +152,7 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
      .border(1.dp,Gold,RoundedCornerShape(28.dp)).clickable{openChart()}.padding(horizontal=16.dp,vertical=10.dp)){
      Column(horizontalAlignment=Alignment.CenterHorizontally){
       Text("🏆 排行榜 ›",color=Gold,fontSize=17.sp,fontWeight=FontWeight.Bold)
-      Text("CHART",color=Color(0xFFB89A55),fontSize=10.sp)}}}}
+      Text("CHART",color=Color(0xFFB89A55),fontSize=10.sp)}}}}}
   // 搜索栏：放大镜+语音+金色搜索
   item{Spacer(Modifier.height(14.dp))
    Row(Modifier.padding(horizontal=16.dp).fillMaxWidth().background(Color(0xCC0A0A18),RoundedCornerShape(30.dp))
@@ -170,10 +174,13 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
      Triple("熟悉","常听的歌 收藏的旋律",listOf(Color(0xFF3A1E8A),Color(0xFF1A0E4E))),
      Triple("新鲜","发现新歌 拓宽热爱",listOf(Color(0xFF0E6A4A),Color(0xFF062A1E)))).forEach{(m,sub,grad)->
      val sel=mode==m
-     Box(Modifier.weight(1f).height(128.dp).background(Brush.linearGradient(grad),RoundedCornerShape(22.dp))
+     Box(Modifier.weight(1f).height(128.dp).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(grad))
       .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.15f),RoundedCornerShape(22.dp))
-      .clickable{mode=m}.padding(14.dp)){
-      Column{
+      .clickable{mode=m}){
+      Image(painterResource(when(m){"默认"->R.drawable.mode_default;"熟悉"->R.drawable.mode_familiar;else->R.drawable.mode_fresh}),
+       null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+      Box(Modifier.fillMaxSize().background(Color.Black.copy(.25f)))
+      Column(Modifier.padding(14.dp)){
        Text(if(sel)"● 当前" else "○",color=if(sel)Gold else Color.White.copy(.6f),fontSize=12.sp,fontWeight=FontWeight.Bold)
        Spacer(Modifier.height(8.dp))
        Text(m+"模式",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
@@ -189,11 +196,14 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   itemsIndexed(Categories.chunked(2)){ri,row->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
     row.forEachIndexed{ci,c->
-     Box(Modifier.weight(1f).height(118.dp)
-      .background(Brush.linearGradient(catGrad[(ri*2+ci)%catGrad.size]),RoundedCornerShape(24.dp))
+     Box(Modifier.weight(1f).height(118.dp).clip(RoundedCornerShape(24.dp))
+      .background(Brush.linearGradient(catGrad[(ri*2+ci)%catGrad.size]))
       .border(1.dp,Color.White.copy(.18f),RoundedCornerShape(24.dp))
-      .clickable{playCategory(c)}.padding(16.dp)){
-      Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Bottom){
+      .clickable{playCategory(c)}){
+      val catImg=when(c){"甜美女声"->R.drawable.cat_sweet;"DJ"->R.drawable.cat_dj;"浪漫情歌"->R.drawable.cat_love;"深夜EMO"->R.drawable.cat_night;else->0}
+      if(catImg!=0){Image(painterResource(catImg),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+       Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.72f)))))}
+      Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.Bottom){
        Text("♪",color=Gold,fontSize=18.sp)
        Text(c,color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
        Row{Text(catSub[c]?:"",color=Color.White.copy(.85f),fontSize=12.sp,modifier=Modifier.weight(1f));Text("›",color=Gold,fontSize=16.sp)}}}}
@@ -267,6 +277,9 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
     Spacer(Modifier.width(10.dp))
     Text("TOP 500",color=Gold,fontSize=36.sp,fontWeight=FontWeight.Bold)}
    Text("全网热度实时聚合 · ${srcLabels[srcIdx]} · ${catalog.size}个榜",color=Color.LightGray,fontSize=13.sp)}
+  Image(painterResource(R.drawable.chart500),null,
+   Modifier.align(Alignment.End).padding(end=16.dp).size(120.dp).clip(RoundedCornerShape(18.dp))
+    .border(1.dp,Gold.copy(.6f),RoundedCornerShape(18.dp)),contentScale=ContentScale.Crop)
   Spacer(Modifier.height(12.dp))
   // 第一排：音源切换
   Row(Modifier.padding(horizontal=16.dp).horizontalScroll(rememberScrollState()),
