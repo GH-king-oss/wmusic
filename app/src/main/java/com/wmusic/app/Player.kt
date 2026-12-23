@@ -48,7 +48,7 @@ object Player{
  fun playList(c:Context,list:List<Song>,start:Int){
   init(c);queue=list;index=start.coerceIn(0,maxOf(0,list.size-1));playCurrent()}
  fun playCurrent(){
-  val song=current?:return;val c=ctx();loading=true;error="";lyricText=""
+  val song=current?:return;val c=ctx();loading=true;error="";lyricText="";position=0;duration=0;playing=false
   scope.launch{
    try{
     val local=Store.downloadFile(c,song)
@@ -116,11 +116,11 @@ object Player{
   val player=MediaPlayer()
   player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
   player.setDataSource(url)
-  player.setOnPreparedListener{loading=false;duration=it.duration.toLong();it.start();playing=true;applyFx();PlaybackService.refresh(ctx())}
+  player.setOnPreparedListener{try{loading=false;duration=maxOf(0,it.duration).toLong();it.start();playing=true;applyFx()}catch(e:Throwable){error="起播失败：${e.message}"};runCatching{PlaybackService.refresh(ctx())}}
   player.setOnCompletionListener{next(auto=true)}
   player.setOnErrorListener{_,what,extra->loading=false;playing=false;error="播放器错误 $what/$extra";true}
   mp=player;player.prepareAsync()
-  PlaybackService.start(ctx())
+  runCatching{PlaybackService.start(ctx())}
   startTicker()}
  private var ticker:Job?=null
  private fun startTicker(){ticker?.cancel();ticker=scope.launch{while(true){delay(500)
@@ -129,7 +129,7 @@ object Player{
     duration=((v?.mpv?.getPropertyString("duration")?.toDoubleOrNull()?:0.0)*1000).toLong()
     playing=v?.mpv?.getPropertyString("pause")=="no";if(duration>0)loading=false
     if(v?.mpv?.getPropertyString("eof-reached")=="yes"&&duration>0)next(auto=true)}
-   else{position=mp?.currentPosition?.toLong()?:0L;duration=mp?.duration?.toLong()?:duration;playing=mp?.isPlaying==true}}}}}}
+   else{position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong();playing=mp?.isPlaying==true}}}}}}
  fun toggle(){try{toggleInner()}catch(e:Throwable){error="操作失败：${e.message}"}}
  private fun toggleInner(){if(usingMpv){val v=mpvView?:return;val paused=v.mpv.getPropertyString("pause")=="yes";v.mpv.setPropertyString("pause",if(paused)"no" else "yes");playing=paused}else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}};PlaybackService.refresh(ctx())}
  fun seekTo(ms:Long){if(usingMpv)runCatching{mpvView?.mpv?.command("seek",(ms/1000.0).toString(),"absolute")} else runCatching{mp?.seekTo(ms.toInt())};position=ms}
@@ -157,18 +157,24 @@ object Player{
  fun applyFx(){
   if(usingMpv){applyMpvFx();return}
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
+  if(effect==Effect.NONE&&headphone==Headphone.NONE){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
   runCatching{
-   if(eq==null){eq=Equalizer(0,session);bass=BassBoost(0,session);virt=Virtualizer(0,session);reverb=PresetReverb(0,session);loud=LoudnessEnhancer(session)}
+   if(eq==null)eq=runCatching{Equalizer(0,session)}.getOrNull()
+   if(bass==null)bass=runCatching{BassBoost(0,session)}.getOrNull()
+   if(virt==null)virt=runCatching{Virtualizer(0,session)}.getOrNull()
+   if(reverb==null)reverb=runCatching{PresetReverb(0,session)}.getOrNull()
+   if(loud==null)loud=runCatching{LoudnessEnhancer(session)}.getOrNull()
+   if(eq==null)return
    val g=gains();val bands=eq!!.numberOfBands.toInt()
    for(b in 0 until bands){val freq=eq!!.getCenterFreq(b.toShort())/1000
     val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
     eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
    eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE
-   bass!!.setStrength(when(effect){Effect.BASS->900;Effect.PANORAMA_51->500;else->0}.toShort());bass!!.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51
-   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->700;Effect.HIFI->400;else->0};virt!!.setStrength(vs.toShort());virt!!.enabled=vs>0
-   reverb!!.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEROOM;Effect.PANORAMA_51->PresetReverb.PRESET_MEDIUMHALL;else->PresetReverb.PRESET_NONE}
-   reverb!!.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
-   loud!!.setTargetGain(if(effect==Effect.HIFI)300 else 0);loud!!.enabled=effect==Effect.HIFI
+   bass?.setStrength(when(effect){Effect.BASS->900;Effect.PANORAMA_51->500;else->0}.toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51
+   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->700;Effect.HIFI->400;else->0};virt?.setStrength(vs.toShort());virt?.enabled=vs>0
+   reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEROOM;Effect.PANORAMA_51->PresetReverb.PRESET_MEDIUMHALL;else->PresetReverb.PRESET_NONE}
+   reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
+   loud?.setTargetGain(if(effect==Effect.HIFI)300 else 0);loud?.enabled=effect==Effect.HIFI
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return;scope.launch{
@@ -192,10 +198,10 @@ class PlaybackService:Service(){
     override fun onSkipToNext(){Player.next()};override fun onSkipToPrevious(){Player.prev()}
     override fun onSeekTo(pos:Long){Player.seekTo(pos)}})
    isActive=true}
-  startForeground(1,buildNotification())}
+  runCatching{if(Build.VERSION.SDK_INT>=29)startForeground(1,buildNotification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(1,buildNotification())}}
  override fun onStartCommand(i:Intent?,f:Int,id:Int):Int{
   when(i?.action){"toggle"->Player.toggle();"next"->Player.next();"prev"->Player.prev()}
-  runCatching{startForeground(1,buildNotification())};updateState();return START_STICKY}
+  runCatching{runCatching{if(Build.VERSION.SDK_INT>=29)startForeground(1,buildNotification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(1,buildNotification())}};updateState();return START_STICKY}
  private fun updateState(){runCatching{session?.setPlaybackState(PlaybackState.Builder()
   .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO)
   .setState(if(Player.playing)PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,Player.position,1f).build())
@@ -215,7 +221,7 @@ class PlaybackService:Service(){
    .setStyle(Notification.MediaStyle().setMediaSession(session?.sessionToken).setShowActionsInCompactView(0,1,2))
    .build()}
  companion object{const val CH="playback"
-  fun start(c:Context){val i=Intent(c,PlaybackService::class.java)
-   if(Build.VERSION.SDK_INT>=26)c.startForegroundService(i) else c.startService(i)}
+  fun start(c:Context){runCatching{val i=Intent(c,PlaybackService::class.java)
+   if(Build.VERSION.SDK_INT>=26)c.startForegroundService(i) else c.startService(i)}}
   fun refresh(c:Context){runCatching{start(c)}}}
 }

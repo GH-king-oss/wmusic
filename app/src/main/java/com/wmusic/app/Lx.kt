@@ -6,7 +6,6 @@ import com.quickjs.JSContext
 import com.quickjs.JSObject
 import com.quickjs.QuickJS
 import com.quickjs.plugin.ConsolePlugin
-import com.quickjs.plugin.SetTimeoutPlugin
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

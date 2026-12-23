@@ -41,7 +41,11 @@ enum class Tab(val label:String,val icon:String){HOME("主页","⌂"),DOWNLOAD("
 enum class Overlay{NONE,SEARCH,CHART,PLAYLISTS,SOURCES}
 
 class MainActivity:ComponentActivity(){
- override fun onCreate(b:Bundle?){super.onCreate(b);Player.init(this)
+ override fun onCreate(b:Bundle?){super.onCreate(b)
+  val prev=Thread.getDefaultUncaughtExceptionHandler()
+  Thread.setDefaultUncaughtExceptionHandler{th,e->runCatching{java.io.File(filesDir,"crash.log").writeText(
+   java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(java.util.Date())+"\n"+android.util.Log.getStackTraceString(e))};prev?.uncaughtException(th,e)}
+  Player.init(this)
   if(Build.VERSION.SDK_INT>=33)runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)}
   setContent{App()}}}
 
@@ -370,7 +374,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
      Text(q,color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}}}}}
   item{MineRow("下载设置","下载到应用本地，下载页批量删除"){showToast("播放页点下载图标")}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
-  item{MineRow("关于","万律归宗 0.2.0"){showToast("万律归宗 0.2.0")}}
+  item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
+   MineRow("关于","万律归宗 0.3.5"+if(crash.isNotEmpty())" · 有崩溃日志" else ""){showToast(if(crash.isEmpty())"万律归宗 0.3.5" else crash.take(300))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -454,7 +459,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   // 进度条
   Row(verticalAlignment=Alignment.CenterVertically){
    Text(fmt(Player.position),color=Color.LightGray,fontSize=13.sp)
-   Slider(value=if(Player.duration>0)Player.position.toFloat()/Player.duration else 0f,
+   Slider(value=if(Player.duration>0)(Player.position.toFloat()/Player.duration).coerceIn(0f,1f) else 0f,
     onValueChange={if(Player.duration>0)Player.seekTo((it*Player.duration).toLong())},
     modifier=Modifier.weight(1f),
     colors=SliderDefaults.colors(thumbColor=Pink,activeTrackColor=Pink,inactiveTrackColor=Color(0xFF33235E)))
