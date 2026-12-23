@@ -524,8 +524,8 @@ fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%6
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{val crash=runCatching{java.io.File(ctx.filesDir,"crash.log").readText()}.getOrDefault("")
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.11"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.11\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.12"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.12\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -646,12 +646,35 @@ fun parseLyric(raw:String):List<LyricLine>{
   }
  }
  if(showQueue){
-  AlertDialog(onDismissRequest={showQueue=false},title={Text("播放队列 ${Player.queue.size} 首")},
-   text={LazyColumn(Modifier.heightIn(max=420.dp)){itemsIndexed(Player.queue){i,s->
-    Text("${i+1}. ${s.name} · ${s.singer}",fontSize=17.sp,
-     color=if(s.key==song?.key)Pink else Color.Unspecified,fontWeight=if(s.key==song?.key)FontWeight.Bold else FontWeight.Normal,
-     modifier=Modifier.fillMaxWidth().clickable{Player.playList(ctx,Player.queue,i);showQueue=false}.padding(vertical=10.dp))}}},
-   confirmButton={Button(onClick={showQueue=false}){Text("关闭")}})
+  // 播放队列：底部弹出列表（AlertDialog 内 LazyColumn 不显示，改 Dialog+固定高度）
+  androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false}){
+   Column(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clip(RoundedCornerShape(28.dp))
+    .background(Color(0xFF12082E)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
+    Row(verticalAlignment=Alignment.CenterVertically){
+     Text("播放队列",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
+     Spacer(Modifier.width(10.dp))
+     Text("${Player.queue.size} 首",color=Cyan,fontSize=15.sp,modifier=Modifier.weight(1f))
+     Text("✕",color=Color.LightGray,fontSize=22.sp,modifier=Modifier.clickable{showQueue=false}.padding(6.dp))}
+    Spacer(Modifier.height(10.dp))
+    if(Player.queue.isEmpty())Text("队列为空，先选一首歌",color=Color.Gray,fontSize=17.sp)
+    else{
+     val qState=rememberLazyListState()
+     LaunchedEffect(Unit){if(Player.index>2)runCatching{qState.scrollToItem(Player.index-2)}}
+     LazyColumn(state=qState,modifier=Modifier.weight(1f)){
+      itemsIndexed(Player.queue){i,s->val cur=i==Player.index
+       Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(if(cur)Color(0xFF2A1160) else Color.Transparent)
+        .border(if(cur)1.dp else 0.dp,if(cur)Pink else Color.Transparent,RoundedCornerShape(16.dp))
+        .clickable{Player.playList(ctx,Player.queue,i);showQueue=false}
+        .padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
+        Text(if(cur)"▶" else "${i+1}",color=if(cur)Pink else Cyan,fontSize=16.sp,
+         fontWeight=FontWeight.Bold,modifier=Modifier.width(40.dp))
+        Column(Modifier.weight(1f)){
+         Text(s.name,color=if(cur)Pink else Color.White,fontSize=17.sp,
+          fontWeight=if(cur)FontWeight.Bold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
+         Text("${s.singer} · ${srcLabel(s.source)}",color=Color.LightGray,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+        Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "",color=Color.Gray,fontSize=13.sp)}
+       Divider(color=Color.White.copy(.06f))}}}}}
  }
  if(showFx){
   // 音效管理定稿：黑金殿堂，全景主卡+精选2x2+耳机适配3卡+立即应用
