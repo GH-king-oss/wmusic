@@ -62,7 +62,7 @@ object Brain{
   runCatching{db(c).rawQuery("SELECT key,plays,completes,skips,last FROM song_stat",null).use{cur->
    while(cur.moveToNext())out[cur.getString(0)]=Stat(cur.getInt(1),cur.getInt(2),cur.getInt(3),cur.getLong(4))}}
   return out}
- @Synchronized fun heardKeys(c:Context):Set<String>=stats(c).keys
+ @Synchronized fun heardKeys(c:Context):Set<String> = stats(c).keys
  /** 歌手亲和：听得多/完播多/收藏的歌手权重高，切歌多降权 */
  @Synchronized fun singerAffinity(c:Context):Map<String,Double>{
   val out=mutableMapOf<String,Double>()
