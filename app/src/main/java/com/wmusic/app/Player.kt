@@ -1,4 +1,6 @@
 package com.wmusic.app
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.app.*
 import android.content.*
 import android.media.*
@@ -73,13 +75,13 @@ object Player{
    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}}
   playJob=scope.launch{
    try{
-    val local=Store.downloadFile(c,song)
-    val url=if(local.exists()&&local.length()>10000)local.absolutePath
+    val local=Store.downloadFile(c,song);val localUri=Store.downloadUri(c,song)
+    val url=if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
      else urlCache[song.key]?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{urlCache[song.key]=it}
     Stage.log(c,"resolved gen=$gen")
     if(gen!=playGen.get())return@launch
     withContext(Dispatchers.Main){if(gen==playGen.get())startMedia(url,song,gen)}
-    Store.addHeard(c,song)
+    Store.addHeard(c,song);Brain.onPlay(c,song)
     prefetchNext(gen)
    }catch(e:Throwable){if(gen==playGen.get())withContext(Dispatchers.Main){loading=false;playing=false;error=e.message?:"播放失败"}}
   }}
@@ -160,6 +162,9 @@ object Player{
   shuffleHistory.clear();Store.putStr(ctx(),"playmode",mode.name);return mode}
  fun next(auto:Boolean=false){
   if(queue.isEmpty())return
+  // AI大脑记忆：自动播完=完播加权；手动早切(<30秒)=切歌降权
+  current?.let{s->if(auto)Brain.onComplete(ctx(),s)
+   else if(position in 1..30000&&duration>60000)Brain.onSkip(ctx(),s)}
   when(mode){
    PlayMode.SINGLE->if(auto){ // 单曲循环：原地重播，不重新解析/取歌词
      val e=exo;val p=mp
@@ -230,8 +235,17 @@ object Player{
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return;scope.launch{
    try{val url=urlCache[song.key]?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"))
-    val f=Store.downloadFile(c,song);val tmp=File(f.absolutePath+".part")
-    tmp.writeBytes(Net.bytes(url));tmp.renameTo(f)
+    val bytes=Net.bytes(url);val tree=Store.downloadDirUri(c)
+    if(tree.isNotEmpty()){
+     val treeUri=Uri.parse(tree);val docId=DocumentsContract.getTreeDocumentId(treeUri)
+     val parent=DocumentsContract.buildDocumentUriUsingTree(treeUri,docId)
+     val name=(song.name+" - "+song.singer).replace(Regex("[\\\\/:*?\"<>|]"),"_")+".audio"
+     val doc=DocumentsContract.createDocument(c.contentResolver,parent,"audio/*",name)?:error("无法在所选目录创建文件")
+     c.contentResolver.openOutputStream(doc)?.use{it.write(bytes)}?:error("无法写入所选目录")
+     Store.setDownloadUri(c,song,doc.toString())
+    }else{
+     val f=Store.downloadFile(c,song);val tmp=File(f.absolutePath+".part")
+     tmp.writeBytes(bytes);tmp.renameTo(f);Store.clearDownloadUri(c,song)}
     val l=Store.downloads(c);l.removeAll{it.key==song.key};l.add(0,song);Store.setDownloads(c,l)
     withContext(Dispatchers.Main){onDone("已下载 ${song.name}")}}
    catch(e:Throwable){withContext(Dispatchers.Main){onDone("下载失败：${e.message}")}}}}

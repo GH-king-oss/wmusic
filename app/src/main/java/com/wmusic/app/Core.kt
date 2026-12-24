@@ -9,9 +9,9 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 
 data class Song(val id:String,val name:String,val singer:String,val album:String="",val source:String="kw",
- val duration:Int=0,val cover:String="",val qualities:String="128k",val raw:String=""){
- fun toJson()=JSONObject().apply{put("id",id);put("name",name);put("singer",singer);put("album",album);put("source",source);put("duration",duration);put("cover",cover);put("qualities",qualities);put("raw",raw)}
- companion object{fun from(o:JSONObject)=Song(o.optString("id"),o.optString("name"),o.optString("singer"),o.optString("album"),o.optString("source","kw"),o.optInt("duration"),o.optString("cover"),o.optString("qualities","128k"),o.optString("raw"))}
+ val duration:Int=0,val cover:String="",val qualities:String="128k",val raw:String="",val publish:Long=0){
+ fun toJson()=JSONObject().apply{put("id",id);put("name",name);put("singer",singer);put("album",album);put("source",source);put("duration",duration);put("cover",cover);put("qualities",qualities);put("raw",raw);put("publish",publish)}
+ companion object{fun from(o:JSONObject)=Song(o.optString("id"),o.optString("name"),o.optString("singer"),o.optString("album"),o.optString("source","kw"),o.optInt("duration"),o.optString("cover"),o.optString("qualities","128k"),o.optString("raw"),o.optLong("publish"))}
  val key get()="$source:$id"
 }
 data class Playlist(val name:String,val songs:MutableList<Song>)
@@ -125,7 +125,8 @@ object MusicApi{
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
   for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
    out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
-    o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
+    o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac","",
+    o.optJSONObject("album")?.optLong("publishTime")?:0L)}
   return out
  }
  // 榜单目录自动识别（2026-12-24 实测）：网易/QQ/酷狗有目录接口直接拉全；
@@ -286,7 +287,9 @@ object Store{
   val s=prefs(c).getString(k,"[]")?:"[]";val a=JSONArray(s);val out=mutableListOf<Song>()
   for(i in 0 until a.length())out+=Song.from(a.getJSONObject(i));return out}
  private fun putList(c:Context,k:String,l:List<Song>){val a=JSONArray();l.forEach{a.put(it.toJson())};prefs(c).edit().putString(k,a.toString()).apply()}
- fun fav(c:Context)=getList(c,"fav");fun setFav(c:Context,l:List<Song>)=putList(c,"fav",l)
+ // 收藏进私有数据库（AI大脑），清缓存不删；prefs 留镜像双保险
+ fun fav(c:Context)=Brain.fav(c)
+ fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l)}
  fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
  fun heard(c:Context)=getList(c,"heard");fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
  fun history(c:Context):MutableList<String>{val a=JSONArray(prefs(c).getString("hist","[]"));return MutableList(a.length()){a.optString(it)}}
@@ -303,4 +306,9 @@ object Store{
  fun putStr(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).apply()}
  fun putStrSync(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).commit()}
  fun downloadFile(c:Context,s:Song):File{val d=File(c.filesDir,"music");d.mkdirs();return File(d,s.key.replace(":","_")+".audio")}
+ fun downloadDirUri(c:Context)=getStr(c,"dl_dir_uri")
+ fun setDownloadDirUri(c:Context,v:String)=putStrSync(c,"dl_dir_uri",v)
+ fun downloadUri(c:Context,s:Song)=getStr(c,"dl_uri_"+s.key)
+ fun setDownloadUri(c:Context,s:Song,v:String)=putStrSync(c,"dl_uri_"+s.key,v)
+ fun clearDownloadUri(c:Context,s:Song){prefs(c).edit().remove("dl_uri_"+s.key).apply()}
 }
