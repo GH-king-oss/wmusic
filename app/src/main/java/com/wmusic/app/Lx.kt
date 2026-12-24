@@ -72,7 +72,7 @@ object LxEngine{
     // 只读文件头 3000 字节：旧版 readText 全文再 take，大脚本/坏文件在主线程读爆内存卡死
     val head=runCatching{f.inputStream().use{ins->val b=ByteArray(3000);var n=0
      while(n<3000){val r=ins.read(b,n,3000-n);if(r<0)break;n+=r};String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")
-    out+=LxSource(meta(head,"name").ifEmpty{"自定义音源"},meta(head,"author"),meta(head,"version"),f.name,true)}}
+    out+=LxSource(meta(head,"name").ifEmpty{"自定义音源"},meta(head,"author"),meta(head,"version"),f.name,true)}
    recovered=out.isNotEmpty()}
   val before=out.size
   out=out.filter{it.file.isNotEmpty()&&File(dir,it.file).exists()}.toMutableList()
