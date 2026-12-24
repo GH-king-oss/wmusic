@@ -24,18 +24,31 @@ object LxEngine{
  @Volatile var status:String="未导入音源"
  private val lock=Any()
  private val httpResults=java.util.concurrent.ConcurrentLinkedQueue<Pair<Int,String>>()
+ // DNS 负缓存：yy.zddyr.top 公共 DNS 已 NXDOMAIN（2026-12-24 dns.google 实测 Status=3），
+ // 落雪同样解不了、靠其它 API 成功。死域名每音质/每平台重复解析只拖慢失败，记 10 分钟直返。
+ private val dnsFail=java.util.concurrent.ConcurrentHashMap<String,Long>()
  private val httpSeq=java.util.concurrent.atomic.AtomicInteger(0)
+ private val httpPool=java.util.concurrent.ThreadPoolExecutor(4,8,30,java.util.concurrent.TimeUnit.SECONDS,
+  java.util.concurrent.ArrayBlockingQueue(32),{r->Thread(r,"lx-http").apply{isDaemon=true}})
  // QuickJS 上下文线程亲和：创建/执行/关闭必须同一线程。旧版在 Dispatchers.IO 线程池间迁移，
  // synchronized 只防并发不防迁移，native 层闪退且无 crash.log。现固定专用单线程（8MB 栈，混淆大脚本）。
- private val jsExecutor=java.util.concurrent.Executors.newSingleThreadExecutor{r->
+ private fun newJsExecutor()=java.util.concurrent.Executors.newSingleThreadExecutor{r->
   Thread(null,r,"lx-js",8L*1024*1024).apply{isDaemon=true}}
+ @Volatile private var jsExecutor=newJsExecutor()
+ // JS卡死恢复：脚本死循环时旧线程无法安全杀掉，旧版后续所有解析排队等70秒/次，App像卡死。
+ // 超时即标记毒化，下次调用换新引擎线程+新上下文（旧线程daemon泄漏一个），解析恢复可用。
+ @Volatile private var jsPoisoned=false
+ private val engineGen=java.util.concurrent.atomic.AtomicInteger(0)
  private fun <T> onJs(block:()->T):T{
-  if(Thread.currentThread().name=="lx-js")return block()
+  if(Thread.currentThread().name=="lx-js"&&!jsPoisoned)return block()
+  if(jsPoisoned)synchronized(lock){if(jsPoisoned){jsExecutor=newJsExecutor();ctx=null;runtime=null
+   loadedFile=null;httpResults.clear();engineGen.incrementAndGet();jsPoisoned=false}}
   try{return jsExecutor.submit(java.util.concurrent.Callable{block()})
    .get(70,java.util.concurrent.TimeUnit.SECONDS)}
   catch(e:java.util.concurrent.ExecutionException){throw e.cause?:e}
-  catch(e:java.util.concurrent.TimeoutException){throw IllegalStateException("音源引擎超时")}}
- private fun closeCtx(){runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null;loadedFile=null;httpResults.clear()}
+  catch(e:java.util.concurrent.TimeoutException){jsPoisoned=true;throw IllegalStateException("音源引擎超时，已重置")}}
+ private fun closeCtx(gen:Int=engineGen.get()){if(gen!=engineGen.get())return
+  runCatching{ctx?.close()};ctx=null;runCatching{runtime?.close()};runtime=null;loadedFile=null;httpResults.clear()}
  // 根因（0.3.7 真机卡 lx invoke handler）：旧库 taoweiji quickjs 从不调用 JS_ExecutePendingJob，
  // Promise/async 的微任务只入队不执行，handler 第一个 await 后永远不返回；桌面 Node 自动推进所以测不出。
  // 换 seven332 库后，每次 eval/回投/定时器后必须主动 pump 微任务队列。
@@ -52,14 +65,19 @@ object LxEngine{
  fun sources(c:Context):MutableList<LxSource>{
   // 音源不能丢：prefs 为空时先读文件备份，再扫描脚本目录自动恢复并回写
   var out=parseSources(Store.getStr(c,"lx_sources","[]"))
-  val dir=File(c.filesDir,"lx")
-  if(out.isEmpty())out=parseSources(runCatching{File(dir,"sources.json").readText()}.getOrDefault("[]"))
+  val dir=File(c.filesDir,"lx");var recovered=false
+  if(out.isEmpty()){out=parseSources(runCatching{File(dir,"sources.json").readText()}.getOrDefault("[]"));recovered=out.isNotEmpty()}
   if(out.isEmpty()&&dir.isDirectory){
    dir.listFiles{ f->f.extension=="js"}?.sortedByDescending{it.lastModified()}?.forEach{f->
-    val head=runCatching{f.readText().take(3000)}.getOrDefault("")
+    // 只读文件头 3000 字节：旧版 readText 全文再 take，大脚本/坏文件在主线程读爆内存卡死
+    val head=runCatching{f.inputStream().use{ins->val b=ByteArray(3000);var n=0
+     while(n<3000){val r=ins.read(b,n,3000-n);if(r<0)break;n+=r};String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")
     out+=LxSource(meta(head,"name").ifEmpty{"自定义音源"},meta(head,"author"),meta(head,"version"),f.name,true)}}
+   recovered=out.isNotEmpty()}
+  val before=out.size
   out=out.filter{it.file.isNotEmpty()&&File(dir,it.file).exists()}.toMutableList()
-  if(out.isNotEmpty())saveSources(c,out)
+  // 只在恢复/过滤变化时落盘：旧版每次 sources() 都同步 commit+写文件，UI 主线程调用即卡顿
+  if(out.isNotEmpty()&&(recovered||out.size!=before))saveSources(c,out)
   return out}
  fun saveSources(c:Context,l:List<LxSource>){val a=JSONArray();l.forEach{a.put(it.toJson())}
   Store.putStrSync(c,"lx_sources",a.toString())
@@ -72,14 +90,18 @@ object LxEngine{
   require(script.contains("lx")||script.contains("EVENT_NAMES")||script.contains("send(")){"不是落雪音源脚本"}
   val name=meta(script,"name").ifEmpty{"自定义音源"}
   val dir=File(c.filesDir,"lx");dir.mkdirs()
-  val f=File(dir,Net.md5(name+script.take(500))+".js");f.writeText(script)
+  val f=File(dir,Net.md5(name+script.take(500))+".js")
+  val tmp=File(dir,f.name+".tmp");tmp.writeText(script);if(!tmp.renameTo(f)){f.writeText(script);tmp.delete()}
   val src=LxSource(name,meta(script,"author"),meta(script,"version"),f.name,true)
-  val l=sources(c);l.removeAll{it.name==name};l.add(0,src);saveSources(c,l)
-  runCatching{onJs{closeCtx()}}
+  val l=sources(c);l.filter{it.name==name&&it.file!=f.name}.forEach{File(dir,it.file).delete()}
+  l.removeAll{it.name==name};l.add(0,src);saveSources(c,l)
+  // 异步关旧上下文：旧版同步 onJs 等 JS 线程（解析中可达数十秒），导入/删除界面卡死像闪退。
+  // 单线程队列 FIFO，关闭排在下一次解析前，顺序不乱。
+  jsExecutor.execute{closeCtx()}
   status="已导入 $name（$origin）"
   return src}
- fun importOnline(c:Context,url:String):LxSource=importScript(c,Net.get(url.trim(),timeout=20000),"在线")
- fun delete(c:Context,s:LxSource){runCatching{onJs{if(loadedFile==s.file)closeCtx()}}
+ fun importOnline(c:Context,url:String):LxSource=importScript(c,Net.getLimited(url.trim(),2_000_000),"在线")
+ fun delete(c:Context,s:LxSource){jsExecutor.execute{if(loadedFile==s.file)closeCtx()}
   File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
 
  private fun hostCall(json:String):String{
@@ -88,9 +110,12 @@ object LxEngine{
    val o=JSONObject(json);when(o.optString("op")){
     "httpAsync"->{
      val id=httpSeq.incrementAndGet();val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
-     Thread{val r=try{hostCall(JSONObject().put("op","http").put("url",url).put("options",opt).toString())}
+     // 线程封顶：恶意/坏脚本狂发request旧版无限建线程，线程耗尽闪退
+     val task=Runnable{val r=try{hostCall(JSONObject().put("op","http").put("url",url).put("options",opt).toString())}
        catch(e:Throwable){JSONObject().put("error",e.message?:"net").toString()}
-      httpResults.add(id to r)}.apply{isDaemon=true;name="lx-http"}.start()
+      httpResults.add(id to r)}
+     try{httpPool.execute(task)}catch(e:java.util.concurrent.RejectedExecutionException){
+      httpResults.add(id to JSONObject().put("error","too many requests").toString())}
      JSONObject().put("ok",true).put("id",id).toString()}
     "http"->{
      val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
@@ -101,12 +126,19 @@ object LxEngine{
        opt.has("form")&&opt.opt("form") is JSONObject->{val fo=opt.optJSONObject("form");val sb=StringBuilder();val it=fo.keys()
         while(it.hasNext()){val k=it.next();if(sb.isNotEmpty())sb.append('&');sb.append(Net.enc(k)).append('=').append(Net.enc(fo.optString(k)))};sb.toString()}
        else->opt.optString("body","")}
-     val timeout=opt.optInt("timeout",6000).coerceIn(2000,6000)
-     val resp=Net.request(url,method,body,headers,timeout)
+     // 对齐落雪：lx.request 单请求预算 20 秒。旧版压到 6 秒，helloworld 酷狗上游冷探活
+     // 实测 6.5~11 秒（2026-12-24 实例：6 秒截断 abort、放宽后 0.9 秒出链），落雪能播我们不能。
+     val timeout=opt.optInt("timeout",10000).coerceIn(2000,20000)
+     val host=runCatching{java.net.URL(url).host}.getOrDefault("")
+     val failAt=dnsFail[host]?:0L
+     if(failAt>0&&System.currentTimeMillis()-failAt<600_000)
+      throw java.net.UnknownHostException("Unable to resolve host \"$host\": No address associated with hostname")
+     val resp=try{Net.request(url,method,body,headers,timeout)}
+      catch(e:java.net.UnknownHostException){if(host.isNotEmpty())dnsFail[host]=System.currentTimeMillis();throw e}
      val parsed=runCatching{JSONObject(resp.text)}.getOrNull()
        ?:runCatching{JSONArray(resp.text)}.getOrNull()
      val hm=JSONObject();resp.headers.forEach{(k,v)->hm.put(k,v)}
-     JSONObject().put("statusCode",resp.code).put("headers",hm).put("body",parsed?:resp.text).put("raw",resp.text).toString()}
+     JSONObject().put("statusCode",resp.code).put("headers",hm).put("body",parsed?:resp.text).put("raw",resp.text).put("url",resp.url).toString()}
     "md5"->JSONObject().put("v",Net.md5(o.optString("s"))).toString()
     "aes"->{
      val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
@@ -118,7 +150,7 @@ object LxEngine{
      if(mode.contains("ecb"))cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key,"AES"))
      else cipher.init(Cipher.ENCRYPT_MODE,SecretKeySpec(key,"AES"),IvParameterSpec(iv.copyOf(16)))
      JSONObject().put("v",Base64.encodeToString(cipher.doFinal(data),Base64.NO_WRAP)).toString()}
-    "random"->{val b=ByteArray(o.optInt("n",16));java.security.SecureRandom().nextBytes(b)
+    "random"->{val b=ByteArray(o.optInt("n",16).coerceIn(0,1024));java.security.SecureRandom().nextBytes(b)
      JSONObject().put("v",Base64.encodeToString(b,Base64.NO_WRAP)).toString()}
     "rsa"->{
      val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
@@ -136,9 +168,13 @@ object LxEngine{
     "zlib"->{
      val data=Base64.decode(o.optString("data"),Base64.DEFAULT)
      val out=if(o.optString("mode")=="deflate"){
-       val d=java.util.zip.Deflater();d.setInput(data);d.finish();val buf=ByteArray(data.size+1024);val n=d.deflate(buf);d.end();buf.copyOf(n)}
+       val d=java.util.zip.Deflater();d.setInput(data);d.finish()
+       val bos=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
+       while(!d.finished()){val n=d.deflate(buf);if(n==0)break;bos.write(buf,0,n)};d.end();bos.toByteArray()}
       else{val inf=java.util.zip.Inflater();inf.setInput(data);val bos=java.io.ByteArrayOutputStream();val buf=ByteArray(8192)
-       while(!inf.finished()){val n=inf.inflate(buf);if(n==0)break;bos.write(buf,0,n)};inf.end();bos.toByteArray()}
+       // 解压上限5MB防zip炸弹OOM；needsInput/needsDictionary时inflate返0防死循环
+       while(!inf.finished()){val n=inf.inflate(buf);if(n==0)break
+        require(bos.size()+n<=5_000_000){"zlib output too large"};bos.write(buf,0,n)};inf.end();bos.toByteArray()}
      JSONObject().put("v",Base64.encodeToString(out,Base64.NO_WRAP)).toString()}
     else->JSONObject().put("error","unknown op").toString()}
   }catch(e:Exception){JSONObject().put("error",e.message?:"error").toString()}
@@ -165,7 +201,7 @@ globalThis.__lxTick=function(){var now=Date.now();for(var id in globalThis.__lxT
   try{typeof t.fn==='function'?t.fn.apply(null,t.args):eval(t.fn)}catch(e){}}}};
 globalThis.__lxDeliver=function(id,json){var cb=globalThis.__lxCbs[id];delete globalThis.__lxCbs[id];if(!cb)return;
  var r;try{r=JSON.parse(json)}catch(e){cb(e,null,null);return}
- if(r.error)cb(new Error(r.error),null,null);else cb(null,{statusCode:r.statusCode,headers:r.headers||{},body:r.body},r.body)};
+ if(r.error)cb(new Error(r.error),null,null);else cb(null,{statusCode:r.statusCode,headers:r.headers||{},body:r.body,url:r.url},r.body)};
 function __host(o){return JSON.parse(__hostCall(JSON.stringify(o)))}
 function __b64ToBytes(s){var bin=atob(s);var a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a}
 function __bytesToB64(a){var s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s)}
@@ -233,10 +269,13 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   context.globalObject.setProperty("__hostCall",context.createJSFunction{_,args->
    val s=runCatching{args[0].cast(JSString::class.java).string}.getOrDefault("{}")
    context.createJSString(hostCall(s))})
-  evalVoid(context,prelude,"lx-prelude.js")
-  val script=File(File(c.filesDir,"lx"),src.file).readText()
+  try{evalVoid(context,prelude,"lx-prelude.js")
+  val scriptFile=File(File(c.filesDir,"lx"),src.file)
+  require(scriptFile.length() in 1..2_000_000){"音源脚本大小异常"}
+  val script=scriptFile.readText()
   Stage.log(c,"lx exec script ${script.length}")
-  evalVoid(context,script,src.file)
+  evalVoid(context,script,src.file)}
+  catch(e:Throwable){runCatching{context.close()};runCatching{rt.close()};throw e}
   Stage.log(c,"lx script ok")
   runtime=rt;ctx=context;loadedFile=src.file
   // 给脚本初始化的异步请求/定时器一点时间（最多1.5秒，不阻塞太久）
@@ -255,9 +294,9 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   while(true){val h=httpResults.poll()?:break
    val payload=if(h.second.length>2_500_000)JSONObject().put("error","response too large").toString() else h.second
    runCatching{evalVoid(context,"__lxDeliver(${h.first},${JSONObject.quote(payload)})","deliver.js")}}}
- private fun call(c:Context,action:String,song:Song,quality:String):String=onJs{callInner(c,action,song,quality)}
- private fun callInner(c:Context,action:String,song:Song,quality:String):String{
-  synchronized(lock){
+ private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=25000):String=onJs{callInner(c,action,song,quality,deadlineMs)}
+ private fun callInner(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=25000):String{
+  val gen=engineGen.get();run{
    Stage.log(c,"lx call $action ${song.source} ${song.name}")
    val list=sources(c).filter{it.enabled}
    if(list.isEmpty())throw IllegalStateException("请先在「我的-音源导入」导入落雪音源")
@@ -282,7 +321,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
      Stage.log(c,"lx invoke handler");evalVoid(context,call,"call.js");Stage.log(c,"lx handler invoked, pumping")
      // 等待 Promise 微任务/定时器完成
-     val deadline=System.currentTimeMillis()+25000
+     val deadline=System.currentTimeMillis()+deadlineMs
      while(System.currentTimeMillis()<deadline){
       deliver(context);runCatching{evalVoid(context,"__lxTick()","tick.js")};pump(context)
       val r=evalString(context,"globalThis.__lxResult||''")
@@ -296,8 +335,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
       Thread.sleep(30)
      }
-     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时25秒（接口无响应或已失效）"}
-    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx()}
+     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时（接口无响应或已失效）"}
+    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx(gen)}
    }
    throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
   }
@@ -306,28 +345,35 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   if(r.startsWith("http"))return r
   val o=runCatching{JSONObject(r)}.getOrNull()
   return o?.optString("url")?:""}
- fun resolveUrl(c:Context,song:Song,quality:String="320k"):String{
-  val errs=mutableListOf<String>()
-  // 本平台：请求音质 -> 128k 兜底；链接探活，死链（404/5xx）换下一个
-  for(q in listOf(quality,"128k").distinct()){
-   try{val u=extractUrl(call(c,"musicUrl",song,q))
+ // 源健康评分：每平台解析耗时/成败 EWMA 存 prefs，跨平台兜底谁健康先拉谁
+ private fun health(c:Context,src:String):Double=Store.getStr(c,"health_$src","5000").toDoubleOrNull()?:5000.0
+ private fun recordHealth(c:Context,src:String,ms:Long,ok:Boolean){
+  val cur=health(c,src);val sample=if(ok)ms.toDouble() else 30000.0
+  Store.putStr(c,"health_$src",(cur*0.6+sample*0.4).toString())}
+ fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false):String{
+  val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
+  // 本平台：只解析请求音质，弱网也不降音质（CDN直拉）；链接探活，死链换平台同音质
+  for(q in listOf(quality)){
+   try{val u=extractUrl(call(c,"musicUrl",song,q,if(prefetch)8000 else 25000))
     if(u.startsWith("http")){val code=Net.probe(u)
-     if(code in 200..399||code==403)return u
+     if(code in 200..399||code==403){recordHealth(c,song.source,System.currentTimeMillis()-t0,true);return u}
      errs+="${song.source}/$q 链接失效($code)"}
     else errs+="${song.source}/$q 未返回链接"
-   }catch(e:Exception){errs+=e.message?:"解析失败"}
+   }catch(e:Exception){errs+=e.message?:"解析失败"
+    // 脚本内部已做音质逐级降级（如 helloworld flac||320k||128k 全试），外层再试 128k 是整链重跑一遍，只拖慢报错
+    if((e.message?:"").contains("||"))break}
   }
   // 跨平台兜底：同名同歌手换平台再解析（最多2个）
   val alts=runCatching{MusicApi.search(song.name+" "+song.singer)}.getOrDefault(emptyList())
-   .filter{it.source!=song.source&&it.name==song.name}.distinctBy{it.source}.take(2)
+   .filter{it.source!=song.source&&it.name==song.name}.distinctBy{it.source}.sortedBy{health(c,it.source)}.take(3)
   for(alt in alts){
-   try{val u=extractUrl(call(c,"musicUrl",alt,"128k"))
+   try{val u=extractUrl(call(c,"musicUrl",alt,quality,if(prefetch)8000 else 25000))
     if(u.startsWith("http")){val code=Net.probe(u)
-     if(code in 200..399||code==403){status="跨平台解析成功：${alt.source}";return u}
+     if(code in 200..399||code==403){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true);status="跨平台解析成功：${alt.source}";return u}
      errs+="${alt.source} 链接失效($code)"}
    }catch(e:Exception){errs+=e.message?:"解析失败"}
   }
-  throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
+  recordHealth(c,song.source,System.currentTimeMillis()-t0,false);throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
  fun lyric(c:Context,song:Song):String{
   val r=runCatching{call(c,"lyric",song,"128k")}.getOrDefault("")
   if(r.contains("["))return r

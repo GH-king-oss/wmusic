@@ -39,7 +39,7 @@ object Brain{
  @Synchronized fun fav(c:Context):MutableList<Song>{
   val out=mutableListOf<Song>()
   runCatching{db(c).rawQuery("SELECT json FROM fav ORDER BY ts DESC",null).use{cur->
-   while(cur.moveToNext())out+=Song.from(JSONObject(cur.getString(0)))}};return out}
+   while(cur.moveToNext())runCatching{out+=Song.from(JSONObject(cur.getString(0)?:""))}}} ;return out}
  @Synchronized fun setFav(c:Context,l:List<Song>){runCatching{
   val d=db(c);d.beginTransaction()
   try{d.execSQL("DELETE FROM fav")
@@ -145,17 +145,18 @@ object Brain{
   val d=db(c);d.beginTransaction()
   try{
    fun load(table:String,cols:List<String>){val a=root.optJSONArray(table)?:return
+    require(a.length()<=20000){"备份数据异常（条数过多）"}
     d.execSQL("DELETE FROM $table")
-    for(i in 0 until a.length()){val o=a.getJSONObject(i)
+    for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue
      d.execSQL("INSERT OR REPLACE INTO $table(${cols.joinToString(",")}) VALUES(${cols.joinToString(","){"?"}})",
       cols.map{o.opt(it)?.toString()?:""}.toTypedArray())}}
    load("fav",listOf("key","json","ts"))
    load("song_stat",listOf("key","json","plays","completes","skips","last"))
    load("cat_stat",listOf("name","count","pinned","pin_ts","last"))
    d.setTransactionSuccessful()}finally{d.endTransaction()}
-  root.optJSONArray("playlists")?.let{a->
-   Store.setPlaylists(c,List(a.length()){i->val o=a.getJSONObject(i);val sa=o.optJSONArray("songs")?:JSONArray()
-    Playlist(o.optString("name"),MutableList(sa.length()){Song.from(sa.getJSONObject(it))})})}
+  root.optJSONArray("playlists")?.let{a->if(a.length()<=500)
+   Store.setPlaylists(c,List(a.length()){i->val o=a.optJSONObject(i)?:JSONObject();val sa=o.optJSONArray("songs")?:JSONArray()
+    Playlist(o.optString("name"),MutableList(minOf(sa.length(),5000)){Song.from(sa.optJSONObject(it)?:JSONObject())})})}
   // 收藏同步回旧 prefs 镜像（双保险）
   val favList=fav(c);val fa=JSONArray();favList.forEach{fa.put(it.toJson())}
   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav",fa.toString()).apply()

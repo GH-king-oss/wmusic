@@ -18,22 +18,46 @@ data class Playlist(val name:String,val songs:MutableList<Song>)
 
 /** 阶段面包屑：native 闪退无 crash.log 时，关于页看最后一步定位。同步落盘。 */
 object Stage{
- @Synchronized fun log(c:Context,msg:String){runCatching{
-  val f=File(c.filesDir,"stage.log");val old=if(f.exists())f.readText().takeLast(3000) else ""
-  f.writeText(old+java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date())+" "+msg+"\n")}}
+ // 异步单线程落盘：旧版同步读改写 stage.log，播放/切歌在主线程调用即卡顿；消息截断防日志膨胀
+ private val exec=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread(r,"stage-log").apply{isDaemon=true}}
+ fun log(c:Context,msg:String){val app=c.applicationContext;val line=
+  java.text.SimpleDateFormat("HH:mm:ss").format(java.util.Date())+" "+msg.take(500)+"\n"
+  runCatching{exec.execute{runCatching{val f=File(app.filesDir,"stage.log")
+   if(f.length()>8192){val old=f.readText().takeLast(3000);f.writeText(old)}
+   f.appendText(line)}}}}
  fun tail(c:Context,n:Int=6):String=runCatching{
-  File(c.filesDir,"stage.log").readLines().takeLast(n).joinToString("\n")}.getOrDefault("")
+  val f=File(c.filesDir,"stage.log");if(!f.exists())return@runCatching ""
+  val bytes=ByteArray(8192);var read=0
+  java.io.RandomAccessFile(f,"r").use{raf->val start=maxOf(0L,raf.length()-8192);raf.seek(start)
+   while(read<bytes.size){val r=raf.read(bytes,read,bytes.size-read);if(r<0)break;read+=r}}
+  String(bytes,0,read,Charsets.UTF_8).lines().filter{it.isNotBlank()}.takeLast(n).joinToString("\n")}.getOrDefault("")
 }
 
 object Net{
+ init{System.setProperty("http.keepAlive","true");System.setProperty("http.maxConnections","8")}
+ // DNS预热+连接复用：开App后台先解析各平台域名，首歌不付DNS冷启动
+ fun preheat(){Thread{listOf("music.163.com","c.y.qq.com","u.y.qq.com","y.gtimg.cn",
+  "mobilecdn.kugou.com","mobilecdnbj.kugou.com","lyrics.kugou.com","kbangserver.kuwo.cn")
+  .forEach{runCatching{java.net.InetAddress.getAllByName(it)}}}.apply{isDaemon=true;name="dns-preheat"}.start()}
  fun get(url:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
   c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
   val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
-  return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+  return ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
+   while(sb.length<=4_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,4_000_001-sb.length))};sb.toString()}?:""
  }
+ // 有上限读取：音源脚本导入专用。旧版 readText 无上限，链接返回大文件/本地选错大文件直接 OOM 闪退
+ fun getLimited(url:String,maxChars:Int,timeout:Int=20000):String{
+  require(url.startsWith("http://")||url.startsWith("https://")){"音源链接须以 http(s):// 开头"}
+  val c=URL(url).openConnection() as HttpURLConnection
+  c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
+  c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+  val code=c.responseCode;require(code in 200..299){"下载音源失败 HTTP $code"}
+  return c.inputStream.bufferedReader(Charsets.UTF_8).use{r->val sb=StringBuilder();val buf=CharArray(16384)
+   while(true){val n=r.read(buf);if(n<0)break;sb.append(buf,0,n)
+    require(sb.length<=maxChars){"音源脚本过大（超过${maxChars/1000000}MB）"}};sb.toString()}}
  fun post(url:String,body:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
   c.requestMethod="POST";c.doOutput=true;c.connectTimeout=timeout;c.readTimeout=timeout
@@ -42,38 +66,51 @@ object Net{
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
   c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}
   val ins=if(c.responseCode in 200..299)c.inputStream else c.errorStream
-  return ins?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}?:""
+  return ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
+   while(sb.length<=4_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,4_000_001-sb.length))};sb.toString()}?:""
  }
- fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=Int.MAX_VALUE,range:String?=null):ByteArray{
+ fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null):ByteArray{
   val c=URL(url).openConnection() as HttpURLConnection
+  try{
   c.connectTimeout=12000;c.readTimeout=30000;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   if(range!=null)c.setRequestProperty("Range",range)
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
+  val code=c.responseCode;require(code in 200..299){"HTTP $code"}
+  if(range==null&&c.contentLengthLong>max)throw IllegalStateException("文件过大（超过${max/1024/1024}MB）")
   val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
-  c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break;out.write(buf,0,minOf(n,max-out.size()));if(out.size()>=max)break}}
+  c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break
+   // 超上限明确报错而非静默截断：下载截断文件会播残曲/报错循环
+   require(out.size()+n<=max){"文件过大（超过${max/1024/1024}MB）"}
+   out.write(buf,0,n)}}
   return out.toByteArray()
+  }finally{c.disconnect()}
  }
- data class Resp(val code:Int,val text:String,val headers:Map<String,String>)
+ data class Resp(val code:Int,val text:String,val headers:Map<String,String>,val url:String="")
  fun request(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int):Resp{
   val c=URL(url).openConnection() as HttpURLConnection
   c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   headers.forEach{(k,v)->runCatching{c.setRequestProperty(k,v)}}
+  if(method=="head")c.requestMethod="HEAD"
   if(method=="post"){c.requestMethod="POST";c.doOutput=true
    if(headers.keys.none{it.equals("Content-Type",true)})c.setRequestProperty("Content-Type","application/x-www-form-urlencoded")
-   c.outputStream.use{it.write(body.toByteArray(Charsets.UTF_8))}}
+   // 定长发送：默认 chunked 部分音源接口不认（落雪 needle 带 Content-Length），与落雪对齐
+   val bytes=body.toByteArray(Charsets.UTF_8);c.setFixedLengthStreamingMode(bytes.size)
+   c.outputStream.use{it.write(bytes)}}
   val code=c.responseCode
-  val ins=if(code in 200..299)c.inputStream else c.errorStream
-  val text=ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
-   while(sb.length<=2_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""
+  val text=if(method=="head")"" else{
+   val ins=if(code in 200..299)c.inputStream else c.errorStream
+   ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
+    while(sb.length<=2_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""}
   val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
-  return Resp(code,text,hm)}
+  return Resp(code,text,hm,c.url.toString())}
  fun probe(url:String):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1
   return try{val c=URL(url).openConnection() as HttpURLConnection
    c.connectTimeout=6000;c.readTimeout=6000;c.instanceFollowRedirects=true
    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-   c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode;runCatching{c.inputStream?.close()};code
+   c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
+   runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()};c.disconnect();code
   }catch(e:Exception){-1}}
  fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
@@ -90,6 +127,14 @@ object MusicApi{
   Triple("kw","酷我",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
  val charts=chartSources[0].third
  fun search(keyword:String):List<Song>{
+  // 多平台并行竞速搜索（酷狗/网易/QQ 三线程同时拉，谁快先回，总时间取最慢一家而非三家相加）
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
+  val futs=listOf(pool.submit<List<Song>>{searchKg(keyword)},pool.submit<List<Song>>{searchWy(keyword)},pool.submit<List<Song>>{searchTx(keyword)})
+  val out=futs.flatMap{runCatching{it.get(15,java.util.concurrent.TimeUnit.SECONDS)}.getOrDefault(emptyList())}
+  pool.shutdownNow()
+  return out.distinctBy{it.name+"|"+it.singer}.take(60)
+ }
+ private fun searchKg(keyword:String):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 酷狗
    val j=JSONObject(Net.get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
@@ -99,6 +144,9 @@ object MusicApi{
     out+=Song(o.optString("hash"),o.optString("songname"),o.optString("singername"),o.optString("album_name"),"kg",o.optInt("duration"),
      o.optString("imgurl").replace("{size}","400"),"128k,320k,flac",o.optString("album_id"))}
   }
+  return out}
+ private fun searchWy(keyword:String):List<Song>{
+  val out=mutableListOf<Song>()
   runCatching{ // 网易云
    val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=0&limit=30",
     mapOf("Referer" to "https://music.163.com")))
@@ -107,6 +155,9 @@ object MusicApi{
     out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
      o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   }
+  return out}
+ private fun searchTx(keyword:String):List<Song>{
+  val out=mutableListOf<Song>()
   runCatching{ // QQ
    val j=JSONObject(Net.get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=30&w=${Net.enc(keyword)}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0",
     mapOf("Referer" to "https://y.qq.com")))
@@ -118,8 +169,7 @@ object MusicApi{
      if(albMid.isEmpty())"" else "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albMid.jpg","128k,320k,flac",
      JSONObject().put("songmid",mid).put("strMediaMid",o.optJSONObject("file")?.optString("media_mid")?:"").toString())}
   }
-  return out.distinctBy{it.name+"|"+it.singer}.take(60)
- }
+  return out}
  fun chart(id:String):List<Song>{
   val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com")))
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
@@ -134,9 +184,12 @@ object MusicApi{
  // 结果缓存 7 天；目录拉不到回退静态表。每个音源榜单不一样，靠目录自动添加不写死。
  fun chartCatalog(c:Context,source:String):List<Pair<String,String>>{
   val key="chartcat_$source";val raw=Store.getStr(c,key)
-  if(raw.isNotEmpty()){val parts=raw.split("\n",limit=2)
-   if(parts.size==2&&(System.currentTimeMillis()-parts[0].toLongOrNull()!!)<7L*24*3600*1000){
-    val a=JSONArray(parts[1]);if(a.length()>0)return List(a.length()){val o=a.getJSONObject(it);o.optString("n") to o.optString("i")}}}
+  if(raw.isNotEmpty()){val cached=runCatching{val parts=raw.split("\n",limit=2)
+   val ts=parts.getOrNull(0)?.toLongOrNull()?:0L
+   if(parts.size==2&&System.currentTimeMillis()-ts<7L*24*3600*1000){
+    val a=JSONArray(parts[1]);List(a.length()){val o=a.getJSONObject(it);o.optString("n") to o.optString("i")}}
+   else emptyList()}.getOrDefault(emptyList())
+   if(cached.isNotEmpty())return cached}
   val list=runCatching{when(source){
    "wy"->catalogWy()
    "tx"->catalogTx()
@@ -184,8 +237,11 @@ object MusicApi{
     val name=j.optString("name");val pub=j.optString("pub")
     if((j.optJSONArray("musiclist")?.length()?:0)>0&&pub>=cut&&bad.none{name.contains(it)})
      name.removePrefix("酷我") to id.toString() else null}.getOrNull()}}
-  val out=futures.mapNotNull{runCatching{it.get()}.getOrNull()}
-  pool.shutdown();return out}
+  // 总截止20秒：旧版每个future各等20秒，串行get最坏拖数分钟
+  val deadline=System.currentTimeMillis()+20000
+  val out=futures.mapNotNull{f->val left=deadline-System.currentTimeMillis()
+   if(left<=0)null else runCatching{f.get(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()}
+  pool.shutdownNow();return out}
  fun chartBy(source:String,id:String):List<Song>{
   return when(source){
    "tx"->chartTx(id)
@@ -266,8 +322,11 @@ object MusicApi{
   }
   return ""
  }
+ private val lyricCache=object:LinkedHashMap<String,String>(32,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>50}
  fun lyric(song:Song):String{
-  val direct=lyricDirect(song);if(direct.isNotBlank())return direct
+  synchronized(lyricCache){lyricCache[song.key]?.let{return it}}
+  val direct=lyricDirect(song);if(direct.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=direct};return direct}
   // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
   for(q in queries){
@@ -275,7 +334,7 @@ object MusicApi{
     .filter{it.key!=song.key&&(it.name==song.name||cleanName(it.name)==cleanName(song.name))}
     .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
     .distinctBy{it.key}.take(4)
-   for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank())return t}
+   for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=t};return t}}
   }
   return ""
  }
@@ -284,22 +343,24 @@ object MusicApi{
 object Store{
  private fun prefs(c:Context)=c.getSharedPreferences("wmusic",Context.MODE_PRIVATE)
  private fun getList(c:Context,k:String):MutableList<Song>{
-  val s=prefs(c).getString(k,"[]")?:"[]";val a=JSONArray(s);val out=mutableListOf<Song>()
-  for(i in 0 until a.length())out+=Song.from(a.getJSONObject(i));return out}
+  // 坏缓存JSON不闪退：旧版直接JSONArray()解析，数据损坏进收藏/下载页即崩
+  return runCatching{val s=prefs(c).getString(k,"[]")?:"[]";val a=JSONArray(s);val out=mutableListOf<Song>()
+  for(i in 0 until minOf(a.length(),5000))a.optJSONObject(i)?.let{out+=Song.from(it)};out}.getOrDefault(mutableListOf())}
  private fun putList(c:Context,k:String,l:List<Song>){val a=JSONArray();l.forEach{a.put(it.toJson())};prefs(c).edit().putString(k,a.toString()).apply()}
  // 收藏进私有数据库（AI大脑），清缓存不删；prefs 留镜像双保险
  fun fav(c:Context)=Brain.fav(c)
  fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l)}
  fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
  fun heard(c:Context)=getList(c,"heard");fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
- fun history(c:Context):MutableList<String>{val a=JSONArray(prefs(c).getString("hist","[]"));return MutableList(a.length()){a.optString(it)}}
+ fun history(c:Context):MutableList<String>=runCatching{val a=JSONArray(prefs(c).getString("hist","[]"))
+  MutableList(minOf(a.length(),20)){a.optString(it)}}.getOrDefault(mutableListOf())
  fun addHistory(c:Context,q:String){val l=history(c);l.remove(q);l.add(0,q);val a=JSONArray();l.take(20).forEach{a.put(it)};prefs(c).edit().putString("hist",a.toString()).apply()}
  fun clearHistory(c:Context){prefs(c).edit().remove("hist").apply()}
  fun playlists(c:Context):MutableList<Playlist>{
-  val a=JSONArray(prefs(c).getString("pl","[]"));val out=mutableListOf<Playlist>()
-  for(i in 0 until a.length()){val o=a.getJSONObject(i);val sa=o.optJSONArray("songs")?:JSONArray()
-   out+=Playlist(o.optString("name"),MutableList(sa.length()){Song.from(sa.getJSONObject(it))})}
-  return out}
+  return runCatching{val a=JSONArray(prefs(c).getString("pl","[]"));val out=mutableListOf<Playlist>()
+  for(i in 0 until minOf(a.length(),500)){val o=a.optJSONObject(i)?:continue;val sa=o.optJSONArray("songs")?:JSONArray()
+   out+=Playlist(o.optString("name"),MutableList(minOf(sa.length(),5000)){j->Song.from(sa.optJSONObject(j)?:JSONObject())})}
+  out}.getOrDefault(mutableListOf())}
  fun setPlaylists(c:Context,l:List<Playlist>){val a=JSONArray();l.forEach{p->val sa=JSONArray();p.songs.forEach{sa.put(it.toJson())};a.put(JSONObject().put("name",p.name).put("songs",sa))}
   prefs(c).edit().putString("pl",a.toString()).apply()}
  fun getStr(c:Context,k:String,d:String="")=prefs(c).getString(k,d)?:d

@@ -92,7 +92,8 @@ class SurroundProcessor:BaseAudioProcessor(){
   val a=abs(x);if(a<=0.85f)return x
   return sign(x)*(0.85f+0.15f*tanh((a-0.85f)/0.15f))}
  override fun onConfigure(input:AudioProcessor.AudioFormat):AudioProcessor.AudioFormat{
-  if(input.encoding!=C.ENCODING_PCM_16BIT)throw AudioProcessor.UnhandledAudioFormatException(input)
+  if(input.encoding!=C.ENCODING_PCM_16BIT||input.sampleRate<=0||input.channelCount<=0)
+   throw AudioProcessor.UnhandledAudioFormatException(input)
   sampleRate=input.sampleRate;channels=input.channelCount
   val n=(sampleRate*0.06).toInt()+16
   ringSide=FloatArray(n);ringL=FloatArray(n);ringR=FloatArray(n);ringPos=0;coeffKey=""
@@ -106,7 +107,7 @@ class SurroundProcessor:BaseAudioProcessor(){
  override fun queueInput(input:ByteBuffer){
   val size=input.remaining();if(size==0)return
   val out=replaceOutputBuffer(size);out.order(ByteOrder.nativeOrder())
-  if(DspState.bypass||channels>2){out.put(input);out.flip();return}
+  if(DspState.bypass||channels>2||ringSide.size<2){out.put(input);out.flip();return}
   updateCoeff()
   val p=DspState.params()
   val center=p[0];val sideGain=p[1];val rear=p[2]
@@ -145,6 +146,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    out.putShort((outL*32767f).toInt().coerceIn(-32768,32767).toShort())
    if(channels==2)out.putShort((outR*32767f).toInt().coerceIn(-32768,32767).toShort())
   }
+  if(input.hasRemaining())out.put(input) // 不完整帧原样透传，防输入不消费导致播放链卡住
   out.flip()}
  override fun onFlush(){ringSide.fill(0f);ringL.fill(0f);ringR.fill(0f)
   combL.forEach{it.fill(0f)};combR.forEach{it.fill(0f)};apL.forEach{it.fill(0f)};apR.forEach{it.fill(0f)}
