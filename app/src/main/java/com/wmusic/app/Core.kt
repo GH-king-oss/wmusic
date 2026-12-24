@@ -352,8 +352,7 @@ object Store{
  fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l)}
  fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
  fun heard(c:Context)=getList(c,"heard");fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
- fun history(c:Context):MutableList<String>=runCatching{val a=JSONArray(prefs(c).getString("hist","[]"))
-  MutableList(minOf(a.length(),20)){a.optString(it)}}.getOrDefault(mutableListOf())
+ fun history(c:Context):MutableList<String>{return runCatching{val a=JSONArray(prefs(c).getString("hist","[]"));MutableList(minOf(a.length(),20)){a.optString(it)}}.getOrDefault(mutableListOf())}
  fun addHistory(c:Context,q:String){val l=history(c);l.remove(q);l.add(0,q);val a=JSONArray();l.take(20).forEach{a.put(it)};prefs(c).edit().putString("hist",a.toString()).apply()}
  fun clearHistory(c:Context){prefs(c).edit().remove("hist").apply()}
  fun playlists(c:Context):MutableList<Playlist>{
