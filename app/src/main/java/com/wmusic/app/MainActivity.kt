@@ -386,7 +386,7 @@ val coverUrlCache=mutableMapOf<String,String>()
       loading=false
       if(pool.isEmpty())showToast("加载失败，检查网络") else{
        val picked=Brain.rank(ctx,pool,m)
-       Player.playList(ctx,picked,0);goPlay()}}}}}}
+       Player.playList(ctx,picked,0);goPlay()}}})}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
     Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
