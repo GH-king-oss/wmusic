@@ -69,7 +69,7 @@ object Brain{
   runCatching{db(c).rawQuery("SELECT json,plays,completes,skips FROM song_stat",null).use{cur->
    while(cur.moveToNext()){val s=Song.from(JSONObject(cur.getString(0)))
     val w=cur.getInt(1)*1.0+cur.getInt(2)*2.0-cur.getInt(3)*1.5
-    if(s.singer.isNotBlank())out[s.singer]=(out[s.singer]?:0.0)+w}}}}
+    if(s.singer.isNotBlank())out[s.singer]=(out[s.singer]?:0.0)+w}}}
   fav(c).forEach{if(it.singer.isNotBlank())out[it.singer]=(out[it.singer]?:0.0)+5.0}
   return out}
  /**
