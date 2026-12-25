@@ -9,6 +9,5 @@
   <item name="android:windowSplashScreenBackground">#050510</item>
   <item name="android:windowSplashScreenAnimatedIcon">@drawable/app_icon_png</item>
   <item name="android:windowSplashScreenIconBackgroundColor">#050510</item>
-  <item name="android:postSplashScreenTheme">@style/Theme.WMusic</item>
  </style>
 </resources>
