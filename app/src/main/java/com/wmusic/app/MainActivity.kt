@@ -150,7 +150,7 @@ class MainActivity:ComponentActivity(){
     val pool=withContext(Dispatchers.IO){runCatching{
      val ex=java.util.concurrent.Executors.newFixedThreadPool(2)
      val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(ex)
-     val futs=listOf("3778678","19723756").map{id->cs.submit<List<Song>>{MusicApi.chart(id,3500)}}
+     val futs=listOf("3778678","19723756").map{id->cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.chart(id,3500)})}
      val deadline=System.currentTimeMillis()+4000;val acc=mutableListOf<Song>();var done=0
      while(done<futs.size&&acc.distinctBy{it.key}.size<30){
       val left=deadline-System.currentTimeMillis();if(left<=0)break
@@ -444,8 +444,8 @@ fun prefetchCoverMemory(song:Song){
   try{
    // 竞速够量即播:首批4.5秒/28首,续批9秒/36首;旧版等齐全部最坏12秒才起播
    val budget=if(batch==0)4500L else 9000L;val need=if(batch==0)28 else 36
-   val futs=keys.map{k->cs.submit<List<Song>>{MusicApi.search(k,page,timeoutMs=budget,minResults=18).take(20)}}+
-    if(cat=="抖音"&&batch==0)listOf(cs.submit<List<Song>>{MusicApi.chart("2250011882",3500).take(30)}) else emptyList()
+   val futs=keys.map{k->cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.search(k,page,timeoutMs=budget,minResults=18).take(20)})}+
+    if(cat=="抖音"&&batch==0)listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.chart("2250011882",3500).take(30)})) else emptyList()
    val deadline=System.currentTimeMillis()+budget;val raw=mutableListOf<Song>();var done=0
    while(done<futs.size&&raw.distinctBy{it.name+"|"+it.singer}.size<need){
     val left=deadline-System.currentTimeMillis();if(left<=0)break
@@ -475,8 +475,8 @@ fun prefetchCoverMemory(song:Song){
    try{val ids=List(4){chartIds[(batch*4+it)%chartIds.size]}
     // 竞速够量即播:首批4.5秒/50首,续批9秒;旧版等齐4榜+搜索最坏12秒
     val budget=if(batch==0)4500L else 9000L;val need=if(batch==0)50 else 60
-    val futs=ids.map{id->cs.submit<List<Song>>{MusicApi.chart(id,4000)}}+
-     listOf(cs.submit<List<Song>>{MusicApi.search("热歌",batch+1,timeoutMs=budget,minResults=24)})
+    val futs=ids.map{id->cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.chart(id,4000)})}+
+     listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.search("热歌",batch+1,timeoutMs=budget,minResults=24)}))
     val raw=mutableListOf<Song>()
     // 熟悉模式注入收藏/常听种子:榜单里没熟歌时也能真正进入熟悉模式;种子够多时不等榜单先播
     if(m=="熟悉")raw+=Brain.familiarSeed(ctx,40)
