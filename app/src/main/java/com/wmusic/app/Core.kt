@@ -69,10 +69,10 @@ object Net{
   return ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
    while(sb.length<=4_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,4_000_001-sb.length))};sb.toString()}?:""
  }
- fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null):ByteArray{
+ fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null,timeoutMs:Int=12000,readTimeoutMs:Int=30000):ByteArray{
   val c=URL(url).openConnection() as HttpURLConnection
   try{
-  c.connectTimeout=12000;c.readTimeout=30000;c.instanceFollowRedirects=true
+  c.connectTimeout=timeoutMs;c.readTimeout=readTimeoutMs;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   if(range!=null)c.setRequestProperty("Range",range)
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
@@ -162,10 +162,46 @@ object MusicApi{
   Triple("kg","酷狗",listOf("TOP500" to "8888","飙升榜" to "6666","网络红歌" to "23784","DJ热歌" to "24971","说唱榜" to "44412")),
   Triple("kw","酷我",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
  val charts=chartSources[0].third
+ // 搜索结果内存缓存(10分钟):同关键词重复搜/返回再搜秒出,不再四平台重跑一遍
+ private val searchCache=object:LinkedHashMap<String,Pair<Long,List<Song>>>(32,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Pair<Long,List<Song>>>)=size>32}
+ private fun cachedSearch(keyword:String,page:Int):List<Song>?=synchronized(searchCache){
+  val v=searchCache["$page|$keyword"]?:return null
+  if(System.currentTimeMillis()-v.first>10*60*1000L){searchCache.remove("$page|$keyword");null}else v.second}
+ private fun putSearchCache(keyword:String,page:Int,list:List<Song>){
+  if(list.isNotEmpty())synchronized(searchCache){searchCache["$page|$keyword"]=System.currentTimeMillis() to list}}
+ private fun mergeParts(parts:List<List<Song>>):List<Song>{
+  val out=mutableListOf<Song>();var i=0
+  while(out.size<90){var added=false
+   for(part in parts){part.getOrNull(i)?.let{out+=it;added=true}}
+   if(!added)break;i++}
+  return out.distinctBy{it.name+"|"+it.singer}.take(60)}
+ /** 流式搜索:哪家先回来先回调哪家结果上屏,后续平台回来再合并补齐。
+  * 旧版搜索页等齐四平台(最坏10秒)才显示=搜索慢主因;现在首家回来即出结果。 */
+ fun searchStreaming(keyword:String,page:Int=1,timeoutMs:Long=8000,onPartial:(List<Song>)->Unit):List<Song>{
+  cachedSearch(keyword,page)?.let{onPartial(it);return it}
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(4){r->Thread(r,"search").apply{isDaemon=true}}
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
+  val tmo=timeoutMs.coerceIn(1500,12000).toInt()
+  val futs=listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{searchKg(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchWy(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchTx(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchKw(keyword,page,tmo)}))
+  val deadline=System.currentTimeMillis()+timeoutMs
+  val parts=mutableListOf<List<Song>>();var done=0;var merged=emptyList<Song>()
+  while(done<4){
+   val left=deadline-System.currentTimeMillis();if(left<=0)break
+   val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+   done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
+   if(part.isNotEmpty()){parts+=part;merged=mergeParts(parts);runCatching{onPartial(merged)}}}
+  futs.forEach{it.cancel(true)};pool.shutdownNow()
+  if(done==4)putSearchCache(keyword,page,merged) // 只缓存四家齐全的结果,半成品不毒化缓存
+  return merged}
  fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0):List<Song>{
+  cachedSearch(keyword,page)?.let{return it}
   // 多平台并行竞速:谁先回来先收,够minResults立即返回,不等最慢一家(旧版等齐3家=秒播大敌);
   // 结果三平台轮询交错(旧版酷狗30首排最前,分类take15全是酷狗一家,精准/音源都偏)
-  val pool=java.util.concurrent.Executors.newFixedThreadPool(4)
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(4){r->Thread(r,"search").apply{isDaemon=true}}
   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
   val futs=listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{searchKg(keyword,page,tmo)}),
@@ -182,11 +218,9 @@ object MusicApi{
     distinct=parts.flatten().distinctBy{it.name+"|"+it.singer}.size
     if(minResults>0&&distinct>=minResults)break}}
   futs.forEach{it.cancel(true)};pool.shutdownNow()
-  val out=mutableListOf<Song>();var i=0
-  while(out.size<90){var added=false
-   for(part in parts){part.getOrNull(i)?.let{out+=it;added=true}}
-   if(!added)break;i++}
-  return out.distinctBy{it.name+"|"+it.singer}.take(60)
+  val merged=mergeParts(parts)
+  if(done==4)putSearchCache(keyword,page,merged)
+  return merged
  }
  private fun searchKg(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
   val out=mutableListOf<Song>()
@@ -236,7 +270,18 @@ object MusicApi{
      o.optString("DURATION").toIntOrNull()?:0,"","128k,320k,flac")}
   }
   return out}
+ // 榜单内存缓存(10分钟):搜索页热门每次进页重拉整榜200首与搜索抢带宽,缓存后秒出不抢
+ private val chartCache=object:LinkedHashMap<String,Pair<Long,List<Song>>>(16,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Pair<Long,List<Song>>>)=size>16}
+ private fun cachedChart(key:String):List<Song>?=synchronized(chartCache){
+  val v=chartCache[key]?:return null
+  if(System.currentTimeMillis()-v.first>10*60*1000L){chartCache.remove(key);null}else v.second}
+ private fun putChartCache(key:String,list:List<Song>){
+  if(list.isNotEmpty())synchronized(chartCache){chartCache[key]=System.currentTimeMillis() to list}}
  fun chart(id:String,timeout:Int=5000):List<Song>{
+  cachedChart("wy|$id")?.let{return it}
+  val list=chartWy(id,timeout);putChartCache("wy|$id",list);return list}
+ private fun chartWy(id:String,timeout:Int=5000):List<Song>{
   val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com"),timeout))
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
   for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists") // 源多少首列多少,不截断
@@ -309,11 +354,13 @@ object MusicApi{
    if(left<=0)null else runCatching{f.get(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()}
   pool.shutdownNow();return out}
  fun chartBy(source:String,id:String):List<Song>{
-  return when(source){
+  cachedChart("$source|$id")?.let{return it}
+  val list=when(source){
    "tx"->chartTx(id)
    "kg"->chartKg(id)
    "kw"->chartKw(id)
-   else->chart(id)}}
+   else->chart(id)}
+  putChartCache("$source|$id",list);return list}
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()

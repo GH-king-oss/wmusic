@@ -354,7 +354,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
       if(!r.isNullOrEmpty()){
        // 桌面实测：长青返回的 wy 链接探活 522 死链，若直接采纳会播不了。
        // musicUrl 先探活，死链不采纳，自动换下一个已导入音源。
-       if(action=="musicUrl"){val u=extractUrl(r);val code=if(u.startsWith("http"))Net.probe(u) else -1
+       if(action=="musicUrl"){val u=extractUrl(r);val code=if(u.startsWith("http"))Net.probe(u,if(deadlineMs<=9000)450 else 900) else -1 // 快切探活450ms封顶,不为探活多等
         if(code>0&&!(code in 200..399||code==403)){recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,false);lastErr="链接失效($code)";errs+="${src.name}: 链接失效($code)，换下一个源";break}} // 探活超时(-1)不杀链,Exo验证+看门狗跳歌
        recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,true)
        status="解析成功：${src.name}";return r}

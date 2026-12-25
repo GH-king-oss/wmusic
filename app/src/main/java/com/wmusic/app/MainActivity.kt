@@ -24,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.scale
@@ -203,24 +204,45 @@ class MainActivity:ComponentActivity(){
 
 // 底栏定稿第二版「弹跳星尘」：选中弹跳放大+星尘爆发+光轨环绕，中央播放弹跳更高双光轨；每键不同音高星光点击音
 object NavSound{
- private val exec=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread(r,"nav-sound").apply{isDaemon=true}}
- fun play(t:Tab){runCatching{exec.execute{
-  runCatching{
-   val base=when(t){Tab.HOME->880.0;Tab.DOWNLOAD->1046.5;Tab.PLAY->1318.5;Tab.FAV->1568.0;Tab.MINE->1174.7}
-   val sr=44100;val dur=0.22;val n=(sr*dur).toInt();val buf=ShortArray(n)
-   for(i in 0 until n){val tt=i.toDouble()/sr;val env=exp(-tt*14.0)
-    val v=(sin(2*PI*base*tt)*0.55+sin(2*PI*base*2*tt)*0.28+sin(2*PI*base*3*tt)*0.12)*env
-    buf[i]=(v*9000).toInt().coerceIn(-32767,32767).toShort()}
-   val at=android.media.AudioTrack.Builder()
-    .setAudioAttributes(android.media.AudioAttributes.Builder()
-     .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-    .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(sr)
-     .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-     .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
-    .setBufferSizeInBytes(n*2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
-   at.write(buf,0,n);at.play();Thread.sleep(320);at.release()}
- }}}
+ // 星光音真机无声根源:旧版走USAGE_ASSISTANCE_SONIFICATION提示音通道,触摸音/通知音量关时被系统静音,
+ // 且只有0.22秒单音快速衰减。改走USAGE_MEDIA媒体通道(跟随听歌音量),按定稿演示音实测做0.6秒星光琶音:
+ // 演示峰值0.41/单次约0.7秒,此处峰值归一0.42,五键不同音高,缓冲预合成缓存点击即响不等合成
+ private val cache=java.util.concurrent.ConcurrentHashMap<Tab,ShortArray>()
+ private fun synth(t:Tab):ShortArray=cache.getOrPut(t){
+  val base=when(t){Tab.HOME->880.0;Tab.DOWNLOAD->1046.5;Tab.PLAY->1318.5;Tab.FAV->1568.0;Tab.MINE->1174.7}
+  val sr=44100;val n=(sr*0.60).toInt();val mix=DoubleArray(n*2)
+  // 基音->五度->八度->高八度星光上行,左右声道交替微偏,原滋原味弹跳星尘音
+  val notes=listOf(Triple(1.0,0.00,0.50),Triple(1.5,0.06,0.34),Triple(2.0,0.12,0.26),Triple(3.0,0.18,0.14))
+  for((idx,note) in notes.withIndex()){
+   val f=base*note.first;val on=(note.second*sr).toInt();val amp=note.third
+   val panL=if(idx%2==0)1.0 else 0.72;val panR=if(idx%2==0)0.72 else 1.0
+   for(i in on until n){val tt=(i-on).toDouble()/sr;val env=exp(-tt*9.0)*(1.0-exp(-tt*220.0))
+    val v=(sin(2*PI*f*tt)*0.78+sin(2*PI*f*2*tt)*0.22)*amp*env
+    mix[i*2]+=v*panL;mix[i*2+1]+=v*panR}}
+  var peak=0.0;for(v in mix)peak=max(peak,abs(v))
+  val gain=if(peak>0)0.42/peak else 0.0
+  ShortArray(mix.size){(mix[it]*gain*32767).toInt().coerceIn(-32767,32767).toShort()}}
+ fun play(t:Tab){runCatching{
+  val buf=synth(t);val frames=buf.size/2
+  val at=android.media.AudioTrack.Builder()
+   .setAudioAttributes(android.media.AudioAttributes.Builder()
+    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+   .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(44100)
+    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
+   .setBufferSizeInBytes(buf.size*2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
+  if(at.state!=android.media.AudioTrack.STATE_INITIALIZED){at.release();return}
+  val done=java.util.concurrent.atomic.AtomicBoolean(false)
+  fun finish(){if(done.compareAndSet(false,true))runCatching{at.stop();at.release()}}
+  at.setNotificationMarkerPosition(frames)
+  at.setPlaybackPositionUpdateListener(object:android.media.AudioTrack.OnPlaybackPositionUpdateListener{
+   override fun onMarkerReached(track:android.media.AudioTrack?){finish()}
+   override fun onPeriodicNotification(track:android.media.AudioTrack?){}})
+  at.write(buf,0,buf.size);at.setVolume(1f);at.play()
+  // 标记回调兜底释放,不堵点击线程/下一键声音
+  android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({finish()},900)
+ }}
 }
 
 @Composable fun StardustBurst(sel:Boolean,seed:Int){
@@ -259,34 +281,46 @@ object NavSound{
 }
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
- // 底栏用定稿源素材整图(bottom_bar)替换手绘:透明点击区转链接五页,保留弹跳星尘+光轨+每键星光音
- // 点击先在目标图标播弹跳星尘动画,播完(700ms,覆盖星尘680ms)才跳转;动画中忽略重复点击防打断
+ // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切,边缘羽化融入底色)。
+ // 每态8帧原帧序列(选中图标弹起放大+光轨+星尘,取目标已弹起/上一已缩小的帧段,任意跳转不串态)循环播放;
+ // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
+ // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
  var pending by remember{mutableStateOf<Tab?>(null)}
- var burst by remember{mutableStateOf(0)}
+ var burst by remember{mutableIntStateOf(0)}
+ var frame by remember{mutableIntStateOf(0)}
  val scope=rememberCoroutineScope()
- val shown=pending?:cur
- val lift=remember{Animatable(0f)}
- LaunchedEffect(burst){if(burst>0){lift.snapTo(0f)
-  lift.animateTo(-5f,tween(140,easing=FastOutSlowInEasing))
-  lift.animateTo(0f,spring(dampingRatio=0.30f,stiffness=Spring.StiffnessMedium))}}
- BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=8.dp)){
-  val barW=maxWidth;val barH=barW*292f/1400f
-  Box(Modifier.fillMaxWidth().height(barH).offset(y=lift.value.dp)){
-   Image(painterResource(R.drawable.bottom_bar),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-   // 源图主页为高亮态:非主页时压暗主页区,选中位置由星尘光轨指示
-   if(shown!=Tab.HOME)Box(Modifier.offset(x=barW*0.055f,y=barH*0.30f).size(width=barW*0.16f,height=barH*0.62f)
-    .clip(RoundedCornerShape(18.dp)).background(Color(0xFF0B0B24).copy(.52f)))
-   // 选中星尘爆发+光轨叠在源素材图标位置(中心比例按源图实测)
-   val centers=listOf(0.135f,0.320f,0.500f,0.680f,0.865f)
-   Tab.values().forEachIndexed{idx,t->if(t==shown){
-    Box(Modifier.offset(x=barW*centers[idx]-37.dp,y=barH*(if(t==Tab.PLAY)0.30f else 0.52f)-37.dp)){
-     key(burst){StardustBurst(true,idx+1)};OrbitRing(true,double=t==Tab.PLAY)}}}
-   // 五个透明点击区转链接:主页/下载/播放/收藏/我的;先播动画,播完再跳转
+ val shown=pending?:cur?:Tab.HOME
+ LaunchedEffect(shown,burst){frame=0
+  while(true){delay(140);frame=(frame+1)%8}}
+ val frames=when(shown){
+  Tab.HOME->listOf(R.drawable.nav_home_0,R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,
+   R.drawable.nav_home_4,R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_7)
+  Tab.DOWNLOAD->listOf(R.drawable.nav_download_0,R.drawable.nav_download_1,R.drawable.nav_download_2,R.drawable.nav_download_3,
+   R.drawable.nav_download_4,R.drawable.nav_download_5,R.drawable.nav_download_6,R.drawable.nav_download_7)
+  Tab.PLAY->listOf(R.drawable.nav_play_0,R.drawable.nav_play_1,R.drawable.nav_play_2,R.drawable.nav_play_3,
+   R.drawable.nav_play_4,R.drawable.nav_play_5,R.drawable.nav_play_6,R.drawable.nav_play_7)
+  Tab.FAV->listOf(R.drawable.nav_fav_0,R.drawable.nav_fav_1,R.drawable.nav_fav_2,R.drawable.nav_fav_3,
+   R.drawable.nav_fav_4,R.drawable.nav_fav_5,R.drawable.nav_fav_6,R.drawable.nav_fav_7)
+  Tab.MINE->listOf(R.drawable.nav_mine_0,R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,
+   R.drawable.nav_mine_4,R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_7)}
+ fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
+  scope.launch{delay(700);on(t);pending=null}}}
+ BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=4.dp)){
+  val barW=maxWidth;val barH=barW*330f/720f
+  val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
+  Box(Modifier.fillMaxWidth().height(barH-popH)){
+   Image(painterResource(frames[frame]),null,
+    Modifier.offset(y=-popH).size(width=barW,height=barH)
+     .alpha(if(cur==null&&pending==null)0.55f else 1f), // 搜索页无选中:整栏压暗
+    contentScale=ContentScale.FillBounds)
+   // 弹起图标本身可点(重播该态动画)
+   val centers=listOf(0.139f,0.333f,0.500f,0.681f,0.868f)
+   Box(Modifier.offset(x=barW*centers[shown.ordinal]-barW*0.10f,y=-popH)
+    .size(width=barW*0.20f,height=popH).clickable{tap(shown)})
+   // 五个透明点击区超链接:主页/下载/播放/收藏/我的
    Row(Modifier.fillMaxSize()){
     Tab.values().forEach{t->
-     Box(Modifier.weight(1f).fillMaxHeight().clickable{
-      if(pending==null){NavSound.play(t);pending=t;burst++
-       scope.launch{delay(700);on(t);pending=null}}})}}}}
+     Box(Modifier.weight(1f).fillMaxHeight().clickable{tap(t)})}}}}
 }
 
 @Composable fun Title(t:String,s:String=""){Column(Modifier.padding(20.dp,14.dp)){
@@ -318,36 +352,52 @@ val coverCache=object:LinkedHashMap<String,androidx.compose.ui.graphics.ImageBit
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,androidx.compose.ui.graphics.ImageBitmap>)=size>120}
 val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>300}
+// 封面并发限流:搜索结果几十行同时补封面(酷我还要跨源搜索)形成网络风暴,抢搜索与点播解析带宽=搜索慢/加载中主因之一
+val coverFillSemaphore=java.util.concurrent.Semaphore(3)
+val coverDlSemaphore=java.util.concurrent.Semaphore(6)
+val coverFailCache=object:LinkedHashMap<String,Long>(64,0.75f,true){
+ override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Long>)=size>300}
+fun coverRecentlyFailed(key:String)=synchronized(coverFailCache){
+ val t=coverFailCache[key]?:0L;System.currentTimeMillis()-t<5*60*1000L}
 // 封面进内存:预取下一首封面位图+URL,切歌立马呈现不等网络(与歌词LRU同级120张)
 fun prefetchCoverMemory(song:Song){
  var u=if(MusicApi.validCover(song.cover))song.cover else synchronized(coverUrlCache){coverUrlCache[song.key]}?:""
- if(u.isEmpty()){u=runCatching{MusicApi.cover(song)}.getOrDefault("")
-  if(u.isNotEmpty())synchronized(coverUrlCache){coverUrlCache[song.key]=u}}
+ if(u.isEmpty()&&!coverRecentlyFailed(song.key)){
+  if(!coverFillSemaphore.tryAcquire())return // 补图忙就跳过,播放页CoverImage会自己补,不排队抢带宽
+  try{u=runCatching{MusicApi.cover(song)}.getOrDefault("")}finally{coverFillSemaphore.release()}
+  if(u.isNotEmpty())synchronized(coverUrlCache){coverUrlCache[song.key]=u}
+  else synchronized(coverFailCache){coverFailCache[song.key]=System.currentTimeMillis()}}
  if(u.isEmpty()||synchronized(coverCache){coverCache.containsKey(u)})return
- runCatching{
+ if(!coverDlSemaphore.tryAcquire())return
+ try{runCatching{
   val uu=if(u.contains("music.126.net")&&!u.contains("param="))u+"?param=500y500" else u
-  val b=Net.bytes(uu,max=2_000_000)
+  val b=Net.bytes(uu,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
   val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
   var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
    android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
-   ?.also{synchronized(coverCache){coverCache[u]=it}}}}
+   ?.also{synchronized(coverCache){coverCache[u]=it}}}}finally{coverDlSemaphore.release()}}
 @Composable fun CoverImage(url:String,modifier:Modifier,song:Song?=null){
  // 封面为空（酷狗搜索/酷我榜单无字段）时自动补图，列表封面饱满显示不留占位
  var realUrl by remember(url,song?.key){mutableStateOf(
   if(MusicApi.validCover(url))url else song?.let{synchronized(coverUrlCache){coverUrlCache[it.key]}}?:"")}
  LaunchedEffect(song?.key){val s=song
-  if(s!=null&&realUrl.isEmpty()){
-   val u=withContext(Dispatchers.IO){runCatching{MusicApi.cover(s)}.getOrDefault("")}
-   if(u.isNotEmpty()){synchronized(coverUrlCache){coverUrlCache[s.key]=u};realUrl=u}}}
+  if(s!=null&&realUrl.isEmpty()&&!coverRecentlyFailed(s.key)){
+   while(!coverFillSemaphore.tryAcquire())delay(120) // 限流排队:几十行封面不再同时跨源搜索抢带宽
+   val u=try{withContext(Dispatchers.IO){
+     synchronized(coverUrlCache){coverUrlCache[s.key]}?:runCatching{MusicApi.cover(s)}.getOrDefault("")}}
+    finally{coverFillSemaphore.release()}
+   if(u.isNotEmpty()){synchronized(coverUrlCache){coverUrlCache[s.key]=u};realUrl=u}
+   else synchronized(coverFailCache){coverFailCache[s.key]=System.currentTimeMillis()}}}
  var bmp by remember(realUrl){mutableStateOf(synchronized(coverCache){coverCache[realUrl]})}
  LaunchedEffect(realUrl){if(realUrl.isNotEmpty()&&bmp==null){
   val url=realUrl
-  bmp=withContext(Dispatchers.IO){runCatching{
+  while(!coverDlSemaphore.tryAcquire())delay(120)
+  bmp=try{withContext(Dispatchers.IO){runCatching{
    // 网易原图可超 600KB，旧上限截断 JPEG 导致解码失败无图；取 500 缩略图，上限放宽 2MB
    val u=if(url.contains("music.126.net")&&!url.contains("param="))url+"?param=500y500" else url
-   val b=Net.bytes(u,max=2_000_000)
+   val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
    // 先量尺寸再采样解码：2MB 压缩图可解出上亿像素位图 OOM
    val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
    android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
@@ -355,7 +405,7 @@ fun prefetchCoverMemory(song:Song){
    android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
     android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
     ?.also{synchronized(coverCache){coverCache[url]=it}}
-  }.getOrNull()}}}
+  }.getOrNull()}}finally{coverDlSemaphore.release()}}}
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
   else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
@@ -723,10 +773,17 @@ fun prefetchCoverMemory(song:Song){
  val focus=remember{FocusRequester()};val keyboard=LocalSoftwareKeyboardController.current
  LaunchedEffect(Unit){launch{repeat(6){delay(if(it==0)120 else 250);runCatching{focus.requestFocus()};keyboard?.show()}}
   hot=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3778678").take(10)}.getOrDefault(emptyList())}}
- fun doSearch(q:String){if(q.isBlank())return;query=q;loading=true;searched=true
+ var searchGen by remember{mutableIntStateOf(0)}
+ fun doSearch(q:String){if(q.isBlank())return;query=q;loading=true;searched=true;results=emptyList()
   Store.addHistory(ctx,q);history=Store.history(ctx)
-  scope.launch{results=withContext(Dispatchers.IO){runCatching{MusicApi.search(q)}.getOrDefault(emptyList())}
-   loading=false;if(results.isEmpty())showToast("没搜到，换个关键词")}}
+  searchGen+=1;val gen=searchGen;var prefetched=false
+  // 流式搜索:首家平台回来立即上屏+预解析前6首(点歌命中缓存秒播),其余平台回来再合并补齐;
+  // 旧版等齐四平台最坏10秒才显示、点歌才从零解析一直加载中
+  scope.launch{
+   withContext(Dispatchers.IO){runCatching{MusicApi.searchStreaming(q){part->
+    scope.launch(Dispatchers.Main){if(gen==searchGen){results=part;loading=false
+     if(!prefetched){prefetched=true;Player.prefetchSearchResults(ctx,part)}}}}}}
+   if(gen==searchGen){loading=false;if(results.isEmpty())showToast("没搜到，换个关键词")}}}
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   val t=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
   if(!t.isNullOrBlank())doSearch(t)}
@@ -770,7 +827,7 @@ fun prefetchCoverMemory(song:Song){
    Spacer(Modifier.height(18.dp))
   if(searched){
    Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}
-   results.forEach{s->SongRow(s){Player.playList(ctx,results,results.indexOf(s));goPlay()}}
+   results.forEachIndexed{i,s->SongRow(s){Player.playList(ctx,results,i);goPlay()}}
   }
   Spacer(Modifier.height(24.dp))
  }}
@@ -1069,8 +1126,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.124"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.124\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.130"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.130\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1109,7 +1166,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  var bmp by remember(url){mutableStateOf(synchronized(coverCache){coverCache[url]})}
  LaunchedEffect(url){if(bmp==null)bmp=withContext(Dispatchers.IO){runCatching{
   val u=if(url.contains("music.126.net")&&!url.contains("param="))url+"?param=500y500" else url
-  val b=Net.bytes(u,max=2_000_000)
+  val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
   val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
   var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
@@ -1407,7 +1464,6 @@ fun parseLyric(raw:String):List<LyricLine>{
    Triple(R.drawable.ctl2_fx,0.092f,"音效"),
    Triple(when(Player.mode){PlayMode.SHUFFLE->R.drawable.ctl2_shuffle
     PlayMode.SINGLE->R.drawable.ctl2_single
-    PlayMode.SEQUENCE->R.drawable.ctl2_sequence
     else->R.drawable.ctl2_loop},0.210f,"模式"),
    Triple(R.drawable.ctl2_download,0.334f,"下载"),
    Triple(if(isFav2)R.drawable.ctl2_heart_filled else R.drawable.ctl2_heart,0.678f,"收藏"),
@@ -1440,7 +1496,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     Row(verticalAlignment=Alignment.CenterVertically){
      Text("播放队列",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
      Spacer(Modifier.width(10.dp))
-     Text("${Player.queue.size} 首",color=Cyan,fontSize=15.sp,modifier=Modifier.weight(1f))
+     Text(if(Player.radioMode)"${Player.queue.size} 首 · 无限续播" else "${Player.queue.size} 首",color=Cyan,fontSize=15.sp,modifier=Modifier.weight(1f))
      Text("✕",color=Color.LightGray,fontSize=22.sp,modifier=Modifier.clickable{showQueue=false}.padding(6.dp))}
     Spacer(Modifier.height(10.dp))
     if(Player.queue.isEmpty())Text("队列为空，先选一首歌",color=Color.Gray,fontSize=17.sp)
@@ -1452,7 +1508,7 @@ fun parseLyric(raw:String):List<LyricLine>{
        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if(cur)Color(0xFF2A1160) else Color.Transparent)
         .border(if(cur)1.dp else 0.dp,if(cur)Pink else Color.Transparent,RoundedCornerShape(16.dp))
-        .clickable{Player.playList(ctx,Player.queue,i);showQueue=false}
+        .clickable{Player.playAt(i);showQueue=false} // 队列点歌保留电台无限续拉
         .padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
         Text(if(cur)"▶" else "${i+1}",color=if(cur)Pink else Cyan,fontSize=16.sp,
          fontWeight=FontWeight.Bold,modifier=Modifier.width(40.dp))

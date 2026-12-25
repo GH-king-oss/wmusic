@@ -12,8 +12,8 @@ android {
         applicationId = "com.wmusic.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 424
-        versionName = "0.3.124"
+        versionCode = 430
+        versionName = "0.3.130"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { isMinifyEnabled = false } }
@@ -48,7 +48,9 @@ Files.write(iconOut.toPath(), Base64.getMimeDecoder().decode(file("icon.b64").re
 file("assets-b64").listFiles()?.filter{it.name.endsWith(".b64")}?.forEach{f->
  // 按文件头识别格式:PNG(透明图标素材)出.png,其余JPG出.jpg
  val bytes=Base64.getMimeDecoder().decode(f.readText())
- val ext=if(bytes.size>4&&bytes[0]==0x89.toByte()&&bytes[1]==0x50.toByte())".png" else ".jpg"
+ val ext=when{bytes.size>4&&bytes[0]==0x89.toByte()&&bytes[1]==0x50.toByte()->".png"
+  bytes.size>12&&bytes[0]==0x52.toByte()&&bytes[8]==0x57.toByte()->".webp" // RIFF/WEBP:导航视频原帧(带透明羽化)
+  else->".jpg"}
  val out=file("src/main/res/drawable-nodpi/"+f.name.removeSuffix(".b64")+ext)
  out.parentFile.mkdirs()
  Files.write(out.toPath(),bytes)}
