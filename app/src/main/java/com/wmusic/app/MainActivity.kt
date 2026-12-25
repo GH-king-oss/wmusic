@@ -50,10 +50,10 @@ import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
-val LyricFont=FontFamily(Font(R.font.lyric,FontWeight.Heavy))
+val LyricFont=FontFamily(Font(R.font.lyric,FontWeight.Black))
 // 标题字体:思源宋体Heavy子集(GB2312全字+符号,OFL1.1免费商用可嵌入,许可assets/title-font-LICENSE.txt,内部名Wmusic Title)
 // 原图标题为宋体粗体:横细竖粗、衬线尖锐;方正清刻本悦宋更接近但商用嵌入须方正授权,未嵌入
-val TitleFont=FontFamily(Font(R.font.title,FontWeight.Heavy))
+val TitleFont=FontFamily(Font(R.font.title,FontWeight.Black))
 // 右倾斜:字顶向右倒。显式剪切不依赖合成斜体方向:skewX=-0.14 时底部左移、顶部相对右移(约8°),再右移补偿防裁切
 fun Modifier.rightLean()=drawWithContent{withTransform({skew(-0.14f,0f);translate(size.height*0.14f,0f)}){this@drawWithContent.drawContent()}}
 // 至臻母带开关小图标:标准对称三尖皇冠,三尖圆点+冠身+底线,替代♛符号
@@ -1057,12 +1057,12 @@ fun parseLyric(raw:String):List<LyricLine>{
    val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
    // 字号按字数:4字46sp占宽约74%(同原图),长标题逐档缩小不溢出;字距收紧
    val titleSp=when{titleText.length<=4->60;titleText.length<=6->50;titleText.length<=8->42;else->34}
-   Text(titleText,modifier=Modifier.rightLean(),fontSize=titleSp.sp,fontWeight=FontWeight.Heavy,fontFamily=TitleFont,
+   Text(titleText,modifier=Modifier.rightLean(),fontSize=titleSp.sp,fontWeight=FontWeight.Black,fontFamily=TitleFont,
     lineHeight=(titleSp*1.12f).sp,letterSpacing=(-0.5).sp,maxLines=1,overflow=TextOverflow.Ellipsis,
     style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFFDFF6FF),Color(0xFF9FE8FF),Color(0xFF59D8F5)))))
    Spacer(Modifier.height(4.dp))
    Row(verticalAlignment=Alignment.CenterVertically){
-    Text(if(Player.pendingLabel.isNotEmpty())"正在为你选歌…" else song?.singer?:"去主页选分类，或搜索歌曲",color=Color(0xFFBFEFFF),fontSize=19.sp,fontWeight=FontWeight.Heavy,fontFamily=LyricFont,
+    Text(if(Player.pendingLabel.isNotEmpty())"正在为你选歌…" else song?.singer?:"去主页选分类，或搜索歌曲",color=Color(0xFFBFEFFF),fontSize=19.sp,fontWeight=FontWeight.Black,fontFamily=LyricFont,
      maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
     if(song!=null&&song.album.isNotEmpty())Text("  |  ${song.album} · 专辑",color=Color(0xFFD8E6F2),fontSize=14.sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
    if(song!=null)Row(Modifier.padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1142,7 +1142,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     val curText=lines.getOrNull(center)?.text?:""
     val textW=remember(curText,maxWidth){
      with(density){measurer.measure(curText,TextStyle(fontFamily=LyricFont,fontSize=26.sp,
-      fontWeight=FontWeight.Heavy,letterSpacing=0.5.sp),maxLines=1).size.width.toDp()}}
+      fontWeight=FontWeight.Black,letterSpacing=0.5.sp),maxLines=1).size.width.toDp()}}
     val lineTarget=(textW*1.24f).coerceIn(90.dp,maxWidth*0.94f)
     val lineW by animateDpAsState(lineTarget,tween(480,easing=FastOutSlowInEasing),label="lyricLineW")
     Canvas(Modifier.align(Alignment.Center).offset(y=14.dp).width(lineW).height(14.dp)){
@@ -1190,7 +1190,7 @@ fun parseLyric(raw:String):List<LyricLine>{
         alpha=(1f-0.28f*ad).coerceIn(0.38f,1f)}.rightLean(),
       style=TextStyle(color=col,fontFamily=LyricFont,
        fontSize=(26f-5.6f*ad).coerceAtLeast(14f).sp,
-       fontWeight=FontWeight.Heavy,
+       fontWeight=FontWeight.Black,
        letterSpacing=0.5.sp,lineHeight=30.sp,
        shadow=Shadow(if(ad<0.6f)Cyan else col,Offset.Zero,
         if(ad<0.6f)18f else 5f+ad*5f)))}
