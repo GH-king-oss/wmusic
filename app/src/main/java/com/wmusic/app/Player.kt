@@ -46,6 +46,7 @@ object Player{
  var pendingLabel by mutableStateOf("") // 点分类/模式秒转播放页时的加载标题，后台选歌中
  // 无限随机续播(模式/分类电台):队列快播完自动拉新一批追加,不再只有20首循环;null=普通列表
  private var refillProvider:(()->List<Song>)?=null
+ private var radio=false // 主页电台(模式/分类/随机):随机一直播+无限续拉;排行榜/列表无refill=源多少首多少按序
  private var refilling=false;private var consecutiveFails=0;private var predeterminedShuffle=-1;private var refillFailAt=0L
  val current:Song? get()=queue.getOrNull(index)
  private var mp:MediaPlayer?=null
@@ -105,27 +106,28 @@ object Player{
   playing=false;loading=true;pendingLabel=label;error=""}
  fun playList(c:Context,list:List<Song>,start:Int,refill:(()->List<Song>)?=null){
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
-  init(c);refillProvider=refill;consecutiveFails=0;predeterminedShuffle=-1;shuffleHistory.clear()
+  init(c);refillProvider=refill;radio=refill!=null;consecutiveFails=0;predeterminedShuffle=-1;shuffleHistory.clear()
   queue=list;index=start.coerceIn(0,list.size-1);playCurrent();ensureRefill()}
  // 剩余<=8首后台续拉一批:只与最近30首去重,旧歌可洗牌重现,保证无限续播不重复连播
  private fun ensureRefill(){
   val provider=refillProvider?:return
   // 剩余15首就提前续拉(旧版8首,拉取慢时播到队尾同步等=切歌卡住);拉空冷却20秒防每首反复打搜索抢带宽
-  if(refilling||queue.size-index>15||System.currentTimeMillis()-refillFailAt<20000)return
+  if(refilling||queue.size-index>15||System.currentTimeMillis()-refillFailAt<5000)return
   refilling=true;scope.launch{try{
    val more=runCatching{provider()}.getOrDefault(emptyList())
    withContext(Dispatchers.Main){
     if(refillProvider===provider){
      val recent=queue.takeLast(30).map{it.key}.toSet()
-     val add=more.filter{it.key !in recent}.distinctBy{it.key}
-     if(add.isNotEmpty())queue=queue+add else refillFailAt=System.currentTimeMillis()}}
+     var add=more.filter{it.key !in recent}.distinctBy{it.key}
+     if(add.isEmpty()&&more.isNotEmpty())add=more.distinctBy{it.key} // 全是近30首也追加洗牌,电台不停播
+     if(add.isNotEmpty())queue=queue+add.shuffled() else refillFailAt=System.currentTimeMillis()}}
   }finally{refilling=false}}}
  // 解析/播放失败自动跳下一首(电台/列表都适用):一首坏源不再卡死切不出来,连跳上限10防死循环
  private fun skipFailed(gen:Int,msg:String):Boolean{
   if(gen!=playGen.get()||queue.size<=1||consecutiveFails>=10)return false
   consecutiveFails++;Stage.log(ctx(),"skip failed #$consecutiveFails $msg")
   error="已跳过无法播放的歌曲";ensureRefill()
-  index=if(mode==PlayMode.SHUFFLE&&queue.size>1){var n=index;while(n==index)n=queue.indices.random();n}
+  index=if((radio||mode==PlayMode.SHUFFLE)&&queue.size>1){var n=index;while(n==index)n=queue.indices.random();n}
    else if(index+1<queue.size)index+1 else 0
   predeterminedShuffle=-1;playCurrent();return true}
  fun playCurrent(){
@@ -168,7 +170,7 @@ object Player{
   }}
  private fun nextIndexPreview():Int{
   if(queue.isEmpty())return -1
-  if(mode!=PlayMode.SHUFFLE)return if(index+1<queue.size)index+1 else 0
+  if(!radio&&mode!=PlayMode.SHUFFLE)return if(index+1<queue.size)index+1 else 0
   if(predeterminedShuffle !in queue.indices||predeterminedShuffle==index){
    var n=index;while(queue.size>1&&n==index)n=queue.indices.random();predeterminedShuffle=n}
   return predeterminedShuffle}
@@ -291,7 +293,7 @@ object Player{
    else if(position in 1..30000&&duration>60000)Brain.onSkip(ctx0,s)}}
   if(refillProvider!=null&&!(mode==PlayMode.SINGLE&&auto)){
    // 电台+随机:跳预定随机首(已预解析=秒切);电台顺序推进=权重续播;到尾先同步续拉,拉不到才绕回
-   if(mode==PlayMode.SHUFFLE&&queue.size>1){
+   if((radio||mode==PlayMode.SHUFFLE)&&queue.size>1){
     shuffleHistory.add(index);index=nextIndexPreview();predeterminedShuffle=-1
     playCurrent();ensureRefill();return}
    if(index+1<queue.size){index++;playCurrent();ensureRefill();return}
@@ -299,8 +301,9 @@ object Player{
     val more=runCatching{provider?.invoke()?:emptyList()}.getOrDefault(emptyList())
     withContext(Dispatchers.Main){if(refillProvider!==provider)return@withContext
      val recent=queue.takeLast(30).map{it.key}.toSet()
-     val add=more.filter{it.key !in recent}.distinctBy{it.key}
-     if(add.isNotEmpty()){queue=queue+add;index++;playCurrent();ensureRefill()}
+     var add=more.filter{it.key !in recent}.distinctBy{it.key}
+     if(add.isEmpty()&&more.isNotEmpty())add=more.distinctBy{it.key}
+     if(add.isNotEmpty()){queue=queue+add.shuffled();index++;playCurrent();ensureRefill()}
      else{index=queue.indices.random();playCurrent()}}};return}
   when(mode){
    PlayMode.SINGLE->if(auto){ // 单曲循环：原地重播，不重新解析/取歌词

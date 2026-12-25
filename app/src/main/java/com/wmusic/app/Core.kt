@@ -165,15 +165,16 @@ object MusicApi{
  fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0):List<Song>{
   // 多平台并行竞速:谁先回来先收,够minResults立即返回,不等最慢一家(旧版等齐3家=秒播大敌);
   // 结果三平台轮询交错(旧版酷狗30首排最前,分类take15全是酷狗一家,精准/音源都偏)
-  val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(4)
   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
   val futs=listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{searchKg(keyword,page,tmo)}),
    cs.submit(java.util.concurrent.Callable<List<Song>>{searchWy(keyword,page,tmo)}),
-   cs.submit(java.util.concurrent.Callable<List<Song>>{searchTx(keyword,page,tmo)}))
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchTx(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchKw(keyword,page,tmo)}))
   val deadline=System.currentTimeMillis()+timeoutMs
   val parts=mutableListOf<List<Song>>();var distinct=0;var done=0
-  while(done<3){
+  while(done<4){
    val left=deadline-System.currentTimeMillis();if(left<=0)break
    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
    done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
@@ -201,7 +202,8 @@ object MusicApi{
  private fun searchWy(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 网易云
-   val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=${(page-1)*30}&limit=30",
+   // 旧POST接口现返回加密串解析不出歌(桌面实测),改GET api/search/get同结构
+   val j=JSONObject(Net.get("https://music.163.com/api/search/get?s=${Net.enc(keyword)}&type=1&offset=${(page-1)*30}&limit=30",
     mapOf("Referer" to "https://music.163.com"),timeout))
    val arr=j.optJSONObject("result")?.optJSONArray("songs")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
@@ -223,10 +225,21 @@ object MusicApi{
      JSONObject().put("songmid",mid).put("strMediaMid",o.optJSONObject("file")?.optString("media_mid")?:"").toString())}
   }
   return out}
+ private fun searchKw(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
+  val out=mutableListOf<Song>()
+  runCatching{ // 酷我(桌面实测可用;QQ搜索接口现500,多一家竞速保出歌)
+   val j=JSONObject(Net.get("http://search.kuwo.cn/r.s?client=kt&all=${Net.enc(keyword)}&pn=${page-1}&rn=30&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=music&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1",timeout=timeout))
+   val arr=j.optJSONArray("abslist")?:JSONArray()
+   for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
+    val sid=o.optString("MUSICRID").removePrefix("MUSIC_");if(sid.isEmpty())continue
+    out+=Song(sid,o.optString("SONGNAME").ifEmpty{o.optString("NAME")},o.optString("ARTIST"),o.optString("ALBUM"),"kw",
+     o.optString("DURATION").toIntOrNull()?:0,"","128k,320k,flac")}
+  }
+  return out}
  fun chart(id:String,timeout:Int=5000):List<Song>{
   val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com"),timeout))
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
+  for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists") // 源多少首列多少,不截断
    out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
     o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac","",
     o.optJSONObject("album")?.optLong("publishTime")?:0L)}
@@ -304,23 +317,23 @@ object MusicApi{
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
+  for(i in 0 until arr.length()){val o=arr.getJSONObject(i).optJSONObject("data")?:continue
    val mid=o.optString("songmid");if(mid.isEmpty())continue
    out+=Song(mid,o.optString("songname"),o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:"",o.optString("albumname"),"tx",
     o.optInt("interval"),if(o.optString("albummid").isEmpty())"" else "https://y.gtimg.cn/music/photo_new/T002R300x300M000${o.optString("albummid")}.jpg","128k,320k,flac",
     JSONObject().put("songmid",mid).put("strMediaMid",o.optString("strMediaMid")).put("albumMid",o.optString("albummid")).toString())}
   return out}
  private fun chartKg(id:String):List<Song>{
-  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=2&plat=0&pagesize=500&area_code=1&page=1&rankid=$id&with_res_tag=0&show_portrait_mv=1"))
+  val j=JSONObject(Net.get("http://mobilecdnbj.kugou.com/api/v3/rank/song?version=9108&ranktype=2&plat=0&pagesize=1000&area_code=1&page=1&rankid=$id&with_res_tag=0&show_portrait_mv=1"))
   val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val hash=o.optString("hash");if(hash.isEmpty())continue
+  for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val hash=o.optString("hash");if(hash.isEmpty())continue
    out+=Song(hash,o.optString("songname"),o.optJSONArray("authors")?.optJSONObject(0)?.optString("author_name")?:"","","kg",
     o.optInt("duration"),o.optString("album_sizable_cover").replace("{size}","240"),"128k,320k,flac")}
   return out}
  private fun chartKw(id:String):List<Song>{
-  val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=500&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1"))
+  val j=JSONObject(Net.get("http://kbangserver.kuwo.cn/ksong.s?from=pc&fmt=json&pn=0&rn=1000&type=bang&data=content&id=$id&show_copyright_off=1&pcmp4=1&isbang=1"))
   val arr=j.optJSONArray("musiclist")?:JSONArray();val out=mutableListOf<Song>()
-  for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val sid=o.optString("id");if(sid.isEmpty())continue
+  for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val sid=o.optString("id");if(sid.isEmpty())continue
    out+=Song(sid,o.optString("name"),o.optString("artist"),o.optString("album"),"kw",
     o.optString("song_duration").toIntOrNull()?:o.optString("duration").toIntOrNull()?:0,"","128k,320k,flac")}
   return out}

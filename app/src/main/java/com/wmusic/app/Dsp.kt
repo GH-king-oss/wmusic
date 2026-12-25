@@ -25,11 +25,11 @@ object DspState{
  fun gainsDb():FloatArray{
   val base=when(effect){
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
-   Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.3f,2f)
-   Effect.VOCAL->floatArrayOf(-2.4f,-1f,3.4f,2.9f,0.8f)
-   Effect.BASS->floatArrayOf(6.5f,3f,-0.3f,-0.2f,0.2f)
+   Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
+   Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
+   Effect.BASS->floatArrayOf(6.5f,3f,0.2f,0.4f,0.6f)
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
-   Effect.LIVE->floatArrayOf(1.9f,0.9f,-0.3f,1.1f,1.3f)
+   Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
   val hp=when(headphone){
    Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
@@ -44,15 +44,15 @@ object DspState{
   val eff=if(masterOn&&effect==Effect.NONE)Effect.BLACK_DIAMOND else effect // 单独开=黑钻本体
   val p=when(eff){
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
-  Effect.PANORAMA_51->floatArrayOf(0.96f,1.48f,0.52f,15f,0.36f,0.28f,0.15f,0.578f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.22f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
-  Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,1.136f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.41f,0.04f,0f,0.05f,0.18f,-0.06f,-0.35f,-0.95f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,1.05f,0.13f,0.46f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.30f,0.14f,1.2f,0.05f,0.35f,0.55f,-1.1f,-0.6f) // 动态低频+谐波+瞬态冲击,量感不靠峰值硬推
-  Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.860f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
-  Effect.LIVE->floatArrayOf(0.92f,1.04f,0.60f,18f,0.38f,0.24f,0.16f,0.462f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.30f,0.09f,0.12f,0.72f,0.22f,0.08f,-1.1f,-0.8f)
-  Effect.BLACK_DIAMOND->floatArrayOf(1f,1.26f,0.28f,14f,0.22f,0.32f,0.18f,0.647f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.28f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
+  Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
+  Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
+  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,1.05f,0.18f,0.42f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.48f,0.16f,1.2f,0.05f,0.35f,0.55f,-1.1f,-0.6f) // 动态低频+谐波+瞬态冲击,量感不靠峰值硬推
+  Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
+  Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
+  Effect.BLACK_DIAMOND->floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
   }
   if(masterOn&&effect!=Effect.NONE){ // 叠加:参数向黑钻母带靠拢45%(声场/临场/激励/冲击补强),延迟保持原音效,makeup留余量防破音
-   val bd=floatArrayOf(1f,1.26f,0.28f,14f,0.22f,0.32f,0.18f,0.647f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.28f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f)
+   val bd=floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f)
    for(i in p.indices){if(i==3)continue
     p[i]=if(i==22||i==23)min(p[i],bd[i]) else p[i]+(bd[i]-p[i])*0.45f}
    p[7]*=0.92f}
@@ -169,7 +169,7 @@ class SurroundProcessor:BaseAudioProcessor(){
  private var sideLp=0f;private var bassLp=0f;private var airLpL=0f;private var airLpR=0f
  private var sideLowLp=0f;private var midEnv=0f;private var sideEnv=0f;private var harmHpLp=0f;private var harmLp=0f
  private var presLp36=0f;private var presLp700=0f;private var midAirLp=0f;private var bassFastEnv=0f
- private var subLp=0f;private var transFastEnv=0f;private var transSlowEnv=0f
+ private var subLp=0f;private var transFastEnv=0f;private var transSlowEnv=0f;private var prevBassLp=0f;private var prevAirRes=0f
  private var decorXL=FloatArray(0);private var decorYL=FloatArray(0);private var decorXR=FloatArray(0);private var decorYR=FloatArray(0);private var decorPos=0
  private var reflLpL=0f;private var reflLpR=0f
  private var mudLp400L=0f;private var mudLp200L=0f;private var mudEnvL=0f;private var mudLp400R=0f;private var mudLp200R=0f;private var mudEnvR=0f
@@ -325,19 +325,20 @@ class SurroundProcessor:BaseAudioProcessor(){
   val aPres36=lp(3600.0);val aPres700=lp(700.0);val aBassFast=(1-exp(-2*PI*60/sampleRate)).toFloat()
   val aSub=lp(70.0);val aTransFast=(1-exp(-2*PI*80/sampleRate)).toFloat();val aTransSlow=(1-exp(-2*PI*8/sampleRate)).toFloat()
   val decorDL=(sampleRate*0.0031f).toInt().coerceAtLeast(1);val decorDR=(sampleRate*0.0043f).toInt().coerceAtLeast(1)
+  val aHp=lp(22.0);val aMidLp=lp(2500.0);val aBassEnv=lp(8.0);val aDe8=lp(8000.0);val aDe45=lp(4500.0);val aDeEnv=lp(60.0) // 0.3.121采样率正确系数(旧硬编码只对44.1kHz准,48kHz频点漂移)
   input.order(ByteOrder.nativeOrder())
   while(input.remaining()>=2*channels){
    for(i in p.indices)if(i!=3)p[i]+=(targetP[i]-p[i])*0.002f
    center=p[0];sideGain=p[1];rear=p[2];refl=p[4];bassAdd=p[5];airAdd=p[6];makeup=p[7];hallWet=p[8];hallFb=p[9];hrtf=p[10];irWet=p[11];dynBass=p[12];deess=p[13];rearMid=p[14];harmGain=p[15];vocalFocus=p[16];exciter=p[17];punch=p[18];decor=p[19];transient=p[20];subGain=p[21]
    var l=input.short/32768f
    var r=if(channels==2)input.short/32768f else l
-   hpLpL+=0.00313f*(l-hpLpL);hpLpR+=0.00313f*(r-hpLpR);l-=hpLpL;r-=hpLpR // 22Hz高通去次声,低频推高不浪费余量
+   hpLpL+=aHp*(l-hpLpL);hpLpR+=aHp*(r-hpLpR);l-=hpLpL;r-=hpLpR // 22Hz高通去次声,低频推高不浪费余量
    val mid=(l+r)*0.5f;val side=(l-r)*0.5f
    // 后环绕：Side 低通延迟（Haas），左右反相去相关
    sideLp+=aSide*(side-sideLp)
    val rearSig=ringSide[(ringPos-rearDelay+ringSide.size)%ringSide.size]
    ringSide[ringPos]=sideLp
-   midLp+=0.30f*(mid-midLp) // ~2.5kHz
+   midLp+=aMidLp*(mid-midLp)
    val rearMidSig=ringMid[(ringPos-rearDelay+ringMid.size)%ringMid.size]
    ringMid[ringPos]=midLp
    // 早期反射：交叉馈送（左反射进右、右反射进左），不同延迟去相关
@@ -348,7 +349,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    ringPos=(ringPos+1)%ringSide.size
    // .1 低频：Mid 低通提取
    bassLp+=aBass*(mid-bassLp)
-   bassEnv+=0.00114f*(abs(bassLp)-bassEnv) // ~8Hz慢包络
+   bassEnv+=aBassEnv*(abs(bassLp)-bassEnv)
    val bassDyn=if(dynBass>0f)1f/(1f+dynBass*max(0f,bassEnv-0.12f)/0.12f) else 1f
    // HRTF方向感:对侧声ITD 0.35ms延迟+ILD低通衰减交叉馈送(CIPIC方向),单声道兼容+包围定位
    val itd=(sampleRate*0.00035f).toInt().coerceAtLeast(1)
@@ -360,7 +361,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    val adapt=if(sideGain>1.1f)(1.12f-0.45f*max(0f,ratio-0.35f)).coerceIn(0.78f,1.12f) else 1f
    val effSide=min(sideGain,0.90f)*sideLowLp+sideGain*adapt*(side-sideLowLp)
    // 低频谐波:饱和提取110-650Hz谐波,小喇叭也听得到量感,不推峰值不破音
-   val sat=tanh(2.2f*bassLp);harmHpLp+=aHarmHp*(sat-harmHpLp);harmLp+=aHarmLp*((sat-harmHpLp)-harmLp)
+   val sat=0.5f*(tanh(1.1f*(prevBassLp+bassLp))+tanh(2.2f*bassLp));prevBassLp=bassLp; // 中点2x抗混叠饱和harmHpLp+=aHarmHp*(sat-harmHpLp);harmLp+=aHarmLp*((sat-harmHpLp)-harmLp)
    val harm=harmGain*harmLp
    // 临场带(700-3.6k Mid)+激励器(高频饱和)+贝斯瞬态冲击(快慢包络差):15组实测人声临场+1.4dB/HiFi高频+0.8dB/响度差0.15dB
    presLp36+=aPres36*(mid-presLp36);presLp700+=aPres700*(mid-presLp700)
@@ -369,7 +370,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    // 瞬态塑形:2.5k高通快慢包络差只增强起音,细节/鼓点更立体不推响度;动态次低频70Hz受bassDyn管理不轰头
    val hpMid=mid-midLp;transFastEnv+=aTransFast*(abs(hpMid)-transFastEnv);transSlowEnv+=aTransSlow*(abs(hpMid)-transSlowEnv)
    subLp+=aSub*(mid-subLp);val subSig=subGain*bassDyn*subLp
-   val extra=vocalFocus*(presLp36-presLp700)+exciter*tanh(2.5f*(mid-midAirLp))+punch*max(0f,bassFastEnv-bassEnv)*sign(bassLp)+transient*max(0f,transFastEnv-transSlowEnv)/(transSlowEnv+0.02f)*hpMid
+   val airRes=mid-midAirLp;val extra=vocalFocus*(presLp36-presLp700)+exciter*0.5f*(tanh(1.25f*(prevAirRes+(mid-midAirLp)))+tanh(2.5f*(mid-midAirLp)))+punch*max(0f,bassFastEnv-bassEnv)*sign(bassLp)+transient*min(1.2f,max(0f,transFastEnv-transSlowEnv)/(transSlowEnv+0.02f))*hpMid;prevAirRes=airRes
    // 后环绕去相关全通(左右3.1/4.3ms不同延迟):包围保留,单声道/外放损失实测全景-1.45→-1.19dB/现场-1.29→-1.16dB
    var rearL=rearSig;var rearR=-rearSig
    if(decor>0f&&decorXL.isNotEmpty()){
@@ -392,23 +393,23 @@ class SurroundProcessor:BaseAudioProcessor(){
    if(hallWet>0f){outL+=hallWet*hall(0,outL,hallFb);outR+=hallWet*hall(1,outR,hallFb)}
    if(irWet>0f){val cl=convL;val cr=convR;if(cl!=null&&cr!=null){outL+=irWet*cl.process(outL);outR+=irWet*cr.process(outR)}}
    outL=(eq10(0,eq(0,outL.toDouble()))*makeup).toFloat();outR=(eq10(1,eq(1,outR.toDouble()))*makeup).toFloat()
-   if(deess>0f){ // 动态去齿音:4.5-8kHz带通包络超阈按比例压
-    deLp8L+=0.68f*(outL-deLp8L);deLp45L+=0.47f*(outL-deLp45L);val bandL=deLp8L-deLp45L
-    deEnvL+=0.0085f*(abs(bandL)-deEnvL);outL-=deess*((deEnvL-0.015f)/0.03f).coerceIn(0f,1f)*bandL
-    deLp8R+=0.68f*(outR-deLp8R);deLp45R+=0.47f*(outR-deLp45R);val bandR=deLp8R-deLp45R
-    deEnvR+=0.0085f*(abs(bandR)-deEnvR);outR-=deess*((deEnvR-0.015f)/0.03f).coerceIn(0f,1f)*bandR}
+   if(deess>0f){ // 动态去齿音:4.5-8kHz带通,立体声联动包络(取大)保声像不漂移
+    deLp8L+=aDe8*(outL-deLp8L);deLp45L+=aDe45*(outL-deLp45L);val bandL=deLp8L-deLp45L
+    deLp8R+=aDe8*(outR-deLp8R);deLp45R+=aDe45*(outR-deLp45R);val bandR=deLp8R-deLp45R
+    deEnvL+=aDeEnv*(max(abs(bandL),abs(bandR))-deEnvL);val deG=deess*((deEnvL-0.015f)/0.03f).coerceIn(0f,1f)
+    outL-=deG*bandL;outR-=deG*bandR}
    // 0.3.51动态EQ+多频段动态:200-400Hz浑浊带包络驱动动态净空(只在浑浊时压,不伤人声厚度)+三频段温和压缩(母带胶水,最大约1.5dB)
    run{val a400=lp(400.0);val a200=lp(200.0);val aMudEnv=lp(6.0);val a150=lp(150.0);val a6k=lp(6000.0);val aMbEnv=lp(10.0)
+    // 立体声联动:包络取左右大者,左右同增益,声像不被动态处理拉偏(0.3.121)
     mudLp400L+=a400*(outL-mudLp400L);mudLp200L+=a200*(outL-mudLp200L);val mudL=mudLp400L-mudLp200L
-    mudEnvL+=aMudEnv*(abs(mudL)-mudEnvL);outL-=0.28f*((mudEnvL-0.03f)/0.05f).coerceIn(0f,1f)*mudL
     mudLp400R+=a400*(outR-mudLp400R);mudLp200R+=a200*(outR-mudLp200R);val mudR=mudLp400R-mudLp200R
-    mudEnvR+=aMudEnv*(abs(mudR)-mudEnvR);outR-=0.28f*((mudEnvR-0.03f)/0.05f).coerceIn(0f,1f)*mudR
+    mudEnvL+=aMudEnv*(max(abs(mudL),abs(mudR))-mudEnvL);val mudG=0.28f*((mudEnvL-0.03f)/0.05f).coerceIn(0f,1f)
+    outL-=mudG*mudL;outR-=mudG*mudR
     mbLowLpL+=a150*(outL-mbLowLpL);mbHighLpL+=a6k*(outL-mbHighLpL);val hiL=outL-mbHighLpL;val midL2=outL-mbLowLpL-hiL
-    mbEnvLowL+=aMbEnv*(abs(mbLowLpL)-mbEnvLowL);mbEnvMidL+=aMbEnv*(abs(midL2)-mbEnvMidL);mbEnvHighL+=aMbEnv*(abs(hiL)-mbEnvHighL)
-    outL=mbLowLpL/(1f+0.14f*max(0f,mbEnvLowL-0.18f)/0.18f)+midL2/(1f+0.10f*max(0f,mbEnvMidL-0.16f)/0.16f)+hiL/(1f+0.12f*max(0f,mbEnvHighL-0.06f)/0.06f)
     mbLowLpR+=a150*(outR-mbLowLpR);mbHighLpR+=a6k*(outR-mbHighLpR);val hiR=outR-mbHighLpR;val midR2=outR-mbLowLpR-hiR
-    mbEnvLowR+=aMbEnv*(abs(mbLowLpR)-mbEnvLowR);mbEnvMidR+=aMbEnv*(abs(midR2)-mbEnvMidR);mbEnvHighR+=aMbEnv*(abs(hiR)-mbEnvHighR)
-    outR=mbLowLpR/(1f+0.14f*max(0f,mbEnvLowR-0.18f)/0.18f)+midR2/(1f+0.10f*max(0f,mbEnvMidR-0.16f)/0.16f)+hiR/(1f+0.12f*max(0f,mbEnvHighR-0.06f)/0.06f)}
+    mbEnvLowL+=aMbEnv*(max(abs(mbLowLpL),abs(mbLowLpR))-mbEnvLowL);mbEnvMidL+=aMbEnv*(max(abs(midL2),abs(midR2))-mbEnvMidL);mbEnvHighL+=aMbEnv*(max(abs(hiL),abs(hiR))-mbEnvHighL)
+    val gLow=1f/(1f+0.14f*max(0f,mbEnvLowL-0.18f)/0.18f);val gMid=1f/(1f+0.10f*max(0f,mbEnvMidL-0.16f)/0.16f);val gHi=1f/(1f+0.12f*max(0f,mbEnvHighL-0.06f)/0.06f)
+    outL=mbLowLpL*gLow+midL2*gMid+hiL*gHi;outR=mbLowLpR*gLow+midR2*gMid+hiR*gHi}
    // 前瞻联动限幅:增益按未来峰值平滑(攻0.5ms/放80ms),输出延迟96采样,无瞬态硬压泵感
    for(i in 0..6){tpHistL[i]=tpHistL[i+1];tpHistR[i]=tpHistR[i+1]};tpHistL[7]=outL;tpHistR[7]=outR
    val pk=max(max(abs(outL),abs(outR)),max(sincPeak(tpHistL),sincPeak(tpHistR))) // 4x采样间真峰值估计
@@ -430,7 +431,7 @@ class SurroundProcessor:BaseAudioProcessor(){
   combL.forEach{it.fill(0f)};combR.forEach{it.fill(0f)};apL.forEach{it.fill(0f)};apR.forEach{it.fill(0f)}
   combLpL.fill(0f);combLpR.fill(0f)
   convL?.reset();convR?.reset();hrirRing.fill(0f);hrirPos=0
-  limGain=1f;laBuf.fill(0f);laPos=0;tpHistL.fill(0f);tpHistR.fill(0f);smoothParams=DspState.params();smoothGains=DspState.gainsDb();smoothGains10=DspState.gains10Db();coeff10Key="";eqState10=Array(2){Array(10){DoubleArray(4)}};clarityState=Array(2){Array(2){DoubleArray(4)}};hpLpL=0f;hpLpR=0f;sideLp=0f;bassLp=0f;airLpL=0f;airLpR=0f;reflLpL=0f;reflLpR=0f;sideLowLp=0f;midEnv=0f;sideEnv=0f;harmHpLp=0f;harmLp=0f;presLp36=0f;presLp700=0f;midAirLp=0f;bassFastEnv=0f;subLp=0f;transFastEnv=0f;transSlowEnv=0f;decorXL.fill(0f);decorYL.fill(0f);decorXR.fill(0f);decorYR.fill(0f);decorPos=0;mudLp400L=0f;mudLp200L=0f;mudEnvL=0f;mudLp400R=0f;mudLp200R=0f;mudEnvR=0f;mbLowLpL=0f;mbHighLpL=0f;mbLowLpR=0f;mbHighLpR=0f;mbEnvLowL=0f;mbEnvMidL=0f;mbEnvHighL=0f;mbEnvLowR=0f;mbEnvMidR=0f;mbEnvHighR=0f
+  limGain=1f;laBuf.fill(0f);laPos=0;tpHistL.fill(0f);tpHistR.fill(0f);smoothParams=DspState.params();smoothGains=DspState.gainsDb();smoothGains10=DspState.gains10Db();coeff10Key="";eqState10=Array(2){Array(10){DoubleArray(4)}};clarityState=Array(2){Array(2){DoubleArray(4)}};hpLpL=0f;hpLpR=0f;sideLp=0f;bassLp=0f;airLpL=0f;airLpR=0f;reflLpL=0f;reflLpR=0f;sideLowLp=0f;midEnv=0f;sideEnv=0f;harmHpLp=0f;harmLp=0f;presLp36=0f;presLp700=0f;midAirLp=0f;bassFastEnv=0f;subLp=0f;transFastEnv=0f;transSlowEnv=0f;prevBassLp=0f;prevAirRes=0f;decorXL.fill(0f);decorYL.fill(0f);decorXR.fill(0f);decorYR.fill(0f);decorPos=0;mudLp400L=0f;mudLp200L=0f;mudEnvL=0f;mudLp400R=0f;mudLp200R=0f;mudEnvR=0f;mbLowLpL=0f;mbHighLpL=0f;mbLowLpR=0f;mbHighLpR=0f;mbEnvLowL=0f;mbEnvMidL=0f;mbEnvHighL=0f;mbEnvLowR=0f;mbEnvMidR=0f;mbEnvHighR=0f
   eqState=Array(2){Array(5){DoubleArray(4)}}}
  override fun onReset(){onFlush();coeffKey=""}
 }

@@ -158,7 +158,8 @@ class MainActivity:ComponentActivity(){
       done++;acc+=runCatching{f.get()}.getOrDefault(emptyList())}
      futs.forEach{it.cancel(true)};ex.shutdownNow();acc}.getOrDefault(emptyList())}
     if(pool.isNotEmpty()){var pg=0;Player.playList(ctx,pool.distinctBy{it.key}.shuffled(),0,
-     refill={pg++;runCatching{MusicApi.search("热歌",pg+1).shuffled()}.getOrDefault(emptyList())})}
+     refill={pg++;val r=runCatching{MusicApi.search("热歌",pg+1)}.getOrDefault(emptyList())
+      (r.ifEmpty{runCatching{MusicApi.chart(listOf("3778678","19723756","3779629","2884035")[pg%4],5000)}.getOrDefault(emptyList())}).shuffled()})}
     else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}}
  }
 }
@@ -381,6 +382,9 @@ fun prefetchCoverMemory(song:Song){
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun HomePage(openSearch:()->Unit,openChart:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
+ // 电台取歌协程不能绑HomePage:点模式/分类立即goPlay切页,rememberCoroutineScope随主页销毁被取消,
+ // 取歌还没回来就被杀=点了不出歌(真机根源)。用独立作用域,切页后继续取歌起播
+ val radioScope=remember{CoroutineScope(SupervisorJob()+Dispatchers.Main)}
  var mode by remember{mutableStateOf(Store.getStr(ctx,"home_mode","默认").takeIf{it in listOf("默认","熟悉","新鲜")} ?:"默认")} // 切页回来模式不丢,模式+分类精准
  var newSongs by remember{mutableStateOf<List<Song>>(emptyList())}
  var newPage by remember{mutableIntStateOf(0)}
@@ -458,15 +462,21 @@ fun prefetchCoverMemory(song:Song){
   val m=mode // 模式+分类:模式只决定分类内排序(熟悉/新鲜/默认),歌曲严格本分类
   val gen=pickGen.incrementAndGet();Store.putStr(ctx,"home_mode",m)
   Player.beginPending(m+"+"+cat);goPlay() // 立即停旧歌,标题明示模式+分类已进入
-  scope.launch{
-  val list=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat);fetchCategoryBatch(cat,0,m)}.getOrDefault(emptyList())}
+  radioScope.launch{
+  val list=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat)
+   var l=fetchCategoryBatch(cat,0,m)
+   if(l.isEmpty())l=fetchCategoryBatch(cat,1,m) // 首批空再换子目录/翻页重试,不直接报失败不出歌
+   if(l.isEmpty())l=Brain.rank(ctx,strictCatFilter(cat,MusicApi.search(cat.replace("/电音",""),1,timeoutMs=6000,minResults=18)),m)
+   l}.getOrDefault(emptyList())}
   catTick++
   if(gen!=pickGen.get())return@launch
   if(list.isEmpty()){Player.loading=false;Player.pendingLabel="";showToast("分类加载失败，检查网络")} else{
    val batch=java.util.concurrent.atomic.AtomicInteger(0)
-   Player.playList(ctx,list,0,refill={fetchCategoryBatch(cat,batch.incrementAndGet(),m)})}}}
+   // 主页电台随机一直播:首批洗牌(熟悉模式前20首熟歌段内洗牌),续拉无限追加
+   val q=if(m=="熟悉")list.take(20).shuffled()+list.drop(20).shuffled() else list.shuffled()
+   Player.playList(ctx,q,0,refill={fetchCategoryBatch(cat,batch.incrementAndGet(),m)})}}}
  fun playMode(m:String){mode=m;Store.putStr(ctx,"home_mode",m);val gen=pickGen.incrementAndGet()
-  Player.beginPending(m+"模式");goPlay();scope.launch{
+  Player.beginPending(m+"模式");goPlay();radioScope.launch{
   // 模式池=多榜合并(旧版只热歌榜约20首循环);续拉轮换榜单+热歌搜索翻页,无限随机
   val chartIds=listOf("3778678","19723756","3779629","2884035","991319590","10520166","5059642708","71384707","5059661515","5059633707")
   fun fetchModeBatch(batch:Int):List<Song>{
@@ -489,11 +499,15 @@ fun prefetchCoverMemory(song:Song){
     futs.forEach{it.cancel(true)}
     return Brain.rank(ctx,raw.distinctBy{it.name+"|"+it.singer},m)}
    finally{ex.shutdownNow()}}
-  val pool=withContext(Dispatchers.IO){runCatching{fetchModeBatch(0)}.getOrDefault(emptyList())}
+  val pool=withContext(Dispatchers.IO){runCatching{var l=fetchModeBatch(0)
+   if(l.isEmpty())l=fetchModeBatch(1)
+   if(l.isEmpty())l=Brain.rank(ctx,MusicApi.search("热歌",1,timeoutMs=6000,minResults=24),m)
+   l}.getOrDefault(emptyList())}
   if(gen!=pickGen.get())return@launch
   if(pool.isEmpty()){Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")} else{
    val batch=java.util.concurrent.atomic.AtomicInteger(0)
-   Player.playList(ctx,pool,0,refill={fetchModeBatch(batch.incrementAndGet())})}}}
+   val q=if(m=="熟悉")pool.take(20).shuffled()+pool.drop(20).shuffled() else pool.shuffled()
+   Player.playList(ctx,q,0,refill={fetchModeBatch(batch.incrementAndGet())})}}}
  val catSub=mapOf("甜美女声" to "温柔治愈 每一句都心动","DJ" to "节奏现场 尽享律动","浪漫情歌" to "把爱意 唱进耳朵里","深夜电台" to "慢下来 陪你入眠",
   "KTV必点" to "开口就唱 全场合唱","粤语" to "经典粤韵 情怀满满","快乐时光" to "开心一刻 扫走烦恼",
   "抖音" to "热门神曲 刷到停不下","Chill放松" to "慢下来 享受此刻","图书馆" to "安静专注 陪你读书",
@@ -505,7 +519,7 @@ fun prefetchCoverMemory(song:Song){
  val catGrad=listOf(listOf(Color(0xFF7A1E5E),Color(0xFF2A1160)),listOf(Color(0xFF1E2A7A),Color(0xFF4A0E4E)),
   listOf(Color(0xFF5E1E3A),Color(0xFF1A0E3A)),listOf(Color(0xFF0E3A4A),Color(0xFF12082E)),
   listOf(Color(0xFF4A2A00),Color(0xFF2A1160)),listOf(Color(0xFF0E4A2A),Color(0xFF12082E)))
- val baseCats=MusicCats.map{it.name} // 展开53类全列,基础txt顺序(置顶/常用再靠前)
+ val baseCats=MusicCats.map{it.name}.filterNot{it in listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")} // 展开只列其余49类:主页4类已在上方,不重复;基础txt顺序(置顶/常用再靠前)
  var orderedCats by remember{mutableStateOf(baseCats)}
  var pinnedSet by remember{mutableStateOf<Set<String>>(emptySet())}
  LaunchedEffect(catTick){val r=withContext(Dispatchers.IO){runCatching{
@@ -523,7 +537,7 @@ fun prefetchCoverMemory(song:Song){
      Box(Modifier.offset(x=W*fx,y=H*0.611f).size(W*fw,H*0.374f)
       .clip(RoundedCornerShape(10.dp)) // 圆角按底图卡框实测约32px/1260宽
       .then(if(mode==m&&m!="默认")Modifier.border(1.5.dp,Gold,RoundedCornerShape(10.dp)) else Modifier)
-      .combinedClickable(onClick={mode=m;Store.putStr(ctx,"home_mode",m)},onDoubleClick={playMode(m)})){
+      .clickable{playMode(m)}){ // 点模式立即出歌随机一直播(汽水式);模式已持久化,回主页点分类=模式+分类
       // 定稿图默认卡自带金框/「当前」/小勾,熟悉/新鲜自带空心圆:状态与底图一致时不叠加,避免双勾错位变粗大
       if(mode==m){
        if(m!="默认"){ // 选中与定稿第一张一样:金框+暖金提亮+「当前」小胶囊+奶油勾选盘正盖底图空心圆(63x53px实测同心同径)
@@ -558,9 +572,9 @@ fun prefetchCoverMemory(song:Song){
      Box(Modifier.offset(x=W*pos.first,y=H*pos.second).size(W*0.464f,H*0.397f)
       .clip(RoundedCornerShape(11.dp))
       .then(if(selectedCat==selCat)Modifier.border(1.5.dp,Gold,RoundedCornerShape(11.dp)) else Modifier)
-      .combinedClickable(onClick={selectedCat=selCat;Store.putStr(ctx,"home_cat",selCat)},onDoubleClick={selectedCat=selCat;Store.putStr(ctx,"home_cat",selCat);playCategory(c)})){
+      .clickable{selectedCat=selCat;Store.putStr(ctx,"home_cat",selCat);playCategory(c)}){ // 点分类立即模式+分类出歌
       if(selectedCat==selCat)SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=6.dp,top=6.dp))}}}}
-  // 全部展开：53分类全列（含主页4类），txt基础顺序，定稿图整卡，大小间距按首页4卡；单击选择/双击播放/长按置顶；
+  // 全部展开：只列其余49分类（主页4类不重复），txt基础顺序，定稿图整卡，大小间距按首页4卡；单击选择/双击播放/长按置顶；
   // 排序=置顶(后置顶插最前)>常用次数>最近；长按置顶/取消
   if(showAllCat){
    itemsIndexed(orderedCats.chunked(2)){ri,row->
@@ -572,10 +586,10 @@ fun prefetchCoverMemory(song:Song){
      val bgId=remember(c){ctx.resources.getIdentifier("catbg_%02d".format(idx),"drawable",ctx.packageName)}
      Box(Modifier.width(cardW).height(cardH).clip(RoundedCornerShape(11.dp)) // 选框与卡框同尺寸同圆角11dp,完全对齐
       .border(if(selectedCat==c)1.5.dp else 1.dp,if(selectedCat==c)Gold else Color.White.copy(.2f),RoundedCornerShape(11.dp))
-      .combinedClickable(onClick={selectedCat=c;Store.putStr(ctx,"home_cat",c)},onDoubleClick={selectedCat=c;Store.putStr(ctx,"home_cat",c);playCategory(c)},onLongClick={
+      .combinedClickable(onClick={selectedCat=c;Store.putStr(ctx,"home_cat",c);playCategory(c)},onLongClick={ // 点分类立即出歌,长按置顶
        val nowPinned=Brain.togglePin(ctx,c);catTick++
        showToast(if(nowPinned)"已置顶 $c" else "已取消置顶 $c")})) {
-      // 53定稿图整卡使用：卡内文字/小图标/箭头已在定稿图上，代码不叠加不乱裁
+      // 49定稿图整卡使用：卡内文字/小图标/箭头已在定稿图上，代码不叠加不乱裁
       if(bgId!=0)Image(painterResource(bgId),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) // 等比裁切铺满:原图覆盖不拉伸不变形
       if(c in pinnedSet)Text("置顶",color=Color(0xFF3A2A00),fontSize=10.sp,fontWeight=FontWeight.Bold,modifier=Modifier.align(Alignment.TopEnd).padding(end=if(selectedCat==c)27.dp else 6.dp,top=6.dp).background(Gold,RoundedCornerShape(50)).padding(horizontal=7.dp,vertical=2.dp))
       if(selectedCat==c)SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=6.dp,top=6.dp))}}
@@ -637,9 +651,11 @@ fun prefetchCoverMemory(song:Song){
      val hit=cat.firstOrNull{it.first.contains(catName.removeSuffix("榜"))}?:cat.firstOrNull()
      if(hit==null)emptyList() else runCatching{MusicApi.chartBy(src.first,hit.second)}.getOrDefault(emptyList())}
     val merged=mutableListOf<Song>();val seen=mutableSetOf<String>()
-    for(i in 0 until 500)for(list in perSource)if(i<list.size){
+    // 排行榜源是多少首是多少:不截断不补齐,各源原数交错去重后全列
+    val maxN=perSource.maxOfOrNull{it.size}?:0
+    for(i in 0 until maxN)for(list in perSource)if(i<list.size){
      val s=list[i];if(seen.add(s.name+"|"+s.singer))merged+=s}
-    merged.take(500)
+    merged
    }else{
     val src=MusicApi.chartSources[srcIdx-1]
     MusicApi.chartBy(src.first,catalog[chartIdx.coerceIn(0,catalog.size-1)].second)
@@ -671,7 +687,8 @@ fun prefetchCoverMemory(song:Song){
    Text("排名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(40.dp))
    Text("歌名",color=Color.Gray,fontSize=12.sp,modifier=Modifier.weight(1f))
    Text("音质",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(62.dp))
-   Text("时长",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp),textAlign=TextAlign.End)}
+   Text("时长",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp),textAlign=TextAlign.End)
+   if(songs.isNotEmpty())Text("  共${songs.size}首",color=Gold,fontSize=12.sp)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
   LazyColumn{itemsIndexed(songs){i,s->
    Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,songs,i);goPlay()}
@@ -1052,8 +1069,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.120"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.120\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.124"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.124\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
