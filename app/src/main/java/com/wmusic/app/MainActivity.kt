@@ -1357,3 +1357,4 @@ fun parseLyric(raw:String):List<LyricLine>{
    confirmButton={OutlinedButton(onClick={showAdd=false}){Text("取消")}})
  }
 }
+}
