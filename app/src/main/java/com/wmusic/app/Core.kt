@@ -322,10 +322,14 @@ object MusicApi{
   }
   return ""
  }
- private val lyricCache=object:LinkedHashMap<String,String>(32,0.75f,true){
-  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>50}
+ // 歌词内存LRU(与封面同级120首):切歌/预取进内存,切到立马呈现不等待网络;失败负缓存5分钟防反复打接口
+ private val lyricCache=object:LinkedHashMap<String,String>(64,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>120}
+ private val lyricFailAt=mutableMapOf<String,Long>()
+ fun lyricCached(song:Song):String?=synchronized(lyricCache){lyricCache[song.key]}
  fun lyric(song:Song):String{
   synchronized(lyricCache){lyricCache[song.key]?.let{return it}}
+  synchronized(lyricFailAt){val t=lyricFailAt[song.key]?:0L;if(System.currentTimeMillis()-t<5*60*1000L)return ""}
   val direct=lyricDirect(song);if(direct.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=direct};return direct}
   // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
@@ -336,6 +340,7 @@ object MusicApi{
     .distinctBy{it.key}.take(4)
    for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=t};return t}}
   }
+  synchronized(lyricFailAt){lyricFailAt[song.key]=System.currentTimeMillis()}
   return ""
  }
 }

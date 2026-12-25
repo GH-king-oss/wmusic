@@ -23,7 +23,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import java.io.File
 
-enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场")}
+enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场"),BLACK_DIAMOND("黑钻蝰蛇母带")}
 enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
 enum class PlayMode(val label:String,val icon:String){
  SEQUENCE("顺序播放","≡→"),LOOP("列表循环","↻"),SINGLE("单曲循环","↻¹"),SHUFFLE("随机播放","⇄")}
@@ -96,10 +96,11 @@ object Player{
  fun playCurrent(){
   val song=current?:return;val c=ctx();val gen=playGen.incrementAndGet()
   playJob?.cancel()
-  loading=true;error="";lyricText="";position=0;duration=0;playing=false;pendingLabel=""
+  loading=true;error="";lyricText=MusicApi.lyricCached(song)?:"";position=0;duration=0; // 歌词内存命中立马呈现,不清屏等网络
+  playing=false;pendingLabel=""
   Stage.log(c,"tap ${song.source} ${song.name}")
-  // 歌词与解析并行取（平台多源，不占 QuickJS 队列），不等起播才显示
-  scope.launch{val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
+  // 歌词内存未命中才并行取（平台多源，不占 QuickJS 队列），不等起播才显示
+  if(lyricText.isEmpty())scope.launch{val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}}
   playJob=scope.launch{
    try{
@@ -126,8 +127,10 @@ object Player{
   // 下一首预解析+头部预取+歌词封面预取：当前播稳20秒后后台做，预解析限时8秒，
   // 用户手动点歌最多等预解析收尾（JS单线程亲和，不能真并行脚本）；链接进缓存切歌直接拉
   val next=queue.getOrNull(index+1)?:return
+  // 歌词/封面预取不等20秒:平台接口不占JS队列,立即把下3首歌词进内存LRU,切歌立马呈现
+  scope.launch{for(i in 1..3){if(gen!=playGen.get())break
+   queue.getOrNull(index+i)?.let{s->runCatching{MusicApi.lyric(s)};runCatching{MusicApi.cover(s)}}}}
   prefetchJob?.cancel();prefetchJob=scope.launch{delay(20000);if(gen!=playGen.get())return@launch
-   runCatching{MusicApi.lyric(next)};runCatching{MusicApi.cover(next)}
    if(gen!=playGen.get())return@launch
    val u=cachedUrl(next.key)?:runCatching{
     LxEngine.resolveUrl(ctx(),next,Store.getStr(ctx(),"quality","320k"),prefetch=true)
@@ -261,7 +264,8 @@ object Player{
    Effect.VOCAL->floatArrayOf(-4f,-1f,7f,6f,2f)
    Effect.BASS->floatArrayOf(11f,7f,0f,-1f,0f)
    Effect.HIFI->floatArrayOf(4f,1f,2f,4f,6f)
-   Effect.LIVE->floatArrayOf(4f,3f,0f,3f,4f)}
+   Effect.LIVE->floatArrayOf(4f,3f,0f,3f,4f)
+   Effect.BLACK_DIAMOND->floatArrayOf(5f,2f,0f,4f,5f)}
   val hp=when(headphone){
    Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)      // K240 MKII 低频补足
@@ -284,11 +288,11 @@ object Player{
      val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
      eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
     eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE}
-   bass?.setStrength(when(effect){Effect.BASS->1000;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0}.toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE
-   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0};virt?.setStrength(vs.toShort());virt?.enabled=vs>0
+   bass?.setStrength(when(effect){Effect.BASS->700;Effect.PANORAMA_51->800;Effect.LIVE->500;Effect.BLACK_DIAMOND->600;else->0}.toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE
+   val vs=when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;Effect.BLACK_DIAMOND->700;else->0};virt?.setStrength(vs.toShort());virt?.enabled=vs>0
    reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEHALL;Effect.PANORAMA_51->PresetReverb.PRESET_LARGEHALL;else->PresetReverb.PRESET_NONE}
    reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
-   loud?.setTargetGain(when(effect){Effect.HIFI->500;Effect.PANORAMA_51->300;Effect.BASS->200;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS
+   loud?.setTargetGain(when(effect){Effect.HIFI->500;Effect.PANORAMA_51->300;Effect.BASS->0;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return;scope.launch{
@@ -315,7 +319,7 @@ object Player{
        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name)
        put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"audio/*")
        if(android.os.Build.VERSION.SDK_INT>=29)put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Wmusic")}
-      val uri=if(android.os.Build.VERSION.SDK_INT>=29)c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv) else null
+      val uri=(if(android.os.Build.VERSION.SDK_INT>=29)c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv) else null)
        ?:error("无法创建主目录 Wmusic 文件夹，请在下载设置里选目录")
       c.contentResolver.openOutputStream(uri)?.use{it.write(bytes)}?:error("无法写入 Wmusic 文件夹")
       Store.setDownloadUri(c,song,uri.toString())}}
