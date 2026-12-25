@@ -1013,6 +1013,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  // 波形y69.8-73.5%,歌词y74-91%(5行),进度x13-86.9% y92%,控制栏y94-99.5%
  // 长屏多余高度用弹性间隔沉底控制栏,不拉伸封面/不改元素比例
  BoxWithConstraints(Modifier.fillMaxSize()){
+ val pageW=maxWidth
  val coverH=minOf(maxWidth*0.688f/1.256f,maxHeight*0.36f)
  Column(Modifier.fillMaxSize()
   // 整页上下滑切歌（参考汽水）：滑过阈值立即切，不等松手；歌词列表禁用手动滚动只自动滚，不抢手势
@@ -1053,7 +1054,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Text("⋮  ⤢",color=Color.White,fontSize=20.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.End)}
   Spacer(Modifier.height(6.dp))
   // 定稿标题区:大标题左对齐右倾斜,歌手行/胶囊行同左边缘正体,位置间距按定稿图
-  Column(Modifier.fillMaxWidth().padding(start=maxWidth*0.174f,end=maxWidth*0.08f)){
+  Column(Modifier.fillMaxWidth().padding(start=pageW*0.174f,end=pageW*0.08f)){
    val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
    // 字号按字数:4字46sp占宽约74%(同原图),长标题逐档缩小不溢出;字距收紧
    val titleSp=when{titleText.length<=4->60;titleText.length<=6->50;titleText.length<=8->42;else->34}
@@ -1199,7 +1200,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   Spacer(Modifier.weight(1f))
   // 进度条定稿：青→粉细线+发光圆点在轨上，剩余时间右上，当前/总时长在线下方
   // （旧版 Material3 Slider 竖条滑块与粗轨错位、圆点在轨尾，与定稿不符）
-  Column(Modifier.fillMaxWidth().padding(horizontal=maxWidth*0.13f)){
+  Column(Modifier.fillMaxWidth().padding(horizontal=pageW*0.13f)){
    Text(if(Player.duration>0)"-"+fmt((Player.duration-Player.position).coerceAtLeast(0)) else "",
     color=Color.Gray,fontSize=11.sp,modifier=Modifier.align(Alignment.End))
    val frac=if(Player.duration>0)(Player.position.toFloat()/Player.duration).coerceIn(0f,1f) else 0f
@@ -1224,7 +1225,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     Text(fmt(Player.position),color=Color.LightGray,fontSize=12.sp,modifier=Modifier.weight(1f))
     Text(fmt(Player.duration),color=Color.LightGray,fontSize=12.sp)}}
   // 新定稿控制栏：音效/随机/收藏/大播放圆/下载/队列
-  Row(Modifier.fillMaxWidth().padding(start=maxWidth*0.12f,end=maxWidth*0.12f,bottom=14.dp,top=2.dp),
+  Row(Modifier.fillMaxWidth().padding(start=pageW*0.12f,end=pageW*0.12f,bottom=14.dp,top=2.dp),
    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
    Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{showFx=true}.padding(horizontal=4.dp)){
     Text("𝄜✦",color=Cyan,fontSize=21.sp,fontWeight=FontWeight.Bold)
