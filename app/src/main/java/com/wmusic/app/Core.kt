@@ -168,9 +168,9 @@ object MusicApi{
   val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
-  val futs=listOf(cs.submit<List<Song>>{searchKg(keyword,page,tmo)},
-   cs.submit<List<Song>>{searchWy(keyword,page,tmo)},
-   cs.submit<List<Song>>{searchTx(keyword,page,tmo)})
+  val futs=listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{searchKg(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchWy(keyword,page,tmo)}),
+   cs.submit(java.util.concurrent.Callable<List<Song>>{searchTx(keyword,page,tmo)}))
   val deadline=System.currentTimeMillis()+timeoutMs
   val parts=mutableListOf<List<Song>>();var distinct=0;var done=0
   while(done<3){
