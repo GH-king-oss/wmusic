@@ -281,7 +281,7 @@ object NavSound{
 }
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
- // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切,边缘羽化融入底色)。
+ // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
  // 每态8帧原帧序列(选中图标弹起放大+光轨+星尘,取目标已弹起/上一已缩小的帧段,任意跳转不串态)循环播放;
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
  // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
@@ -305,12 +305,14 @@ object NavSound{
    R.drawable.nav_mine_4,R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_7)}
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
   scope.launch{delay(700);on(t);pending=null}}}
- BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=4.dp)){
+ // 不加navigationBarsPadding:窗口未沉浸时系统已留出导航栏,再加等于胶囊下多一块黑空间;贴窗口底边即靠近底部
+ BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp)){
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
   Box(Modifier.fillMaxWidth().height(barH-popH)){
    Image(painterResource(frames[frame]),null,
-    Modifier.offset(y=-popH).size(width=barW,height=barH)
+    // requiredSize绕过父Box高度约束:普通size会被压到胶囊区高度,整图纵向压扁变形(真机播放圆变椭圆)
+    Modifier.offset(y=-popH).requiredSize(width=barW,height=barH)
      .alpha(if(cur==null&&pending==null)0.55f else 1f), // 搜索页无选中:整栏压暗
     contentScale=ContentScale.FillBounds)
    // 弹起图标本身可点(重播该态动画)
@@ -658,7 +660,12 @@ fun prefetchCoverMemory(song:Song){
    val isNew=song.publish>0&&System.currentTimeMillis()-song.publish in 0..7L*24*3600*1000
    Row(Modifier.padding(horizontal=11.dp,vertical=4.dp).fillMaxWidth()
     .background(Color(0xFF17142E),RoundedCornerShape(16.dp))
-    .clickable{Player.playList(ctx,newSongs,newPage*10+i);goPlay()}
+    // 主页点歌=汽水式无限续播:点中首先播,其余新歌洗牌跟上,续拉新歌搜索翻页+榜单轮换无限追加,不管列表/随机模式都不限首数(旧版无refill只有50首循环)
+    .clickable{val pg=java.util.concurrent.atomic.AtomicInteger(0)
+     Player.playList(ctx,listOf(song)+newSongs.filter{it.key!=song.key}.shuffled(),0,refill={
+      val b=pg.incrementAndGet()
+      val r=runCatching{MusicApi.search(if(b%3==0)"热歌" else "新歌",b,timeoutMs=9000,minResults=24)}.getOrDefault(emptyList())
+      (r.ifEmpty{runCatching{MusicApi.chart(listOf("3779629","3778678","19723756","2884035")[b%4],5000)}.getOrDefault(emptyList())}).shuffled()});goPlay()}
     .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     CoverImage(song.cover,Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),song)
     Spacer(Modifier.width(12.dp))
@@ -1126,8 +1133,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.130"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.130\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.137"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.137\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
