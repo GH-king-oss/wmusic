@@ -51,7 +51,7 @@ object Player{
  @Volatile private var refilling=false;private var consecutiveFails=0;private var predeterminedShuffle=-1;private var refillFailAt=0L
  // 汽水式一批100首:队列一次只显示100首,播完第100首整批换新100首,绝不在同一列表里追加变长/绕回第一首
  private val radioBatchSize=100
- @Volatile private var nextBatch:List<Song>=emptyList()
+ @Volatile private var nextBatch:List<Song> = emptyList()
  @Volatile private var radioGen=0 // 换批/换电台代次:旧预拉迟到结果直接作废,不把刚上屏的批又塞回下一批
  // 本次电台全部已入队历史(key+歌名歌手):新批与历史去重,播过的/显示过的绝不重复进下一批=无限不循环
  private val radioHistoryKeys=java.util.Collections.synchronizedSet(mutableSetOf<String>())
