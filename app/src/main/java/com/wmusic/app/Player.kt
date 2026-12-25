@@ -132,7 +132,7 @@ object Player{
      putUrl(s.key,u)}}}}
  /** 队列页点歌:保留电台续拉(旧版走playList无refill,点一次队列无限续播就丢了,播到尾绕回第一首) */
  fun playAt(i:Int){if(i !in queue.indices)return;shuffleHistory.add(index);index=i;predeterminedShuffle=-1;playCurrent();ensureRefill()}
- private fun unplayedIndices():List<Int>=synchronized(playedIdx){queue.indices.filter{it !in playedIdx}}
+ private fun unplayedIndices():List<Int>{synchronized(playedIdx){return queue.indices.filter{it !in playedIdx}}}
  private fun unplayedCount()=unplayedIndices().size
  /** 追加新批:与整队去重(key+歌名歌手),旧歌一首不重复进队;返回实际新增数。须在主线程调 */
  private fun appendNew(more:List<Song>):Int{
