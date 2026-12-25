@@ -953,7 +953,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      d<w+h->{x=w-6f;y=d-w}
      d<2*w+h->{x=w-(d-w-h);y=h-6f}
      else->{x=6f;y=h-(d-2*w-h)}}
-    val ph=i.toFloat()/n*2*PI+t
+    val ph=(i.toFloat()/n*2*PI+t).toFloat()
     val col=when(((ph%(2*PI))/(2*PI)*3).toInt().coerceIn(0,2)){
      0->Cyan;1->Pink;else->Color(0xFF8A5CFF)}
     val glow=0.55f+0.45f*sin(ph*2)
