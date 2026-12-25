@@ -544,7 +544,7 @@ fun prefetchCoverMemory(song:Song){
         SelectBadge(false,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.023f),
          bw=W*0.050f,bh=H*0.066f,cream=true)}
        // 熟悉/新鲜未选:底图空心圆即定稿样式,不叠加
-      }}}}
+      }}}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
     Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
@@ -611,8 +611,6 @@ fun prefetchCoverMemory(song:Song){
      Text("▶",color=Color(0xFFFFE3A3),fontSize=14.sp)}}}
   item{Spacer(Modifier.height(18.dp))}
  }
-}
-
 }
 @Composable fun ChartPage(showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
