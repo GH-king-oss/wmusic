@@ -613,6 +613,7 @@ fun prefetchCoverMemory(song:Song){
  }
 }
 
+}
 @Composable fun ChartPage(showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
  // 定稿图：第一排音源切换（全部/网易云/QQ/酷狗/酷我，有数据才显示），第二排该源排行类目（目录自动识别）
@@ -1522,5 +1523,4 @@ fun parseLyric(raw:String):List<LyricLine>{
      Store.setPlaylists(ctx,lists);showAdd=false;showToast("已加入 ${pl.name}")}.padding(vertical=12.dp))}}},
    confirmButton={OutlinedButton(onClick={showAdd=false}){Text("取消")}})
  }
-}
 }
