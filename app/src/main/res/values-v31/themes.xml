@@ -1,0 +1,14 @@
+<resources>
+ <style name="Theme.WMusic" parent="android:Theme.Material.NoActionBar">
+  <item name="android:windowBackground">#050510</item>
+  <item name="android:colorBackground">#050510</item>
+  <item name="android:statusBarColor">#050510</item>
+  <item name="android:navigationBarColor">#050510</item>
+  <item name="android:windowLightStatusBar">false</item>
+  <item name="android:windowLightNavigationBar">false</item>
+  <item name="android:windowSplashScreenBackground">#050510</item>
+  <item name="android:windowSplashScreenAnimatedIcon">@drawable/app_icon_png</item>
+  <item name="android:windowSplashScreenIconBackgroundColor">#050510</item>
+  <item name="android:postSplashScreenTheme">@style/Theme.WMusic</item>
+ </style>
+</resources>
