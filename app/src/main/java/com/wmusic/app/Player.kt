@@ -38,7 +38,7 @@ object Player{
  var duration by mutableLongStateOf(0L)
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
- var masterOn by mutableStateOf(false) // 至臻母带独立叠加开关:与音效同开/单独开均可
+ var masterOn by mutableStateOf(false) // 至臻母带叠加开关:只能与其它音效叠加,原声下不能开(0.3.148)
  var headphone by mutableStateOf(Headphone.NONE)
  var mode by mutableStateOf(PlayMode.LOOP)
  private val shuffleHistory=mutableListOf<Int>()
@@ -106,9 +106,10 @@ object Player{
   headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE").replace("SONY","SAMSUNG"))}.getOrDefault(Headphone.NONE)
   mode=runCatching{PlayMode.valueOf(Store.getStr(c,"playmode","LOOP"))}.getOrDefault(PlayMode.LOOP) // 旧版存的SEQUENCE已删,回退列表循环
   if(Store.getStr(c,"playmode","LOOP")=="SEQUENCE")Store.putStr(c,"playmode","LOOP")
-  // 旧版黑钻占用effect槽位:迁移为原声+至臻叠加开,听感不变
-  if(effect==Effect.BLACK_DIAMOND){effect=Effect.NONE;masterOn=true;Store.putStr(c,"effect","NONE");Store.putStr(c,"masterOn","1")}
-  else masterOn=Store.getStr(c,"masterOn","0")=="1"
+  // 旧版黑钻占用effect槽位/原声+至臻存档:至臻不能与原声叠加,迁移为原声+至臻关
+  if(effect==Effect.BLACK_DIAMOND){effect=Effect.NONE;masterOn=false;Store.putStr(c,"effect","NONE");Store.putStr(c,"masterOn","0")}
+  else{masterOn=Store.getStr(c,"masterOn","0")=="1"&&effect!=Effect.NONE
+   if(effect==Effect.NONE)Store.putStr(c,"masterOn","0")}
   DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;LxEngine.prewarm(c)}
  private fun ctx()=appCtx!!
 
@@ -420,10 +421,16 @@ object Player{
   if(mode==PlayMode.SHUFFLE&&shuffleHistory.isNotEmpty()){
    index=shuffleHistory.removeAt(shuffleHistory.size-1);playCurrent();return}
   index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
- fun applyEffect(e:Effect){ // 选黑钻=开至臻叠加层,不再顶掉当前音效
+ fun applyEffect(e:Effect){ // 选黑钻=开至臻叠加层;切原声自动关至臻(不能与原声叠加)
   if(e==Effect.BLACK_DIAMOND){applyMaster(true);return}
-  effect=e;DspState.effect=e;appCtx?.let{Store.putStr(it,"effect",e.name)};applyFx()}
- fun applyMaster(on:Boolean){masterOn=on;DspState.masterOn=on;appCtx?.let{Store.putStr(it,"masterOn",if(on)"1" else "0")};applyFx()}
+  effect=e;DspState.effect=e
+  if(e==Effect.NONE&&masterOn){masterOn=false;DspState.masterOn=false;appCtx?.let{Store.putStr(it,"masterOn","0")}}
+  appCtx?.let{Store.putStr(it,"effect",e.name)};applyFx()}
+ /** 至臻只能与其它音效叠加:原声下开直接拒绝并保持关,返回是否生效 */
+ fun applyMaster(on:Boolean):Boolean{
+  if(on&&effect==Effect.NONE){masterOn=false;DspState.masterOn=false
+   appCtx?.let{Store.putStr(it,"masterOn","0")};applyFx();return false}
+  masterOn=on;DspState.masterOn=on;appCtx?.let{Store.putStr(it,"masterOn",if(on)"1" else "0")};applyFx();return true}
  fun applyHeadphone(h:Headphone){headphone=h;DspState.headphone=h;appCtx?.let{Store.putStr(it,"headphone",h.name)};applyFx()}
 
  // 酷我听感近似（非私有算法复刻）+ 耳机官方曲线校正（频段增益 dB，60/230/910/3.6k/14k）
@@ -441,13 +448,14 @@ object Player{
    Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)      // K240 MKII 低频补足
    Headphone.SAMSUNG->floatArrayOf(-2f,-1f,1f,2f,2f) // Galaxy Buds 低频微收、人声高频微提(近似曲线,非官方数据)
    Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}  // AirPods Pro 人声/高频
-  val mk=if(!masterOn)0f else if(effect==Effect.NONE)1f else 0.55f
+  val mk=if(masterOn&&effect!=Effect.NONE)0.55f else 0f // 至臻只叠其它音效,原声不叠
   val master=floatArrayOf(5f,2f,0f,4f,5f)
   return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}
  private fun releaseFx(){listOf(eq,bass,virt,reverb,loud).forEach{runCatching{it?.release()}};eq=null;bass=null;virt=null;reverb=null;loud=null}
  fun applyFx(){
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
-  if(effect==Effect.NONE&&headphone==Headphone.NONE&&!masterOn){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
+  val master=masterOn&&effect!=Effect.NONE // 至臻只与其它音效叠加,原声下不生效
+  if(effect==Effect.NONE&&headphone==Headphone.NONE){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
   runCatching{
    if(eq==null)eq=runCatching{Equalizer(0,session)}.getOrNull()
    if(bass==null)bass=runCatching{BassBoost(0,session)}.getOrNull()
@@ -459,9 +467,9 @@ object Player{
     for(b in 0 until bands){val freq=eq!!.getCenterFreq(b.toShort())/1000
      val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
      eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
-    eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE||masterOn}
-   bass?.setStrength(maxOf(when(effect){Effect.BASS->700;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0},if(masterOn)600 else 0).toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE||masterOn
-   val vs=maxOf(when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0},if(masterOn)700 else 0);virt?.setStrength(vs.toShort());virt?.enabled=vs>0
+    eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE||master}
+   bass?.setStrength(maxOf(when(effect){Effect.BASS->700;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0},if(master)600 else 0).toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE||master
+   val vs=maxOf(when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0},if(master)700 else 0);virt?.setStrength(vs.toShort());virt?.enabled=vs>0
    reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEHALL;Effect.PANORAMA_51->PresetReverb.PRESET_LARGEHALL;else->PresetReverb.PRESET_NONE}
    reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
    loud?.setTargetGain(when(effect){Effect.HIFI->200;Effect.PANORAMA_51->300;Effect.BASS->0;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS

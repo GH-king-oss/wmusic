@@ -297,9 +297,9 @@ object NavSound{
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
  // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
- // 40帧已抠透背景:暗紫雾/胶囊底按亮度键透(胶囊成玻璃半透),不挡后面画面;星尘/光轨亮饱和像素单独提Alpha+增亮恢复显示
- // (抠透曾把特效一起抠没,真机/预览反馈),帧序只走特效强帧往返(跳过0/7弱帧),特效常显不消失。
- // 每态8帧原帧序列(选中图标弹起放大+光轨+星尘,取目标已弹起/上一已缩小的帧段,任意跳转不串态)循环播放;
+ // 源素材原帧重做(0.3.149):每态16帧密帧顺序播放(75ms/帧=原视频节奏,不再8帧往返跳帧,动画精致顺滑);
+ // 柔和抠透:暗紫雾背景透明、胶囊玻璃半透不挡画面,星尘/光轨/图标原色保留不增亮不过曝(旧版增亮致高光死白/星尘块状);
+ // 1600x733高清(宽于真机屏),Alpha平滑量化控体积,80帧共约12.7MB。
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
  // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
  var pending by remember{mutableStateOf<Tab?>(null)}
@@ -308,21 +308,20 @@ object NavSound{
  val scope=rememberCoroutineScope()
  val shown=pending?:cur?:Tab.HOME
  LaunchedEffect(shown,burst){frame=0
-  while(true){delay(140);frame=(frame+1)%8}}
+  while(true){delay(75);frame=(frame+1)%16}}
  val frames=when(shown){
-  Tab.HOME->listOf(R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,R.drawable.nav_home_4,
-   R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_5,R.drawable.nav_home_3)
-  Tab.DOWNLOAD->listOf(R.drawable.nav_download_1,R.drawable.nav_download_2,R.drawable.nav_download_3,R.drawable.nav_download_4,
-   R.drawable.nav_download_5,R.drawable.nav_download_6,R.drawable.nav_download_5,R.drawable.nav_download_3)
-  Tab.PLAY->listOf(R.drawable.nav_play_1,R.drawable.nav_play_2,R.drawable.nav_play_3,R.drawable.nav_play_4,
-   R.drawable.nav_play_5,R.drawable.nav_play_6,R.drawable.nav_play_5,R.drawable.nav_play_3)
-  Tab.FAV->listOf(R.drawable.nav_fav_1,R.drawable.nav_fav_2,R.drawable.nav_fav_3,R.drawable.nav_fav_4,
-   R.drawable.nav_fav_5,R.drawable.nav_fav_6,R.drawable.nav_fav_5,R.drawable.nav_fav_3)
-  Tab.MINE->listOf(R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,R.drawable.nav_mine_4,
-   R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_5,R.drawable.nav_mine_3)}
+  Tab.HOME->listOf(R.drawable.nav_home_0,R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,R.drawable.nav_home_4,R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_7,
+   R.drawable.nav_home_8,R.drawable.nav_home_9,R.drawable.nav_home_10,R.drawable.nav_home_11,R.drawable.nav_home_12,R.drawable.nav_home_13,R.drawable.nav_home_14,R.drawable.nav_home_15)
+  Tab.DOWNLOAD->listOf(R.drawable.nav_download_0,R.drawable.nav_download_1,R.drawable.nav_download_2,R.drawable.nav_download_3,R.drawable.nav_download_4,R.drawable.nav_download_5,R.drawable.nav_download_6,R.drawable.nav_download_7,
+   R.drawable.nav_download_8,R.drawable.nav_download_9,R.drawable.nav_download_10,R.drawable.nav_download_11,R.drawable.nav_download_12,R.drawable.nav_download_13,R.drawable.nav_download_14,R.drawable.nav_download_15)
+  Tab.PLAY->listOf(R.drawable.nav_play_0,R.drawable.nav_play_1,R.drawable.nav_play_2,R.drawable.nav_play_3,R.drawable.nav_play_4,R.drawable.nav_play_5,R.drawable.nav_play_6,R.drawable.nav_play_7,
+   R.drawable.nav_play_8,R.drawable.nav_play_9,R.drawable.nav_play_10,R.drawable.nav_play_11,R.drawable.nav_play_12,R.drawable.nav_play_13,R.drawable.nav_play_14,R.drawable.nav_play_15)
+  Tab.FAV->listOf(R.drawable.nav_fav_0,R.drawable.nav_fav_1,R.drawable.nav_fav_2,R.drawable.nav_fav_3,R.drawable.nav_fav_4,R.drawable.nav_fav_5,R.drawable.nav_fav_6,R.drawable.nav_fav_7,
+   R.drawable.nav_fav_8,R.drawable.nav_fav_9,R.drawable.nav_fav_10,R.drawable.nav_fav_11,R.drawable.nav_fav_12,R.drawable.nav_fav_13,R.drawable.nav_fav_14,R.drawable.nav_fav_15)
+  Tab.MINE->listOf(R.drawable.nav_mine_0,R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,R.drawable.nav_mine_4,R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_7,
+   R.drawable.nav_mine_8,R.drawable.nav_mine_9,R.drawable.nav_mine_10,R.drawable.nav_mine_11,R.drawable.nav_mine_12,R.drawable.nav_mine_13,R.drawable.nav_mine_14,R.drawable.nav_mine_15)}
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
   scope.launch{delay(700);on(t);pending=null}}}
- // 不加navigationBarsPadding:窗口未沉浸时系统已留出导航栏,再加等于胶囊下多一块黑空间;贴窗口底边即靠近底部
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
@@ -647,13 +646,13 @@ fun prefetchCoverMemory(song:Song){
   // 排序=置顶(后置顶插最前)>常用次数>最近；长按置顶/取消
   if(showAllCat){
    itemsIndexed(orderedCats.chunked(2)){ri,row->
-   // 与主页4卡同大小同间距(按定稿图1260x746量测):左距.028W/卡宽.466W/列距.016W/卡高比293/587/行距17px,全按屏宽比例不写死dp
-   BoxWithConstraints(Modifier.fillMaxWidth()){val W=maxWidth;val cardW=W*0.464f;val cardH=cardW*(528f/1044f)
+   // 展开卡照首页四卡布局:左距.028W/卡宽.464W/列距行距.016W/卡比例528x1044同首页,全按屏宽比例不写死dp
+   BoxWithConstraints(Modifier.fillMaxWidth()){val W=maxWidth;val cardW=W*0.464f;val cardH=cardW*(528f/1044f) // 卡高与首页四卡同比例585x296,49张素材已统一1044x528,整卡覆盖不拉伸
    Row(Modifier.padding(start=W*0.028f,top=W*0.016f),horizontalArrangement=Arrangement.spacedBy(W*0.016f)){ // 行距=列距统一
     row.forEach{c->
      val idx=MusicCats.indexOfFirst{it.name==c}+1
      val bgId=remember(c){ctx.resources.getIdentifier("catbg_%02d".format(idx),"drawable",ctx.packageName)}
-     Box(Modifier.width(cardW).height(cardH).clip(RoundedCornerShape(11.dp)) // 选框与卡框同尺寸同圆角11dp,完全对齐
+     Box(Modifier.width(cardW).height(cardH).clip(RoundedCornerShape(11.dp)) // 圆角同首页四卡11dp,选框与卡框同尺寸完全对齐
       .border(if(selectedCat==c)1.5.dp else 1.dp,if(selectedCat==c)Gold else Color.White.copy(.2f),RoundedCornerShape(11.dp))
       .combinedClickable(onClick={selectedCat=c;Store.putStr(ctx,"home_cat",c);playCategory(c)},onLongClick={ // 点分类立即出歌,长按置顶
        val nowPinned=Brain.togglePin(ctx,c);catTick++
@@ -1050,15 +1049,16 @@ fun prefetchCoverMemory(song:Song){
  var quality by remember{mutableStateOf(Store.getStr(ctx,"quality","320k"))}
  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){
   item{
-   Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.padding(start=14.dp,end=14.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
      Text("我的",fontSize=34.sp,fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Cyan,Pink))))
      Text("MY MUSIC · 音乐让生活更动听",color=Color(0xFFB9A8FF),fontSize=11.sp,letterSpacing=1.sp)}
     Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp,Cyan.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
      Text("⚙",color=Cyan,fontSize=20.sp)}}
    Spacer(Modifier.height(12.dp))
-   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(1083f/327f).clip(RoundedCornerShape(16.dp))
-    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(16.dp))){
+   // 我的页资料卡(0.3.151):高清素材2160x600,头像圆完整且垂直居中(圆心y=300.1/600,上下边距55px),
+   // 素材自带霓虹卡框即外框,不叠代码框;圆角10dp对齐素材卡角,左右14dp与标题行/统计卡/MineRow统一
+   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(2160f/600f).clip(RoundedCornerShape(10.dp))){
     Image(painterResource(R.drawable.mine_profile),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
    Spacer(Modifier.height(12.dp))
    Row(Modifier.padding(horizontal=14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -1150,8 +1150,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.147"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.147\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.171"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.171\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1318,12 +1318,13 @@ fun parseLyric(raw:String):List<LyricLine>{
   Image(painterResource(R.drawable.play_panel2),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
   // 顶部转链接:返回回主页 / 至臻母带开关盖住素材「正在播放」胶囊 / ⋮加入歌单
   Box(Modifier.offset(x=W*0.01f,y=H*0.002f).size(W*0.12f,H*0.055f).clickable{goHome()})
-  val liujinOn=Player.masterOn // 独立叠加开关:与音效同开/单独开均可,不顶掉当前音效
+  val liujinOn=Player.masterOn&&Player.effect!=Effect.NONE // 至臻只能与其它音效叠加,原声下不能开
   Box(Modifier.offset(x=W*0.366f,y=H*0.026f).size(W*0.267f,H*0.030f)
    .clickable{
-     Player.applyMaster(!liujinOn)
-     showToast(if(!liujinOn)"至臻母带开"+if(Player.effect==Effect.NONE)" · 单独母带" else " · 与${Player.effect.label}叠加"
-      else "至臻母带关 · ${Player.effect.label}")},
+     val ok=Player.applyMaster(!liujinOn)
+     showToast(when{!liujinOn&&!ok->"至臻只能与音效叠加，先选音效"
+      !liujinOn->"至臻母带开 · 与${Player.effect.label}叠加"
+      else->"至臻母带关 · ${Player.effect.label}"})},
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
@@ -1343,16 +1344,19 @@ fun parseLyric(raw:String):List<LyricLine>{
     maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
    if(song!=null&&song.album.isNotEmpty())Text("  |  ${song.album} · 专辑",color=Color(0xFFD8E6F2),
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
-  // 胶囊行:生成素材空框(青Hi-Res/粉音效)+动态文字;右侧时长动态
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.174f,H*0.026f),contentAlignment=Alignment.Center){
+  // 胶囊行:宽高都按屏宽同源计算=素材原比例(青1456x434/粉2097x486,高同为0.0586W),
+  // 旧版宽按W高按H,屏比不同就拉伸变形+字压图标(0.3.148);字号按定稿图比例,长标签自动缩小
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.197f,W*0.0586f),contentAlignment=Alignment.Center){
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
-    color=Color(0xFFBFEFFF),fontSize=(W.value*if(song!=null&&song.qualities.contains("flac"))0.036f else 0.030f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
-    maxLines=1,modifier=Modifier.offset(x=-W*0.012f))}
-  Box(Modifier.offset(x=W*0.279f,y=H*0.209f).size(W*0.251f,H*0.026f),contentAlignment=Alignment.Center){
+    color=Color(0xFFBFEFFF),fontSize=(W.value*if(song!=null&&song.qualities.contains("flac"))0.029f else 0.025f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
+    maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
+  val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
+  Box(Modifier.offset(x=W*0.302f,y=H*0.209f).size(W*0.253f,W*0.0586f),contentAlignment=Alignment.Center){
    Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-   Text(Player.effect.label+if(Player.masterOn)" +至臻" else "",color=Color(0xFFFFC7F2),fontSize=(W.value*0.033f).sp,
-    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.018f))}
+   Text(fxLabel,color=Color(0xFFFFC7F2),
+    fontSize=(W.value*when{fxLabel.length<=6->0.030f;fxLabel.length<=8->0.026f;fxLabel.length<=10->0.022f;else->0.018f}).sp,
+    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*if(fxLabel.length<=6)0.004f else 0.002f))}
   Text(if(song!=null&&song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),
    fontSize=(W.value*0.034f).sp,fontFamily=LyricFont,textAlign=TextAlign.End,
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
@@ -1597,7 +1601,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
      .clickable{Player.applyEffect(Effect.PANORAMA_51)})
     Box(Modifier.offset(x=W*0.78f,y=H*0.360f).size(W*0.18f,H*0.030f)
-     .clickable{Player.applyEffect(Effect.NONE);showToast("已切原声")})
+     .clickable{Player.applyEffect(Effect.NONE);showToast("已切原声，至臻已关")})
     listOf(Triple(Effect.VOCAL,0.045f,0.396f),Triple(Effect.BASS,0.507f,0.396f),
      Triple(Effect.HIFI,0.045f,0.523f),Triple(Effect.LIVE,0.507f,0.523f)).forEach{(e,fx,fy)->
      Box(Modifier.offset(x=W*fx,y=H*fy).size(W*0.449f,H*0.116f).clickable{Player.applyEffect(e)})}

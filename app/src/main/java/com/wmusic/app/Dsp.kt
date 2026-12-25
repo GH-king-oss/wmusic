@@ -19,7 +19,7 @@ object DspState{
  @Volatile var level=0f;@Volatile var bassLevel=0f;@Volatile var midLevel=0f;@Volatile var highLevel=0f
  @Volatile var effect:Effect=Effect.NONE
  @Volatile var headphone:Headphone=Headphone.NONE
- // 至臻母带独立叠加层:可与任一音效同开,也可单独开(原声+至臻=黑钻母带本体);不再占用effect槽位
+ // 至臻母带叠加层:只能与其它音效叠加,原声下不能开/不生效(0.3.148);不再占用effect槽位
  @Volatile var masterOn:Boolean=false
  // 5 段 EQ 增益 dB（60/230/910/3.6k/14k）：音效+耳机叠加，钳制 ±12
  fun gainsDb():FloatArray{
@@ -37,11 +37,11 @@ object DspState{
    Headphone.SAMSUNG->floatArrayOf(-2f,-1f,1f,2f,2f)
    Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}
   val master=floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f) // 至臻母带EQ增量
-  val mk=if(!masterOn)0f else if(effect==Effect.NONE)1f else 0.55f // 单独开全量,叠加开半量防染色过量/限幅重压
+  val mk=if(masterOn&&effect!=Effect.NONE)0.55f else 0f // 只叠其它音效半量,原声不叠
   return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}
  // center, side, rear, rearDelayMs, reflect, bassAdd, airAdd, makeup, hallWet(殿堂混响)
  fun params():FloatArray{
-  val eff=if(masterOn&&effect==Effect.NONE)Effect.BLACK_DIAMOND else effect // 单独开=黑钻本体
+  val eff=effect // 至臻不能单独/原声叠加,只在下方参数靠拢里叠其它音效
   val p=when(eff){
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
@@ -63,7 +63,7 @@ object DspState{
  // 10段PEQ性格曲线(31.25/62.5/125/250/500/1k/2k/4k/8k/16kHz,Q=1.2):借鉴Breeze曲线辨识度思路自研,
  // 增益按我们口径收敛(峰值≤1dB),只补5段EQ没有的250/500凹陷与2k/4k/8k性格,不叠加过量
  fun gains10Db():FloatArray{
-  val base10=when(if(masterOn&&effect==Effect.NONE)Effect.BLACK_DIAMOND else effect){
+  val base10=when(effect){
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
@@ -74,7 +74,7 @@ object DspState{
   if(!masterOn||effect==Effect.NONE)return base10
   val bd10=floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)
   return FloatArray(10){base10[it]+bd10[it]*0.55f}}
- val bypass get()=effect==Effect.NONE&&headphone==Headphone.NONE&&!masterOn
+ val bypass get()=effect==Effect.NONE&&headphone==Headphone.NONE // 原声至臻不生效,直通
 }
 
 /**
