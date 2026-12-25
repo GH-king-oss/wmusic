@@ -90,7 +90,29 @@ object Brain{
     "熟悉"->(if(heard)30.0 else 0.0)+(if(s.key in favKeys)25.0 else 0.0)+base+singerW*1.5+rnd.nextDouble(8.0)
     "新鲜"->(if(heard)-40.0 else 30.0)+(if(isNew)12.0 else 0.0)+singerW*0.3-(t?.skips?:0)*3.0+rnd.nextDouble(18.0)
     else->(if(heard)10.0 else 12.0)+(if(s.key in favKeys)10.0 else 0.0)+base*0.6+singerW*0.8+(if(isNew)5.0 else 0.0)+rnd.nextDouble(14.0)}}
-  return list.sortedByDescending{score(it)}}
+  // 分数只算一次:旧版sortedByDescending每次比较重算随机抖动,比较结果前后矛盾,
+  // 熟悉/新鲜排序被随机冲烂(模式不精准根源),还可能触发排序契约异常
+  val scored=list.distinctBy{it.key}.map{it to score(it)}
+   .sortedByDescending{it.second}.map{it.first}
+  val heardKeys=st.keys
+  return when(mode){
+   // 新鲜:有足够没听过的就只播没听过的,不混熟歌
+   "新鲜"->{val unheard=scored.filter{it.key !in heardKeys}
+    if(unheard.size>=10)unheard else scored}
+   // 熟悉:听过/收藏的排最前成组,后面才探索,不被榜单新歌冲掉
+   "熟悉"->{val known=scored.filter{it.key in heardKeys||it.key in favKeys}
+    if(known.size>=5)known+scored.filter{it.key !in heardKeys&&it.key !in favKeys} else scored}
+   else->scored}}
+ /** 熟悉模式种子:收藏+常听/完播多的歌。榜单池里可能一首熟歌都没有,
+  *  不注入种子,熟悉模式就只是榜单随机,进不了相应模式 */
+ @Synchronized fun familiarSeed(c:Context,limit:Int=40):List<Song>{
+  val out=mutableListOf<Song>();val seen=mutableSetOf<String>()
+  fav(c).forEach{if(seen.add(it.key))out+=it}
+  runCatching{db(c).rawQuery(
+   "SELECT json FROM song_stat ORDER BY completes DESC,plays DESC,last DESC LIMIT 80",null).use{cur->
+   while(cur.moveToNext())runCatching{val s=Song.from(JSONObject(cur.getString(0)?:""))
+    if(s.name.isNotBlank()&&seen.add(s.key))out+=s}}}
+  return out.take(limit)}
  // ---- 分类习惯：常用靠前 + 置顶（后置顶插最前）----
  @Synchronized fun onCategory(c:Context,name:String){runCatching{val d=db(c)
   d.execSQL("INSERT OR IGNORE INTO cat_stat(name,count,last) VALUES(?,0,?)",arrayOf(name,System.currentTimeMillis()))
@@ -157,8 +179,31 @@ object Brain{
   root.optJSONArray("playlists")?.let{a->if(a.length()<=500)
    Store.setPlaylists(c,List(a.length()){i->val o=a.optJSONObject(i)?:JSONObject();val sa=o.optJSONArray("songs")?:JSONArray()
     Playlist(o.optString("name"),MutableList(minOf(sa.length(),5000)){Song.from(sa.optJSONObject(it)?:JSONObject())})})}
+  // 听过/音质一并还原（旧版只导出不还原，是遗漏）
+  root.optJSONArray("heard")?.let{a->if(a.length()<=5000)
+   Store.setHeard(c,List(minOf(a.length(),200)){Song.from(a.optJSONObject(it)?:JSONObject())})}
+  root.optString("quality").takeIf{it in listOf("128k","320k","flac")}?.let{Store.putStr(c,"quality",it)}
   // 收藏同步回旧 prefs 镜像（双保险）
   val favList=fav(c);val fa=JSONArray();favList.forEach{fa.put(it.toJson())}
   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav",fa.toString()).apply()
-  return "已还原：收藏${favList.size}首 · 记忆${stats(c).size}首"}
+  return "AI大脑已还原：收藏${favList.size}首 · 记忆${stats(c).size}首 · 歌单${Store.playlists(c).size}个"}
+ // ---- 收藏单独备份/还原（与AI大脑全量备份分开，入口在收藏页+我的页）----
+ @Synchronized fun exportFavorites(c:Context):String{
+  val root=JSONObject();root.put("app","wmusic-favorites");root.put("version",1)
+  root.put("exportedAt",System.currentTimeMillis())
+  val a=JSONArray();fav(c).forEach{a.put(it.toJson())};root.put("fav",a)
+  return root.toString()}
+ @Synchronized fun importFavorites(c:Context,text:String):String{
+  val root=JSONObject(text)
+  val app=root.optString("app")
+  require(app=="wmusic-favorites"||app=="wmusic-brain"){"不是万律归宗收藏/AI大脑备份文件"}
+  // AI大脑全量备份的 fav 是表行{key,json,ts}，收藏备份的 fav 是歌曲对象，两种都认
+  val a=root.optJSONArray("fav")?:JSONArray()
+  require(a.length()<=20000){"备份数据异常（条数过多）"}
+  val list=mutableListOf<Song>();val seen=mutableSetOf<String>()
+  for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue
+   val songJson=if(o.has("json"))runCatching{JSONObject(o.optString("json"))}.getOrNull()?:continue else o
+   val s=Song.from(songJson);if(s.name.isBlank()||!seen.add(s.key))continue;list+=s}
+  Store.setFav(c,list) // 私有库+prefs镜像一起写
+  return "收藏已还原：${list.size}首"}
 }

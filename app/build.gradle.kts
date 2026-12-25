@@ -12,8 +12,8 @@ android {
         applicationId = "com.wmusic.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 386
-        versionName = "0.3.86"
+        versionCode = 420
+        versionName = "0.3.120"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { isMinifyEnabled = false } }
@@ -46,9 +46,12 @@ Files.write(iconOut.toPath(), Base64.getMimeDecoder().decode(file("icon.b64").re
 
 // 生图素材（主页横幅/模式卡/分类卡/排行榜500）：配置期解码 assets-b64 成 JPG 资源
 file("assets-b64").listFiles()?.filter{it.name.endsWith(".b64")}?.forEach{f->
- val out=file("src/main/res/drawable-nodpi/"+f.name.removeSuffix(".b64")+".jpg")
+ // 按文件头识别格式:PNG(透明图标素材)出.png,其余JPG出.jpg
+ val bytes=Base64.getMimeDecoder().decode(f.readText())
+ val ext=if(bytes.size>4&&bytes[0]==0x89.toByte()&&bytes[1]==0x50.toByte())".png" else ".jpg"
+ val out=file("src/main/res/drawable-nodpi/"+f.name.removeSuffix(".b64")+ext)
  out.parentFile.mkdirs()
- Files.write(out.toPath(),Base64.getMimeDecoder().decode(f.readText()))}
+ Files.write(out.toPath(),bytes)}
 
 // 字体：配置期解码 font-b64 成 res/font 资源（原样字节，不改字体）
 file("font-b64").listFiles()?.filter{it.name.endsWith(".b64")}?.forEach{f->

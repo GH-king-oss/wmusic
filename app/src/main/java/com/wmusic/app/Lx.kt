@@ -39,6 +39,17 @@ object LxEngine{
  // 超时即标记毒化，下次调用换新引擎线程+新上下文（旧线程daemon泄漏一个），解析恢复可用。
  @Volatile private var jsPoisoned=false
  private val engineGen=java.util.concurrent.atomic.AtomicInteger(0)
+ // 秒播令牌:新切歌令牌递增,旧解析(排队中/等待中/预取)30ms内自弃,不再堵单线程JS队列等20秒
+ @Volatile private var resolveToken=0
+ fun newResolveToken():Int{resolveToken++;return resolveToken}
+ @Volatile private var prewarmed=false
+ /** 开App后台预加载音源脚本:首歌不付脚本执行+初始化等待(秒播) */
+ fun prewarm(c:Context){if(prewarmed)return
+  Thread{runCatching{val src=sources(c).firstOrNull{it.enabled}
+   if(src!=null){prewarmed=true;onJs{ensure(c,src)}}}}
+   .apply{isDaemon=true;name="lx-prewarm"}.start()}
+ fun invalidatePrefetch(){resolveToken++}
+ private fun stale(token:Int)=token!=0&&token!=resolveToken
  private fun <T> onJs(block:()->T):T{
   if(Thread.currentThread().name=="lx-js"&&!jsPoisoned)return block()
   if(jsPoisoned)synchronized(lock){if(jsPoisoned){jsExecutor=newJsExecutor();ctx=null;runtime=null
@@ -93,6 +104,7 @@ object LxEngine{
   val f=File(dir,Net.md5(name+script.take(500))+".js")
   val tmp=File(dir,f.name+".tmp");tmp.writeText(script);if(!tmp.renameTo(f)){f.writeText(script);tmp.delete()}
   val src=LxSource(name,meta(script,"author"),meta(script,"version"),f.name,true)
+  prewarmed=false
   val l=sources(c);l.filter{it.name==name&&it.file!=f.name}.forEach{File(dir,it.file).delete()}
   l.removeAll{it.name==name};l.add(0,src);saveSources(c,l)
   // 异步关旧上下文：旧版同步 onJs 等 JS 线程（解析中可达数十秒），导入/删除界面卡死像闪退。
@@ -128,7 +140,7 @@ object LxEngine{
        else->opt.optString("body","")}
      // 对齐落雪：lx.request 单请求预算 20 秒。旧版压到 6 秒，helloworld 酷狗上游冷探活
      // 实测 6.5~11 秒（2026-12-24 实例：6 秒截断 abort、放宽后 0.9 秒出链），落雪能播我们不能。
-     val timeout=opt.optInt("timeout",10000).coerceIn(2000,20000)
+     val timeout=opt.optInt("timeout",20000).coerceIn(2000,20000) // 对齐LX:未指定即20秒预算
      val host=runCatching{java.net.URL(url).host}.getOrDefault("")
      val failAt=dnsFail[host]?:0L
      if(failAt>0&&System.currentTimeMillis()-failAt<600_000)
@@ -188,7 +200,7 @@ globalThis.console={log:function(){},info:function(){},warn:function(){},error:f
  countReset:function(){},time:function(){},timeEnd:function(){},timeLog:function(){},
  group:function(){},groupCollapsed:function(){},groupEnd:function(){},clear:function(){},
  assert:function(){},profile:function(){},profileEnd:function(){}};
-globalThis.__lxHandler=null;globalThis.__lxResult='';globalThis.__lxError='';globalThis.__lxInfo='';
+globalThis.__lxHandler=null;globalThis.__lxCallSeq=0;globalThis.__lxResult='';globalThis.__lxError='';globalThis.__lxInfo='';
 globalThis.__lxCbs={};globalThis.__lxSeq=0;globalThis.__lxTimers={};globalThis.__lxTimerSeq=0;
 globalThis.setTimeout=function(fn,ms){var id=++globalThis.__lxTimerSeq;var args=[].slice.call(arguments,2);
  globalThis.__lxTimers[id]={at:Date.now()+(ms||0),fn:fn,args:args};return id};
@@ -249,14 +261,16 @@ globalThis.lx={
  currentScriptInfo:{name:'',description:'',version:'',author:'',homepage:'',rawScript:''}
 };
 globalThis.__lxCall=function(action,source,infoJson,quality){
+ var seq=++globalThis.__lxCallSeq; // 旧解析Promise迟到回写会把旧歌链接塞给新歌,序号守卫只认最新一次
  globalThis.__lxResult='';globalThis.__lxError='';
  if(!globalThis.__lxHandler){globalThis.__lxError='no handler';return}
  var info=JSON.parse(infoJson);
  var p;
  try{p=globalThis.__lxHandler({action:action,source:source,info:{musicInfo:info,type:quality}})}catch(e){globalThis.__lxError=String(e&&e.message||e);return}
- if(p&&typeof p.then==='function'){p.then(function(r){if(r===undefined||r===null||r==='')globalThis.__lxError='音源无返回（可能不支持该平台或音质）';
+ if(p&&typeof p.then==='function'){p.then(function(r){if(seq!==globalThis.__lxCallSeq)return;
+   if(r===undefined||r===null||r==='')globalThis.__lxError='音源无返回（可能不支持该平台或音质）';
    else globalThis.__lxResult=(typeof r==='string')?r:JSON.stringify(r)},
-   function(e){globalThis.__lxError=String(e&&e.message||e)})}
+   function(e){if(seq!==globalThis.__lxCallSeq)return;globalThis.__lxError=String(e&&e.message||e)})}
  else if(p===undefined||p===null||p==='')globalThis.__lxError='音源无返回（可能不支持该平台或音质）';
  else globalThis.__lxResult=(typeof p==='string')?p:JSON.stringify(p);
 };
@@ -294,14 +308,25 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   while(true){val h=httpResults.poll()?:break
    val payload=if(h.second.length>2_500_000)JSONObject().put("error","response too large").toString() else h.second
    runCatching{evalVoid(context,"__lxDeliver(${h.first},${JSONObject.quote(payload)})","deliver.js")}}}
- private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=25000):String=onJs{callInner(c,action,song,quality,deadlineMs)}
- private fun callInner(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=25000):String{
+ private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,onlyFile:String?=null,token:Int=0):String{
+  if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+  return onJs{if(stale(token))throw IllegalStateException("已切歌,旧解析取消");callInner(c,action,song,quality,deadlineMs,onlyFile,token)}}
+ private fun callInner(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,onlyFile:String?=null,token:Int=0):String{
   val gen=engineGen.get();run{
    Stage.log(c,"lx call $action ${song.source} ${song.name}")
-   val list=sources(c).filter{it.enabled}
+   // 音源提速:启用源按逐源健康分(解析耗时EWMA,测试/播放都喂)快者先试,不再按导入顺序慢源打头
+   val list=sources(c).filter{if(onlyFile!=null)it.file==onlyFile else it.enabled}
+    .sortedBy{srcHealth(c,it.file)}
    if(list.isEmpty())throw IllegalStateException("请先在「我的-音源导入」导入落雪音源")
    var lastErr="音源解析失败";val errs=mutableListOf<String>()
-   for(src in list){
+   val totalDeadline=System.currentTimeMillis()+deadlineMs // 总预算:旧版每源各等deadline,3源最坏60秒一直加载
+   for((srcIdx,src) in list.withIndex()){
+    if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+    if(System.currentTimeMillis()>=totalDeadline){errs+="总预算超时";break}
+    val srcT0=System.currentTimeMillis()
+    // 快切/预取多源时单源限片:慢源不吃满9秒预算,留时间给后面源;单源/测试仍整20秒对齐LX
+    val srcDeadline=if(deadlineMs<=9000&&list.size>1)
+     minOf(totalDeadline,srcT0+maxOf(2500L,(totalDeadline-srcT0)/(list.size-srcIdx))) else totalDeadline
     try{
      val context=ensure(c,src)
      val info=JSONObject().apply{
@@ -321,22 +346,25 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
      Stage.log(c,"lx invoke handler");evalVoid(context,call,"call.js");Stage.log(c,"lx handler invoked, pumping")
      // 等待 Promise 微任务/定时器完成
-     val deadline=System.currentTimeMillis()+deadlineMs
+     val deadline=srcDeadline
      while(System.currentTimeMillis()<deadline){
+      if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
       deliver(context);runCatching{evalVoid(context,"__lxTick()","tick.js")};pump(context)
       val r=evalString(context,"globalThis.__lxResult||''")
       if(!r.isNullOrEmpty()){
        // 桌面实测：长青返回的 wy 链接探活 522 死链，若直接采纳会播不了。
        // musicUrl 先探活，死链不采纳，自动换下一个已导入音源。
        if(action=="musicUrl"){val u=extractUrl(r);val code=if(u.startsWith("http"))Net.probe(u) else -1
-        if(!(code in 200..399||code==403)){lastErr="链接失效($code)";errs+="${src.name}: 链接失效($code)，换下一个源";break}}
+        if(code>0&&!(code in 200..399||code==403)){recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,false);lastErr="链接失效($code)";errs+="${src.name}: 链接失效($code)，换下一个源";break}} // 探活超时(-1)不杀链,Exo验证+看门狗跳歌
+       recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,true)
        status="解析成功：${src.name}";return r}
       val e=evalString(context,"globalThis.__lxError||''")
-      if(!e.isNullOrEmpty()){lastErr=e;errs+="${src.name}: $e";break}
+      if(!e.isNullOrEmpty()){recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,false);lastErr=e;errs+="${src.name}: $e";break}
       Thread.sleep(30)
      }
-     if(System.currentTimeMillis()>=deadline){lastErr="音源超时：${src.name}";errs+="${src.name}: 超时（接口无响应或已失效）"}
-    }catch(e:Throwable){lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx(gen)}
+     if(System.currentTimeMillis()>=deadline){recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,false)
+      lastErr="音源超时：${src.name}";errs+="${src.name}: 超时（接口无响应或已失效）"}
+    }catch(e:Throwable){if(stale(token))throw e;recordSrcHealth(c,src.file,System.currentTimeMillis()-srcT0,false);lastErr=e.message?:"音源异常";errs+="${src.name}: $lastErr";closeCtx(gen)}
    }
    throw IllegalStateException(if(errs.isEmpty())lastErr else errs.joinToString("；"))
   }
@@ -350,30 +378,54 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private fun recordHealth(c:Context,src:String,ms:Long,ok:Boolean){
   val cur=health(c,src);val sample=if(ok)ms.toDouble() else 30000.0
   Store.putStr(c,"health_$src",(cur*0.6+sample*0.4).toString())}
- fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false):String{
+ // 逐源健康分:每个导入音源自己的解析耗时EWMA(失败记30秒),快源优先、慢/坏源自动沉底
+ private fun srcHealth(c:Context,file:String):Double=Store.getStr(c,"srchealth_"+file,"5000").toDoubleOrNull()?:5000.0
+ private fun recordSrcHealth(c:Context,file:String,ms:Long,ok:Boolean){
+  val cur=srcHealth(c,file);val sample=if(ok)ms.toDouble() else 30000.0
+  Store.putStr(c,"srchealth_"+file,(cur*0.6+sample*0.4).toString())}
+ @Volatile private var testSongCache:Song?=null
+ fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0):String{
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
+  val budget=if(prefetch)7000L else if(fast)9000L else 20000L // 切歌9秒总预算快速失败跳歌;首播/测试仍20秒对齐LX
   // 本平台：只解析请求音质，弱网也不降音质（CDN直拉）；链接探活，死链换平台同音质
   for(q in listOf(quality)){
-   try{val u=extractUrl(call(c,"musicUrl",song,q,if(prefetch)8000 else 25000))
-    if(u.startsWith("http")){val code=Net.probe(u)
-     if(code in 200..399||code==403){recordHealth(c,song.source,System.currentTimeMillis()-t0,true);return u}
-     errs+="${song.source}/$q 链接失效($code)"}
+   try{val u=extractUrl(call(c,"musicUrl",song,q,budget,token=token)) // callInner已探活,不再二次探活白等
+    if(u.startsWith("http")){recordHealth(c,song.source,System.currentTimeMillis()-t0,true);return u}
     else errs+="${song.source}/$q 未返回链接"
    }catch(e:Exception){errs+=e.message?:"解析失败"
     // 脚本内部已做音质逐级降级（如 helloworld flac||320k||128k 全试），外层再试 128k 是整链重跑一遍，只拖慢报错
     if((e.message?:"").contains("||"))break}
   }
   // 跨平台兜底：同名同歌手换平台再解析（最多2个）
-  val alts=runCatching{MusicApi.search(song.name+" "+song.singer)}.getOrDefault(emptyList())
-   .filter{it.source!=song.source&&it.name==song.name}.distinctBy{it.source}.sortedBy{health(c,it.source)}.take(3)
+  if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+  val remain=budget-(System.currentTimeMillis()-t0)
+  if(remain<2500)throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))
+  val alts=runCatching{MusicApi.search(song.name+" "+song.singer,timeoutMs=minOf(3000L,remain-1500))}.getOrDefault(emptyList())
+   .filter{it.source!=song.source&&it.name==song.name}.distinctBy{it.source}.sortedBy{health(c,it.source)}.take(if(fast||prefetch)1 else 3)
   for(alt in alts){
-   try{val u=extractUrl(call(c,"musicUrl",alt,quality,if(prefetch)8000 else 25000))
-    if(u.startsWith("http")){val code=Net.probe(u)
-     if(code in 200..399||code==403){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true);status="跨平台解析成功：${alt.source}";return u}
-     errs+="${alt.source} 链接失效($code)"}
+   val left=budget-(System.currentTimeMillis()-t0);if(left<1200)break
+   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token))
+    if(u.startsWith("http")){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true);status="跨平台解析成功：${alt.source}";return u}
    }catch(e:Exception){errs+=e.message?:"解析失败"}
   }
   recordHealth(c,song.source,System.currentTimeMillis()-t0,false);throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
+ /** 音源测试:指定单源解析一首测试歌,测速/可用/超时(20秒对齐LX),返回展示文案 */
+ fun testSource(c:Context,src:LxSource):String{
+  val t0=System.currentTimeMillis()
+  // 测试歌内存缓存+竞速搜索够1首即返:旧版每次测试先等三平台搜索最坏10秒,测速数字还含搜索
+  val song=testSongCache?:runCatching{MusicApi.search("周杰伦 晴天",timeoutMs=4000,minResults=1).firstOrNull()}.getOrNull()
+   ?.also{testSongCache=it}
+   ?:return "测试失败:测试歌曲搜索无结果(网络?)"
+  return try{
+   val u=extractUrl(call(c,"musicUrl",song,"128k",20000,src.file))
+   val ms=System.currentTimeMillis()-t0
+   if(!u.startsWith("http"))"不可用:未返回链接(${ms}ms)"
+   else{val code=Net.probe(u,900)
+    if(code in 200..399||code==403)"可用 ✓ 解析${ms}ms 链接探活$code"
+    else "链接失效($code) 解析${ms}ms"}}
+  catch(e:Exception){val ms=System.currentTimeMillis()-t0
+   val m=e.message?:"失败"
+   if(ms>=19000||m.contains("超时"))"超时 ✕ ${ms}ms(20秒预算) $m" else "不可用 ✕ ${ms}ms $m"}}
  fun lyric(c:Context,song:Song):String{
   val r=runCatching{call(c,"lyric",song,"128k")}.getOrDefault("")
   if(r.contains("["))return r

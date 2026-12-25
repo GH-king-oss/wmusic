@@ -86,6 +86,42 @@ object Net{
   return out.toByteArray()
   }finally{c.disconnect()}
  }
+ // 多链叠加加速:4条Range分段并行拉同一文件拼装(CDN单链限速时叠加带宽);
+ // 不支持Range/长度未知/分段失败自动回退单链;shouldContinue=false立即放弃不抢切歌带宽
+ fun bytesMulti(url:String,max:Int=24*1024*1024,parts:Int=4,shouldContinue:()->Boolean={true}):ByteArray{
+  val total=runCatching{
+   val c=URL(url).openConnection() as HttpURLConnection
+   try{c.connectTimeout=4000;c.readTimeout=4000;c.instanceFollowRedirects=true
+    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+    c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
+    val cr=c.getHeaderField("Content-Range")?:""
+    runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()}
+    if(code!=206)0L else cr.substringAfterLast('/').toLongOrNull()?:0L
+   }finally{c.disconnect()}}.getOrDefault(0L)
+  if(total<=1024*1024||total>max)return bytes(url,max=max)
+  val n=parts.coerceIn(2,6);val seg=(total+n-1)/n
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(n)
+  try{
+   val futs=(0 until n).map{i->pool.submit<ByteArray>{
+    val start=i*seg;val end=minOf(total-1,start+seg-1)
+    val c=URL(url).openConnection() as HttpURLConnection
+    try{c.connectTimeout=5000;c.readTimeout=20000;c.instanceFollowRedirects=true
+     c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+     c.setRequestProperty("Range","bytes=$start-$end")
+     require(c.responseCode==206){"range unsupported"}
+     val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
+     c.inputStream.use{ins->while(true){if(!shouldContinue())throw IllegalStateException("cancelled")
+      val r=ins.read(buf);if(r<0)break;out.write(buf,0,r)}}
+     val b=out.toByteArray();require(b.size.toLong()==end-start+1){"segment short"};b
+    }finally{c.disconnect()}}}
+   val out=java.io.ByteArrayOutputStream(total.toInt())
+   futs.forEach{out.write(it.get(60,java.util.concurrent.TimeUnit.SECONDS))}
+   val b=out.toByteArray();require(b.size.toLong()==total){"multi size mismatch"};return b
+  }catch(e:Exception){
+   if(!shouldContinue())throw e
+   return bytes(url,max=max) // 多链失败回退单链,不因加速反而播不了
+  }finally{pool.shutdownNow()}
+ }
  data class Resp(val code:Int,val text:String,val headers:Map<String,String>,val url:String="")
  fun request(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int):Resp{
   val c=URL(url).openConnection() as HttpURLConnection
@@ -105,9 +141,9 @@ object Net{
     while(sb.length<=2_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""}
   val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
   return Resp(code,text,hm,c.url.toString())}
- fun probe(url:String):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1
+ fun probe(url:String,timeoutMs:Int=900):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1；秒播探活不许拖2.5秒
   return try{val c=URL(url).openConnection() as HttpURLConnection
-   c.connectTimeout=6000;c.readTimeout=6000;c.instanceFollowRedirects=true
+   c.connectTimeout=timeoutMs;c.readTimeout=timeoutMs;c.instanceFollowRedirects=true
    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
    c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
    runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()};c.disconnect();code
@@ -126,18 +162,35 @@ object MusicApi{
   Triple("kg","酷狗",listOf("TOP500" to "8888","飙升榜" to "6666","网络红歌" to "23784","DJ热歌" to "24971","说唱榜" to "44412")),
   Triple("kw","酷我",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
  val charts=chartSources[0].third
- fun search(keyword:String):List<Song>{
-  // 多平台并行竞速搜索（酷狗/网易/QQ 三线程同时拉，谁快先回，总时间取最慢一家而非三家相加）
+ fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0):List<Song>{
+  // 多平台并行竞速:谁先回来先收,够minResults立即返回,不等最慢一家(旧版等齐3家=秒播大敌);
+  // 结果三平台轮询交错(旧版酷狗30首排最前,分类take15全是酷狗一家,精准/音源都偏)
   val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
-  val futs=listOf(pool.submit<List<Song>>{searchKg(keyword)},pool.submit<List<Song>>{searchWy(keyword)},pool.submit<List<Song>>{searchTx(keyword)})
-  val out=futs.flatMap{runCatching{it.get(15,java.util.concurrent.TimeUnit.SECONDS)}.getOrDefault(emptyList())}
-  pool.shutdownNow()
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
+  val tmo=timeoutMs.coerceIn(1500,12000).toInt()
+  val futs=listOf(cs.submit<List<Song>>{searchKg(keyword,page,tmo)},
+   cs.submit<List<Song>>{searchWy(keyword,page,tmo)},
+   cs.submit<List<Song>>{searchTx(keyword,page,tmo)})
+  val deadline=System.currentTimeMillis()+timeoutMs
+  val parts=mutableListOf<List<Song>>();var distinct=0;var done=0
+  while(done<3){
+   val left=deadline-System.currentTimeMillis();if(left<=0)break
+   val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+   done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
+   if(part.isNotEmpty()){parts+=part
+    distinct=parts.flatten().distinctBy{it.name+"|"+it.singer}.size
+    if(minResults>0&&distinct>=minResults)break}}
+  futs.forEach{it.cancel(true)};pool.shutdownNow()
+  val out=mutableListOf<Song>();var i=0
+  while(out.size<90){var added=false
+   for(part in parts){part.getOrNull(i)?.let{out+=it;added=true}}
+   if(!added)break;i++}
   return out.distinctBy{it.name+"|"+it.singer}.take(60)
  }
- private fun searchKg(keyword:String):List<Song>{
+ private fun searchKg(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 酷狗
-   val j=JSONObject(Net.get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=1&pagesize=30&showtype=1"))
+   val j=JSONObject(Net.get("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=${Net.enc(keyword)}&page=$page&pagesize=30&showtype=1",timeout=timeout))
    val arr=j.optJSONObject("data")?.optJSONArray("info")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i)
     // 酷狗搜索接口没有 imgurl 字段（2026-12-24 实测），封面靠 album_id 查专辑接口，id 存 raw
@@ -145,22 +198,22 @@ object MusicApi{
      o.optString("imgurl").replace("{size}","400"),"128k,320k,flac",o.optString("album_id"))}
   }
   return out}
- private fun searchWy(keyword:String):List<Song>{
+ private fun searchWy(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // 网易云
-   val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=0&limit=30",
-    mapOf("Referer" to "https://music.163.com")))
+   val j=JSONObject(Net.post("https://music.163.com/api/search/get/web?csrf_token=","s=${Net.enc(keyword)}&type=1&offset=${(page-1)*30}&limit=30",
+    mapOf("Referer" to "https://music.163.com"),timeout))
    val arr=j.optJSONObject("result")?.optJSONArray("songs")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
     out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
      o.optInt("duration")/1000,o.optJSONObject("album")?.optString("picUrl")?:"","128k,320k,flac")}
   }
   return out}
- private fun searchTx(keyword:String):List<Song>{
+ private fun searchTx(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
   val out=mutableListOf<Song>()
   runCatching{ // QQ
-   val j=JSONObject(Net.get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=1&n=30&w=${Net.enc(keyword)}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0",
-    mapOf("Referer" to "https://y.qq.com")))
+   val j=JSONObject(Net.get("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298&new_json=1&remoteplace=txt.yqq.song&searchid=1&t=0&aggr=1&cr=1&catZhida=1&lossless=0&flag_qc=0&p=$page&n=30&w=${Net.enc(keyword)}&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0",
+    mapOf("Referer" to "https://y.qq.com"),timeout=timeout))
    val arr=j.optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")?:JSONArray()
    for(i in 0 until arr.length()){val o=arr.getJSONObject(i);val singer=o.optJSONArray("singer")?.optJSONObject(0)?.optString("name")?:""
     val mid=o.optString("mid");if(mid.isEmpty())continue
@@ -170,8 +223,8 @@ object MusicApi{
      JSONObject().put("songmid",mid).put("strMediaMid",o.optJSONObject("file")?.optString("media_mid")?:"").toString())}
   }
   return out}
- fun chart(id:String):List<Song>{
-  val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com")))
+ fun chart(id:String,timeout:Int=5000):List<Song>{
+  val j=JSONObject(Net.get("https://music.163.com/api/playlist/detail?id=$id",mapOf("Referer" to "https://music.163.com"),timeout))
   val arr=j.optJSONObject("result")?.optJSONArray("tracks")?:JSONArray();val out=mutableListOf<Song>()
   for(i in 0 until minOf(arr.length(),500)){val o=arr.getJSONObject(i);val ar=o.optJSONArray("artists")
    out+=Song(o.optLong("id").toString(),o.optString("name"),ar?.optJSONObject(0)?.optString("name")?:"",o.optJSONObject("album")?.optString("name")?:"","wy",
@@ -309,7 +362,7 @@ object MusicApi{
    if(validCover(u))return u}
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
   for(q in queries){
-   val cands=runCatching{search(q)}.getOrDefault(emptyList())
+   val cands=runCatching{search(q,timeoutMs=3500,minResults=6)}.getOrDefault(emptyList())
     .filter{it.name==song.name||cleanName(it.name)==cleanName(song.name)}
     .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
    // 酷狗候选封面为空但带 album_id，递归走专辑接口（只一层，候选已带封面或 album_id）
@@ -334,7 +387,7 @@ object MusicApi{
   // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
   for(q in queries){
-   val cands=runCatching{search(q)}.getOrDefault(emptyList())
+   val cands=runCatching{search(q,timeoutMs=3500,minResults=6)}.getOrDefault(emptyList())
     .filter{it.key!=song.key&&(it.name==song.name||cleanName(it.name)==cleanName(song.name))}
     .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
     .distinctBy{it.key}.take(4)
@@ -356,7 +409,7 @@ object Store{
  fun fav(c:Context)=Brain.fav(c)
  fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l)}
  fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
- fun heard(c:Context)=getList(c,"heard");fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
+ fun heard(c:Context)=getList(c,"heard");fun setHeard(c:Context,l:List<Song>)=putList(c,"heard",l.take(200));fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
  fun history(c:Context):MutableList<String>{return runCatching{val a=JSONArray(prefs(c).getString("hist","[]"));MutableList(minOf(a.length(),20)){a.optString(it)}}.getOrDefault(mutableListOf())}
  fun addHistory(c:Context,q:String){val l=history(c);l.remove(q);l.add(0,q);val a=JSONArray();l.take(20).forEach{a.put(it)};prefs(c).edit().putString("hist",a.toString()).apply()}
  fun clearHistory(c:Context){prefs(c).edit().remove("hist").apply()}

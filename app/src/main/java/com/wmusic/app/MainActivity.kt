@@ -54,8 +54,8 @@ val LyricFont=FontFamily(Font(R.font.lyric,FontWeight.Black))
 // 标题字体:思源宋体Heavy子集(GB2312全字+符号,OFL1.1免费商用可嵌入,许可assets/title-font-LICENSE.txt,内部名Wmusic Title)
 // 原图标题为宋体粗体:横细竖粗、衬线尖锐;方正清刻本悦宋更接近但商用嵌入须方正授权,未嵌入
 val TitleFont=FontFamily(Font(R.font.title,FontWeight.Black))
-// 右倾斜:字顶向右倒。显式剪切不依赖合成斜体方向:skewX=-0.14 时底部左移、顶部相对右移(约8°),再右移补偿防裁切
-fun Modifier.rightLean()=drawWithContent{withTransform({transform(Matrix().apply{this[0,1]=-0.14f});translate(size.height*0.14f,0f)}){this@drawWithContent.drawContent()}}
+// 右倾斜:字顶向右倒。真机截图基线斜升证明[0,1]是y随x剪切(整行斜),须用[1,0]才是x随y剪切(字顶右倒约6°)
+fun Modifier.rightLean()=drawWithContent{withTransform({transform(Matrix().apply{this[1,0]=-0.11f});translate(size.height*0.11f,0f)}){this@drawWithContent.drawContent()}}
 // 至臻母带开关小图标:标准对称三尖皇冠,三尖圆点+冠身+底线,替代♛符号
 @Composable fun CrownDiamondIcon(color:Color,modifier:Modifier=Modifier){
  Canvas(modifier){
@@ -75,6 +75,36 @@ fun Modifier.rightLean()=drawWithContent{withTransform({transform(Matrix().apply
   drawPath(dia,color)
   // 冠底细线
   drawLine(color,p(.18f,.90f),p(.82f,.90f),strokeWidth=sw*.85f,cap=androidx.compose.ui.graphics.StrokeCap.Round)}}
+// 勾选圆与底图圆同心同径同色,不另加光晕/暗盘(突兀根源),调用方按底图实测传宽高:
+// 模式底图(home_top 1260x802)圆63x53px=屏宽5.0%x图高6.6%,选中奶油实心盘#ECD3A7+深棕勾,未选半透细环;
+// 音效底图(fx_panel 936x1856)精选圆32x28px、耳机圆30x30px,选中细金环盖住空心环+金勾,内透底图;
+// 分类无底图圆,默认16dp金环。环外径=传入宽高,不内缩
+@Composable fun SelectBadge(selected:Boolean,modifier:Modifier=Modifier,bw:Dp=16.dp,bh:Dp=16.dp,cream:Boolean=false){
+ Canvas(modifier.size(bw,bh)){
+  val w=size.width;val h=size.height;val c=Offset(w/2f,h/2f)
+  val sw=min(w,h)*.13f // 环线宽:盖住底图空心环(~0.8dp)又不粗
+  fun oval(brush:Brush,inset:Float=0f,stroke:Float=0f){
+   val tl=Offset(inset,inset);val sz=androidx.compose.ui.geometry.Size(w-inset*2,h-inset*2)
+   if(stroke>0f)drawOval(brush,tl,sz,style=androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+   else drawOval(brush,tl,sz)}
+  fun tick(color:Color,width:Float){
+   val p=Path().apply{moveTo(c.x-w*.20f,c.y+h*.01f);lineTo(c.x-w*.06f,c.y+h*.17f);lineTo(c.x+w*.23f,c.y-h*.19f)}
+   drawPath(p,color,style=androidx.compose.ui.graphics.drawscope.Stroke(width,cap=StrokeCap.Round,join=StrokeJoin.Round))}
+  if(cream){
+   if(selected){ // 奶油盘与底图默认卡选中圆同色同径,正好盖住空心环
+    oval(Brush.radialGradient(listOf(Color(0xFFFEF1C8),Color(0xFFECD3A7),Color(0xFFE2C48E)),center=c,radius=max(w,h)/2f))
+    tick(Color(0xFF71542C),min(w,h)*.11f)
+   }else{ // 未选:半透白细环+内 faint 环,与底图熟悉/新鲜空心圆一致
+    oval(Brush.linearGradient(listOf(Color.White.copy(.55f),Color.White.copy(.30f))),sw/2f,sw*.8f)
+    oval(Brush.linearGradient(listOf(Color.White.copy(.22f),Color.White.copy(.10f))),min(w,h)*.10f,sw*.55f)}
+  }else if(selected){
+   // 细金环:色取底图选中环#E9C87E,线宽盖住底图灰环,不留双环;内不填,透底图
+   oval(Brush.linearGradient(listOf(Color(0xFFFFE9B0),Color(0xFFE9C87E),Color(0xFFD9A441)),
+    start=Offset(0f,0f),end=Offset(w,h)),sw/2f,sw)
+   tick(Color(0xFFFFE9B0),min(w,h)*.12f)
+  }else{
+   // 未选:灰金细环#6E6A5E,与底图空心环同色,内透底图
+   oval(Brush.linearGradient(listOf(Color(0xFF8A8474),Color(0xFF6E6A5E))),sw/2f,sw*.75f)}}}
 val Bg=Color(0xFF050510);val Pink=Color(0xFFFF4FD8);val Cyan=Color(0xFF35D6FF);val Card=Color(0xFF171233);val Gold=Color(0xFFFFC95C)
 val Categories get()=MusicCats.map{it.name} // 53一级分类（279子目录见 Categories.kt）
 enum class Tab(val label:String,val icon:String){HOME("主页","⌂"),DOWNLOAD("下载","↓"),PLAY("播放","▶"),FAV("收藏","♥"),MINE("我的","◉")}
@@ -115,10 +145,21 @@ class MainActivity:ComponentActivity(){
   if(!(overlay==Overlay.NONE&&tab==Tab.PLAY))
   StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;tab=t
    // 主页直接点播放=随机播放（没选分类、没在播时取热歌池随机）
-   if(t==Tab.PLAY&&Player.current==null)scope.launch{
-    val pool=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3778678")}.getOrDefault(emptyList())}
-    if(pool.isNotEmpty())Player.playList(ctx,pool.shuffled(),0)
-    else showToast("加载失败，检查网络")}}
+   if(t==Tab.PLAY&&Player.current==null){Player.beginPending("随机播放");scope.launch{
+    // 两榜并行竞速够30首即播,旧版串行两榜最坏等24秒
+    val pool=withContext(Dispatchers.IO){runCatching{
+     val ex=java.util.concurrent.Executors.newFixedThreadPool(2)
+     val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(ex)
+     val futs=listOf("3778678","19723756").map{id->cs.submit<List<Song>>{MusicApi.chart(id,3500)}}
+     val deadline=System.currentTimeMillis()+4000;val acc=mutableListOf<Song>();var done=0
+     while(done<futs.size&&acc.distinctBy{it.key}.size<30){
+      val left=deadline-System.currentTimeMillis();if(left<=0)break
+      val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+      done++;acc+=runCatching{f.get()}.getOrDefault(emptyList())}
+     futs.forEach{it.cancel(true)};ex.shutdownNow();acc}.getOrDefault(emptyList())}
+    if(pool.isNotEmpty()){var pg=0;Player.playList(ctx,pool.distinctBy{it.key}.shuffled(),0,
+     refill={pg++;runCatching{MusicApi.search("热歌",pg+1).shuffled()}.getOrDefault(emptyList())})}
+    else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}}
  }
 }
 
@@ -217,71 +258,35 @@ object NavSound{
 }
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
- // 定稿第二版弹跳星尘：悬浮胶囊、选中弹跳放大+星尘爆发+光轨、中央播放悬浮凸起弹跳更高双光轨、点击星光音
- val blue=Color(0xFF4A9BFF);val starPink=Color(0xFFFF7AC6);val un=Color(0xFF8A94B8)
- Box(Modifier.fillMaxWidth().height(100.dp).navigationBarsPadding().padding(horizontal=12.dp)){
-  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp)
-   .clip(RoundedCornerShape(28.dp))
-   .background(Brush.horizontalGradient(listOf(Color(0xE61A1E3E),Color(0xE62A1A4A),Color(0xE61A1E3E))))
-   .border(1.dp,Brush.horizontalGradient(listOf(blue.copy(.55f),starPink.copy(.55f),blue.copy(.35f))),RoundedCornerShape(28.dp)))
-  Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).padding(horizontal=6.dp),
-   verticalAlignment=Alignment.CenterVertically){
-   Tab.values().forEachIndexed{idx,t->val sel=t==cur
-    val scale by animateFloatAsState(if(sel)1.30f else 1f,
-     spring(dampingRatio=0.32f,stiffness=Spring.StiffnessMediumLow),label="bounce")
-    val lift=remember{Animatable(0f)}
-    LaunchedEffect(sel){if(sel){lift.snapTo(0f)
-     lift.animateTo(-11f,tween(150,easing=FastOutSlowInEasing))
-     lift.animateTo(0f,spring(dampingRatio=0.30f,stiffness=Spring.StiffnessMedium))}}
-    if(t==Tab.PLAY){
-     Column(Modifier.weight(1f).fillMaxHeight(),horizontalAlignment=Alignment.CenterHorizontally,
-      verticalArrangement=Arrangement.Bottom){
-      Text(t.label,color=if(sel)starPink else un,fontSize=12.sp,modifier=Modifier.padding(bottom=7.dp))}}
-    else{
-     Box(Modifier.weight(1f).fillMaxHeight().clickable{NavSound.play(t);on(t)},contentAlignment=Alignment.Center){
-      StardustBurst(sel,idx+1)
-      if(sel)Box(Modifier.size(width=56.dp,height=58.dp).clip(RoundedCornerShape(20.dp))
-       .background(Brush.radialGradient(listOf(blue.copy(.42f),starPink.copy(.22f),Color.Transparent))))
-      OrbitRing(sel)
-      Column(horizontalAlignment=Alignment.CenterHorizontally,
-       modifier=Modifier.offset(y=lift.value.dp).scale(scale)){
-       Box{NavGlyph(t,if(sel)starPink else un,sel)
-        if(sel)Text("✦",color=Color(0xFFFF9EC7),fontSize=11.sp,
-         modifier=Modifier.align(Alignment.TopEnd).offset(x=7.dp,y=(-4).dp))}
-       Text(t.label,color=if(sel)Color(0xFFFF9EC7) else un,fontSize=12.sp,lineHeight=14.sp)}}}}}
-  // 中央播放：悬浮凸起蓝粉渐变圆，选中弹跳更高+双光轨+星尘；播放中显示暂停
-  val playSel=cur==Tab.PLAY
-  val playScale by animateFloatAsState(if(playSel)1.22f else 1f,
-   spring(dampingRatio=0.28f,stiffness=Spring.StiffnessMediumLow),label="playBounce")
-  val playLift=remember{Animatable(0f)}
-  LaunchedEffect(playSel){if(playSel){playLift.snapTo(0f)
-   playLift.animateTo(-14f,tween(160,easing=FastOutSlowInEasing))
-   playLift.animateTo(0f,spring(dampingRatio=0.26f,stiffness=Spring.StiffnessMedium))}}
-  Box(Modifier.align(Alignment.TopCenter).size(84.dp),contentAlignment=Alignment.Center){
-   StardustBurst(playSel,9)
-   OrbitRing(playSel,double=true)
-   Text("✦",color=Color(0xFFFF9EC7),fontSize=12.sp,modifier=Modifier.align(Alignment.TopEnd))
-   Text("✦",color=blue,fontSize=9.sp,modifier=Modifier.align(Alignment.BottomStart))
-   Box(Modifier.offset(y=playLift.value.dp).scale(playScale).size(56.dp).clip(CircleShape)
-    .background(Brush.linearGradient(listOf(blue,Color(0xFF7B7CFF),starPink)),CircleShape)
-    .border(2.dp,Color.White.copy(.65f),CircleShape)
-    .clickable{NavSound.play(Tab.PLAY);on(Tab.PLAY)},contentAlignment=Alignment.Center){
-    Canvas(Modifier.size(26.dp)){
-     if(Player.playing){
-      drawRoundRect(Color.White,Offset(size.width*0.28f,size.height*0.22f),
-       androidx.compose.ui.geometry.Size(size.width*0.16f,size.height*0.56f),
-       androidx.compose.ui.geometry.CornerRadius(4f,4f))
-      drawRoundRect(Color.White,Offset(size.width*0.56f,size.height*0.22f),
-       androidx.compose.ui.geometry.Size(size.width*0.16f,size.height*0.56f),
-       androidx.compose.ui.geometry.CornerRadius(4f,4f))}
-     else{val path=Path().apply{
-      moveTo(size.width*0.36f,size.height*0.22f)
-      lineTo(size.width*0.80f,size.height*0.50f)
-      lineTo(size.width*0.36f,size.height*0.78f);close()}
-      drawPath(path,Color.White)}}}}
- }
+ // 底栏用定稿源素材整图(bottom_bar)替换手绘:透明点击区转链接五页,保留弹跳星尘+光轨+每键星光音
+ // 点击先在目标图标播弹跳星尘动画,播完(700ms,覆盖星尘680ms)才跳转;动画中忽略重复点击防打断
+ var pending by remember{mutableStateOf<Tab?>(null)}
+ var burst by remember{mutableStateOf(0)}
+ val scope=rememberCoroutineScope()
+ val shown=pending?:cur
+ val lift=remember{Animatable(0f)}
+ LaunchedEffect(burst){if(burst>0){lift.snapTo(0f)
+  lift.animateTo(-5f,tween(140,easing=FastOutSlowInEasing))
+  lift.animateTo(0f,spring(dampingRatio=0.30f,stiffness=Spring.StiffnessMedium))}}
+ BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal=8.dp)){
+  val barW=maxWidth;val barH=barW*292f/1400f
+  Box(Modifier.fillMaxWidth().height(barH).offset(y=lift.value.dp)){
+   Image(painterResource(R.drawable.bottom_bar),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+   // 源图主页为高亮态:非主页时压暗主页区,选中位置由星尘光轨指示
+   if(shown!=Tab.HOME)Box(Modifier.offset(x=barW*0.055f,y=barH*0.30f).size(width=barW*0.16f,height=barH*0.62f)
+    .clip(RoundedCornerShape(18.dp)).background(Color(0xFF0B0B24).copy(.52f)))
+   // 选中星尘爆发+光轨叠在源素材图标位置(中心比例按源图实测)
+   val centers=listOf(0.135f,0.320f,0.500f,0.680f,0.865f)
+   Tab.values().forEachIndexed{idx,t->if(t==shown){
+    Box(Modifier.offset(x=barW*centers[idx]-37.dp,y=barH*(if(t==Tab.PLAY)0.30f else 0.52f)-37.dp)){
+     key(burst){StardustBurst(true,idx+1)};OrbitRing(true,double=t==Tab.PLAY)}}}
+   // 五个透明点击区转链接:主页/下载/播放/收藏/我的;先播动画,播完再跳转
+   Row(Modifier.fillMaxSize()){
+    Tab.values().forEach{t->
+     Box(Modifier.weight(1f).fillMaxHeight().clickable{
+      if(pending==null){NavSound.play(t);pending=t;burst++
+       scope.launch{delay(700);on(t);pending=null}}})}}}}
 }
-
 
 @Composable fun Title(t:String,s:String=""){Column(Modifier.padding(20.dp,14.dp)){
  Text(t,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.Bold)
@@ -312,6 +317,21 @@ val coverCache=object:LinkedHashMap<String,androidx.compose.ui.graphics.ImageBit
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,androidx.compose.ui.graphics.ImageBitmap>)=size>120}
 val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>300}
+// 封面进内存:预取下一首封面位图+URL,切歌立马呈现不等网络(与歌词LRU同级120张)
+fun prefetchCoverMemory(song:Song){
+ var u=if(MusicApi.validCover(song.cover))song.cover else synchronized(coverUrlCache){coverUrlCache[song.key]}?:""
+ if(u.isEmpty()){u=runCatching{MusicApi.cover(song)}.getOrDefault("")
+  if(u.isNotEmpty())synchronized(coverUrlCache){coverUrlCache[song.key]=u}}
+ if(u.isEmpty()||synchronized(coverCache){coverCache.containsKey(u)})return
+ runCatching{
+  val uu=if(u.contains("music.126.net")&&!u.contains("param="))u+"?param=500y500" else u
+  val b=Net.bytes(uu,max=2_000_000)
+  val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
+  var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
+  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
+   android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
+   ?.also{synchronized(coverCache){coverCache[u]=it}}}}
 @Composable fun CoverImage(url:String,modifier:Modifier,song:Song?=null){
  // 封面为空（酷狗搜索/酷我榜单无字段）时自动补图，列表封面饱满显示不留占位
  var realUrl by remember(url,song?.key){mutableStateOf(
@@ -361,12 +381,12 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun HomePage(openSearch:()->Unit,openChart:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
- var mode by remember{mutableStateOf("默认")}
+ var mode by remember{mutableStateOf(Store.getStr(ctx,"home_mode","默认").takeIf{it in listOf("默认","熟悉","新鲜")} ?:"默认")} // 切页回来模式不丢,模式+分类精准
  var newSongs by remember{mutableStateOf<List<Song>>(emptyList())}
  var newPage by remember{mutableIntStateOf(0)}
  var loading by remember{mutableStateOf(false)}
  var showAllCat by remember{mutableStateOf(false)}
- var selectedCat by remember{mutableStateOf("")} // 单击只选择不跳页,双击才播放(防误跳定版)
+ var selectedCat by remember{mutableStateOf(Store.getStr(ctx,"home_cat",""))} // 单击只选择不跳页,双击才播放(防误跳定版);切页保留选择
  var catTick by remember{mutableIntStateOf(0)} // 分类排序刷新（置顶/常用）
  val pickGen=remember{java.util.concurrent.atomic.AtomicInteger(0)} // 连点分类/模式只认最后一次
  LaunchedEffect(Unit){loading=true
@@ -385,36 +405,95 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
   "通勤必听" to listOf("通勤歌单","开车必听"),"怀旧老歌" to listOf("怀旧老歌","经典老歌"),
   "国风" to listOf("国风","古风"),"欧美" to listOf("欧美热单","Billboard"),
   "说唱" to listOf("说唱","嘻哈"),"轻音乐" to listOf("轻音乐","纯音乐"))
+ // 分类严格过滤:只用本分类子目录关键词,不混榜单/其它分类;每路只取平台相关性前15(尾部必串分类);
+ // 强标记串类剔除(DJ/儿歌/戏曲/相声等只许本类),非歌曲(节目/故事/有声)只许电台播客类
+ fun strictCatFilter(cat:String,list:List<Song>):List<Song>{
+  val djOk=cat in setOf("DJ/电音","抖音","动感健身","快乐时光","短视频二创形态")
+  val kidOk=cat=="儿歌亲子";val operaOk=cat=="戏曲/传统曲艺"
+  val talkOk=cat in setOf("深夜电台","播客/有声内容","搞笑/神曲/恶搞","助眠","冥想/瑜伽/正念","胎教/孕产")
+  val base=list.filter{song->val t=song.name+" "+song.singer+" "+song.album
+   (djOk||!Regex("(?i)DJ|Remix|串烧|夜店|酒吧").containsMatchIn(t))&&
+   (kidOk||cat=="胎教/孕产"||!Regex("儿歌|宝宝|摇篮曲|胎教").containsMatchIn(t))&&
+   (operaOk||!Regex("京剧|豫剧|越剧|黄梅戏|评剧|秦腔").containsMatchIn(t))&&
+   (talkOk||!Regex("相声|小品|评书|有声书|故事会|电台节目|脱口秀").containsMatchIn(t))}
+  // 强类目正向过滤(语言/形态可判的才加):命中够8首才启用,不足回退base防播空
+  val pos:((Song)->Boolean)?=when(cat){
+   "欧美"->{s->Regex("[A-Za-z]{3,}").containsMatchIn(s.name+" "+s.singer)}
+   "K-Pop/韩流"->{s->Regex("[\\uAC00-\\uD7A3]|[A-Za-z]{3,}").containsMatchIn(s.name+" "+s.singer)}
+   "日系/日语"->{s->Regex("[\\u3040-\\u30FF]|[A-Za-z]{3,}").containsMatchIn(s.name+" "+s.singer)}
+   "儿歌亲子"->{s->Regex("儿歌|宝宝|儿童|亲子|动画|童谣|摇篮|早教").containsMatchIn(s.name+s.album)}
+   "白噪音/环境音"->{s->Regex("雨|海浪|溪|森林|篝火|白噪音|环境|风扇|空调|城市|自然").containsMatchIn(s.name+s.album)}
+   "ASMR/音效素材"->{s->Regex("(?i)ASMR|助眠|触发|敲击|耳语|音效").containsMatchIn(s.name+s.album)}
+   "胎教/孕产"->{s->Regex("胎教|宝宝|婴儿|孕|莫扎特|安抚|自然").containsMatchIn(s.name+s.album)}
+   "播客/有声内容"->{s->Regex("播客|有声|相声|评书|广播剧|谈话|故事").containsMatchIn(s.name+s.album)}
+   else->null}
+  if(pos!=null){val hit=base.filter(pos);if(hit.size>=8)return hit}
+  return base}
+ // 分类一批:子目录按批轮换(P0优先)+搜索翻页,续拉永远是本分类新歌;模式只在分类内排序,不加外类歌
+ fun fetchCategoryBatch(cat:String,batch:Int,m:String):List<Song>{
+  val mc=MusicCats.firstOrNull{it.name==cat}?:return emptyList()
+  val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
+  if(ordered.isEmpty())return emptyList()
+  val picked=List(minOf(3,ordered.size)){ordered[(batch*3+it)%ordered.size]}
+  // 搜索的是歌曲不是歌单:去掉歌单/歌曲/节目等泛词,否则搜到标题带这些词的串类歌
+  fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
+  val keys=picked.map{cleanKey(if(batch%2==0)it.main else it.alt)}
+  val page=batch/2+1
+  val ex=java.util.concurrent.Executors.newFixedThreadPool(4)
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(ex)
+  try{
+   // 竞速够量即播:首批4.5秒/28首,续批9秒/36首;旧版等齐全部最坏12秒才起播
+   val budget=if(batch==0)4500L else 9000L;val need=if(batch==0)28 else 36
+   val futs=keys.map{k->cs.submit<List<Song>>{MusicApi.search(k,page,timeoutMs=budget,minResults=18).take(20)}}+
+    if(cat=="抖音"&&batch==0)listOf(cs.submit<List<Song>>{MusicApi.chart("2250011882",3500).take(30)}) else emptyList()
+   val deadline=System.currentTimeMillis()+budget;val raw=mutableListOf<Song>();var done=0
+   while(done<futs.size&&raw.distinctBy{it.name+"|"+it.singer}.size<need){
+    val left=deadline-System.currentTimeMillis();if(left<=0)break
+    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
+   futs.forEach{it.cancel(true)}
+   return Brain.rank(ctx,strictCatFilter(cat,raw.distinctBy{it.name+"|"+it.singer}),m)}
+  finally{ex.shutdownNow()}}
  fun playCategory(catIn:String){val cat=if(catIn=="DJ")"DJ/电音" else catIn
-  // 秒转播放界面：先切页显示加载，后台并行搜索解析，绝不阻塞UI等网络
-  val gen=pickGen.incrementAndGet();Player.pendingLabel=cat;Player.loading=true;Player.error="";goPlay()
+  val m=mode // 模式+分类:模式只决定分类内排序(熟悉/新鲜/默认),歌曲严格本分类
+  val gen=pickGen.incrementAndGet();Store.putStr(ctx,"home_mode",m)
+  Player.beginPending(m+"+"+cat);goPlay() // 立即停旧歌,标题明示模式+分类已进入
   scope.launch{
-  val list=withContext(Dispatchers.IO){runCatching{
-   Brain.onCategory(ctx,cat)
-   val mc=MusicCats.firstOrNull{it.name==cat}
-   val subs=mc?.subs?:emptyList()
-   val pool=subs.flatMap{sub->List(when(sub.pri){"P0"->3;"P1"->2;else->1}){sub}}
-   val pickedSubs=pool.shuffled().distinct().take(3)
-   // 6路关键词+抖音榜全并行，谁快先回，总时间取最慢一路不串行相加
-   val keys=pickedSubs.flatMap{listOf(it.main,it.alt)}
-   val ex=java.util.concurrent.Executors.newFixedThreadPool(7)
-   try{val futs=keys.map{k->ex.submit(java.util.concurrent.Callable{MusicApi.search(k)})}+
-    if(cat=="抖音")listOf(ex.submit(java.util.concurrent.Callable{MusicApi.chart("2250011882")})) else emptyList()
-    futs.flatMap{runCatching{it.get(15,java.util.concurrent.TimeUnit.SECONDS)}.getOrDefault(emptyList())}
-     .distinctBy{it.name+"|"+it.singer}}
-   finally{ex.shutdownNow()}}.getOrDefault(emptyList())}
+  val list=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat);fetchCategoryBatch(cat,0,m)}.getOrDefault(emptyList())}
   catTick++
   if(gen!=pickGen.get())return@launch
   if(list.isEmpty()){Player.loading=false;Player.pendingLabel="";showToast("分类加载失败，检查网络")} else{
-   val picked=withContext(Dispatchers.IO){Brain.rank(ctx,list,mode)}
-   if(gen==pickGen.get())Player.playList(ctx,picked,0)}}}
- fun playMode(m:String){mode=m;val gen=pickGen.incrementAndGet()
-  Player.pendingLabel=m+"模式";Player.loading=true;Player.error="";goPlay();scope.launch{
-  val pool=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3778678")}.getOrDefault(emptyList())}
+   val batch=java.util.concurrent.atomic.AtomicInteger(0)
+   Player.playList(ctx,list,0,refill={fetchCategoryBatch(cat,batch.incrementAndGet(),m)})}}}
+ fun playMode(m:String){mode=m;Store.putStr(ctx,"home_mode",m);val gen=pickGen.incrementAndGet()
+  Player.beginPending(m+"模式");goPlay();scope.launch{
+  // 模式池=多榜合并(旧版只热歌榜约20首循环);续拉轮换榜单+热歌搜索翻页,无限随机
+  val chartIds=listOf("3778678","19723756","3779629","2884035","991319590","10520166","5059642708","71384707","5059661515","5059633707")
+  fun fetchModeBatch(batch:Int):List<Song>{
+   val ex=java.util.concurrent.Executors.newFixedThreadPool(5)
+   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(ex)
+   try{val ids=List(4){chartIds[(batch*4+it)%chartIds.size]}
+    // 竞速够量即播:首批4.5秒/50首,续批9秒;旧版等齐4榜+搜索最坏12秒
+    val budget=if(batch==0)4500L else 9000L;val need=if(batch==0)50 else 60
+    val futs=ids.map{id->cs.submit<List<Song>>{MusicApi.chart(id,4000)}}+
+     listOf(cs.submit<List<Song>>{MusicApi.search("热歌",batch+1,timeoutMs=budget,minResults=24)})
+    val raw=mutableListOf<Song>()
+    // 熟悉模式注入收藏/常听种子:榜单里没熟歌时也能真正进入熟悉模式;种子够多时不等榜单先播
+    if(m=="熟悉")raw+=Brain.familiarSeed(ctx,40)
+    val effBudget=if(batch==0&&raw.size>=20)2000L else budget
+    val deadline=System.currentTimeMillis()+effBudget;var done=0
+    while(done<futs.size&&raw.distinctBy{it.name+"|"+it.singer}.size<need){
+     val left=deadline-System.currentTimeMillis();if(left<=0)break
+     val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+     done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
+    futs.forEach{it.cancel(true)}
+    return Brain.rank(ctx,raw.distinctBy{it.name+"|"+it.singer},m)}
+   finally{ex.shutdownNow()}}
+  val pool=withContext(Dispatchers.IO){runCatching{fetchModeBatch(0)}.getOrDefault(emptyList())}
   if(gen!=pickGen.get())return@launch
   if(pool.isEmpty()){Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")} else{
-   val picked=withContext(Dispatchers.IO){Brain.rank(ctx,pool,m)}
-   if(gen==pickGen.get())Player.playList(ctx,picked,0)}}}
+   val batch=java.util.concurrent.atomic.AtomicInteger(0)
+   Player.playList(ctx,pool,0,refill={fetchModeBatch(batch.incrementAndGet())})}}}
  val catSub=mapOf("甜美女声" to "温柔治愈 每一句都心动","DJ" to "节奏现场 尽享律动","浪漫情歌" to "把爱意 唱进耳朵里","深夜电台" to "慢下来 陪你入眠",
   "KTV必点" to "开口就唱 全场合唱","粤语" to "经典粤韵 情怀满满","快乐时光" to "开心一刻 扫走烦恼",
   "抖音" to "热门神曲 刷到停不下","Chill放松" to "慢下来 享受此刻","图书馆" to "安静专注 陪你读书",
@@ -440,46 +519,66 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    listOf(Triple("默认",0.028f,0.317f),Triple("熟悉",0.357f,0.314f),Triple("新鲜",0.683f,0.289f)).forEach{(m,fx,fw)->
+    listOf(Triple("默认",0.028f,0.317f) to 0.017f,Triple("熟悉",0.357f,0.314f) to 0.022f,Triple("新鲜",0.683f,0.289f) to 0.015f).forEach{(t,padEnd)->val(m,fx,fw)=t // padEnd逐卡实测圆心:默认382/熟悉786/新鲜1175px
      Box(Modifier.offset(x=W*fx,y=H*0.611f).size(W*fw,H*0.374f)
-      .then(if(mode==m)Modifier.border(2.dp,Gold,RoundedCornerShape(16.dp)) else Modifier)
-      .combinedClickable(onClick={mode=m},onDoubleClick={playMode(m)})){
-      if(mode==m)Text("✓",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.Bold,
-       modifier=Modifier.align(Alignment.TopEnd).padding(8.dp).background(Gold,CircleShape).padding(horizontal=6.dp,vertical=1.dp))}}}}
+      .clip(RoundedCornerShape(10.dp)) // 圆角按底图卡框实测约32px/1260宽
+      .then(if(mode==m&&m!="默认")Modifier.border(1.5.dp,Gold,RoundedCornerShape(10.dp)) else Modifier)
+      .combinedClickable(onClick={mode=m;Store.putStr(ctx,"home_mode",m)},onDoubleClick={playMode(m)})){
+      // 定稿图默认卡自带金框/「当前」/小勾,熟悉/新鲜自带空心圆:状态与底图一致时不叠加,避免双勾错位变粗大
+      if(mode==m){
+       if(m!="默认"){ // 选中与定稿第一张一样:金框+暖金提亮+「当前」小胶囊+奶油勾选盘正盖底图空心圆(63x53px实测同心同径)
+        Box(Modifier.fillMaxSize().background(Gold.copy(.16f)))
+        Text("当前",color=Color(0xFF3A2A00),fontSize=9.sp,fontWeight=FontWeight.Bold,
+         modifier=Modifier.align(Alignment.TopStart).padding(start=7.dp,top=6.dp)
+          .background(Brush.horizontalGradient(listOf(Color(0xFFFFE9B0),Color(0xFFF3D488))),RoundedCornerShape(50))
+          .padding(horizontal=6.dp,vertical=1.5.dp))
+        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.023f),
+         bw=W*0.050f,bh=H*0.066f,cream=true)}
+      }else{
+       Box(Modifier.fillMaxSize().background(Color.Black.copy(.30f)))
+       if(m=="默认"){ // 盖住底图自带「当前」与奶油盘:补丁取卡面同色渐变且只比原圆大一圈,再放同径空心环
+        Box(Modifier.align(Alignment.TopStart).padding(start=5.dp,top=4.dp).size(width=32.dp,height=16.dp)
+         .background(Brush.horizontalGradient(listOf(Color(0xFF9A7434),Color(0xFF8A6528))),RoundedCornerShape(50)))
+        Box(Modifier.align(Alignment.TopEnd).padding(end=W*0.015f,top=H*0.020f).size(W*0.054f,H*0.072f)
+         .background(Brush.radialGradient(listOf(Color(0xFFA67E3A),Color(0xFF8A6528))),CircleShape))
+        SelectBadge(false,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.023f),
+         bw=W*0.050f,bh=H*0.066f,cream=true)}
+       // 熟悉/新鲜未选:底图空心圆即定稿样式,不叠加
+      }}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
-    Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+    Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
     val W=maxWidth;val H=maxHeight
     // 点击区按定稿图1260x746实测:卡x35/642宽585 y122/433高296,全部右上
     Box(Modifier.offset(x=W*0.850f,y=H*0.020f).size(W*0.130f,H*0.100f).clickable{showAllCat=!showAllCat})
     listOf("甜美女声" to (0.028f to 0.164f),"DJ" to (0.510f to 0.164f),
      "浪漫情歌" to (0.028f to 0.581f),"深夜电台" to (0.510f to 0.581f)).forEach{(c,pos)->
      val selCat=if(c=="DJ")"DJ/电音" else c
+     // 选框与底图卡框完全对齐:同偏移同尺寸,圆角11dp按底图卡角实测约36px/1260宽,边框1.5dp内贴卡框
      Box(Modifier.offset(x=W*pos.first,y=H*pos.second).size(W*0.464f,H*0.397f)
-      .then(if(selectedCat==selCat)Modifier.border(2.dp,Gold,RoundedCornerShape(18.dp)) else Modifier)
-      .combinedClickable(onClick={selectedCat=selCat},onDoubleClick={selectedCat=selCat;playCategory(c)})){
-      if(selectedCat==selCat)Text("✓",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.Bold,
-       modifier=Modifier.align(Alignment.TopEnd).padding(8.dp).background(Gold,CircleShape).padding(horizontal=6.dp,vertical=1.dp))}}}}
+      .clip(RoundedCornerShape(11.dp))
+      .then(if(selectedCat==selCat)Modifier.border(1.5.dp,Gold,RoundedCornerShape(11.dp)) else Modifier)
+      .combinedClickable(onClick={selectedCat=selCat;Store.putStr(ctx,"home_cat",selCat)},onDoubleClick={selectedCat=selCat;Store.putStr(ctx,"home_cat",selCat);playCategory(c)})){
+      if(selectedCat==selCat)SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=6.dp,top=6.dp))}}}}
   // 全部展开：53分类全列（含主页4类），txt基础顺序，定稿图整卡，大小间距按首页4卡；单击选择/双击播放/长按置顶；
   // 排序=置顶(后置顶插最前)>常用次数>最近；长按置顶/取消
   if(showAllCat){
    itemsIndexed(orderedCats.chunked(2)){ri,row->
    // 与主页4卡同大小同间距(按定稿图1260x746量测):左距.028W/卡宽.466W/列距.016W/卡高比293/587/行距17px,全按屏宽比例不写死dp
-   BoxWithConstraints(Modifier.fillMaxWidth()){val W=maxWidth;val cardW=W*0.464f;val cardH=cardW*(293f/587f)
-   Row(Modifier.padding(start=W*0.028f,top=if(ri==0)W*0.018f else cardH*(17f/293f)),horizontalArrangement=Arrangement.spacedBy(W*0.016f)){
+   BoxWithConstraints(Modifier.fillMaxWidth()){val W=maxWidth;val cardW=W*0.464f;val cardH=cardW*(528f/1044f)
+   Row(Modifier.padding(start=W*0.028f,top=W*0.016f),horizontalArrangement=Arrangement.spacedBy(W*0.016f)){ // 行距=列距统一
     row.forEach{c->
      val idx=MusicCats.indexOfFirst{it.name==c}+1
      val bgId=remember(c){ctx.resources.getIdentifier("catbg_%02d".format(idx),"drawable",ctx.packageName)}
-     Box(Modifier.width(cardW).height(cardH).clip(RoundedCornerShape(18.dp))
-      .border(if(selectedCat==c)2.dp else 1.dp,if(selectedCat==c)Gold else Color.White.copy(.2f),RoundedCornerShape(18.dp))
-      .combinedClickable(onClick={selectedCat=c},onDoubleClick={selectedCat=c;playCategory(c)},onLongClick={
+     Box(Modifier.width(cardW).height(cardH).clip(RoundedCornerShape(11.dp)) // 选框与卡框同尺寸同圆角11dp,完全对齐
+      .border(if(selectedCat==c)1.5.dp else 1.dp,if(selectedCat==c)Gold else Color.White.copy(.2f),RoundedCornerShape(11.dp))
+      .combinedClickable(onClick={selectedCat=c;Store.putStr(ctx,"home_cat",c)},onDoubleClick={selectedCat=c;Store.putStr(ctx,"home_cat",c);playCategory(c)},onLongClick={
        val nowPinned=Brain.togglePin(ctx,c);catTick++
        showToast(if(nowPinned)"已置顶 $c" else "已取消置顶 $c")})) {
       // 53定稿图整卡使用：卡内文字/小图标/箭头已在定稿图上，代码不叠加不乱裁
-      if(bgId!=0)Image(painterResource(bgId),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-      if(c in pinnedSet)Text("📌",fontSize=13.sp,modifier=Modifier.align(Alignment.TopEnd).padding(8.dp))
-      if(selectedCat==c)Text("✓",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.Bold,
-       modifier=Modifier.align(Alignment.BottomEnd).padding(8.dp).background(Gold,CircleShape).padding(horizontal=6.dp,vertical=1.dp))}}
+      if(bgId!=0)Image(painterResource(bgId),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) // 等比裁切铺满:原图覆盖不拉伸不变形
+      if(c in pinnedSet)Text("置顶",color=Color(0xFF3A2A00),fontSize=10.sp,fontWeight=FontWeight.Bold,modifier=Modifier.align(Alignment.TopEnd).padding(end=if(selectedCat==c)27.dp else 6.dp,top=6.dp).background(Gold,RoundedCornerShape(50)).padding(horizontal=7.dp,vertical=2.dp))
+      if(selectedCat==c)SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=6.dp,top=6.dp))}}
     if(row.size==1)Spacer(Modifier.width(cardW))}}}}
   // 新歌速递：按图做，10首/页，换一批显示下一批未显示的，最后一批后回到第一批
   item{Spacer(Modifier.height(12.dp))
@@ -555,8 +654,8 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
    horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
    Text("音源",color=Color.LightGray,fontSize=14.sp)
    srcLabels.forEachIndexed{i,label->val sel=i==srcIdx
-    Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(22.dp))
-     .border(1.dp,if(sel)Gold else Color.White.copy(.2f),RoundedCornerShape(22.dp))
+    Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)) else Brush.linearGradient(listOf(Card,Card)),RoundedCornerShape(16.dp))
+     .border(1.dp,if(sel)Gold else Color.White.copy(.2f),RoundedCornerShape(16.dp))
      .clickable{srcIdx=i}.padding(horizontal=16.dp,vertical=9.dp)){
      Text(if(i==0&&sel)"全部 👑" else label,color=if(sel)Color.Black else Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}
   Spacer(Modifier.height(12.dp))
@@ -643,7 +742,7 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}})
     Spacer(Modifier.width(8.dp))
-    Box(Modifier.background(Brush.linearGradient(listOf(Pink,Color(0xFF8A4DFF))),RoundedCornerShape(22.dp))
+    Box(Modifier.background(Brush.linearGradient(listOf(Pink,Color(0xFF8A4DFF))),RoundedCornerShape(16.dp))
      .clickable{doSearch(query)}.padding(horizontal=20.dp,vertical=10.dp)){
      Text("搜索",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}
    Spacer(Modifier.height(16.dp))
@@ -683,8 +782,8 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
     .clickable{if(isDownload)batch=!batch},contentAlignment=Alignment.Center){
     Text("···",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)}}
   Spacer(Modifier.height(12.dp))
-  Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().height(138.dp).clip(RoundedCornerShape(22.dp))
-   .border(1.dp,Pink.copy(.65f),RoundedCornerShape(22.dp))){
+  Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().height(138.dp).clip(RoundedCornerShape(16.dp))
+   .border(1.dp,Pink.copy(.65f),RoundedCornerShape(16.dp))){
    Image(painterResource(if(isDownload)R.drawable.down_card else R.drawable.fav_card),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xFF12082E),Color(0x8812082E),Color.Transparent))))
    Column(Modifier.padding(18.dp)){
@@ -696,6 +795,35 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
     Text("${songs.size} 首",color=Color.White.copy(.9f),fontSize=14.sp)
     Text(if(isDownload)"把喜欢的歌，下载到本地" else "把喜欢的歌，留在这里",color=Color(0xFFE8D9FF),fontSize=13.sp)}}
   Spacer(Modifier.height(14.dp))
+  if(!isDownload){val favScope=rememberCoroutineScope();var favBusy by remember{mutableStateOf(false)}
+   val favExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
+    if(uri!=null){favBusy=true;favScope.launch{
+     val r=withContext(Dispatchers.IO){runCatching{
+      val out=ctx.contentResolver.openOutputStream(uri)?:error("无法写入备份文件")
+      out.use{it.write(Brain.exportFavorites(ctx).toByteArray(Charsets.UTF_8))}}}
+     favBusy=false;showToast(r.fold({"收藏备份完成"},{"备份失败：${it.message}"}))}}}
+   val favImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
+    if(uri!=null){favBusy=true;favScope.launch{
+     val r=withContext(Dispatchers.IO){runCatching{
+      val text=ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use{rd->
+       val sb=StringBuilder();val buf=CharArray(16384)
+       while(true){val n=rd.read(buf);if(n<0)break;sb.append(buf,0,n)
+        require(sb.length<=10_000_000){"备份文件过大"}};sb.toString()}?:error("无法读取备份文件")
+      Brain.importFavorites(ctx,text)}}
+     if(r.isSuccess)songs=withContext(Dispatchers.IO){Store.fav(ctx)}
+     favBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
+   Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Box(Modifier.background(Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(16.dp))
+     .clickable(enabled=!favBusy){favExporter.launch("wmusic-favorites-backup.json")}
+     .padding(horizontal=18.dp,vertical=9.dp)){
+     Text("备份收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+    Box(Modifier.background(Color(0xFF241A4D),RoundedCornerShape(16.dp))
+     .border(1.dp,Color.White.copy(.25f),RoundedCornerShape(16.dp))
+     .clickable(enabled=!favBusy){favImporter.launch(arrayOf("application/json","*/*"))}
+     .padding(horizontal=18.dp,vertical=9.dp)){
+     Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+    if(favBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}
+   Spacer(Modifier.height(12.dp))}
   TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth(),
    placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
    colors=TextFieldDefaults.colors(focusedContainerColor=Card,unfocusedContainerColor=Card,focusedTextColor=Color.White,unfocusedTextColor=Color.White,
@@ -769,6 +897,8 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
  LaunchedEffect(Unit){sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)}}
  var url by remember{mutableStateOf("")}
  var busy by remember{mutableStateOf(false)}
+ var testResults by remember{mutableStateOf<Map<String,String>>(emptyMap())}
+ var testing by remember{mutableStateOf<Set<String>>(emptySet())}
  val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
   if(uri!=null){busy=true;scope.launch{
    val r=withContext(Dispatchers.IO){runCatching{
@@ -791,13 +921,25 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
    Button(enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
     val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
     sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入")}
-   Button(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入")}}
+   Button(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入")}
+   Button(enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
+    for(src in sources){testing=testing+src.file
+     val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
+     testResults=testResults+(src.file to r);testing=testing-src.file}
+    showToast("音源测试完成") }}){Text("全部测试")}}
   if(busy)Text("导入中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp))
   LazyColumn{items(sources){s->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp),
     verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){Text(s.name,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
-     Text("${s.author} ${s.version}",color=Color.LightGray,fontSize=14.sp)}
+     Text("${s.author} ${s.version}",color=Color.LightGray,fontSize=14.sp)
+     val tr=testResults[s.file]
+     if(s.file in testing)Text("测试中…(最长20秒)",color=Cyan,fontSize=13.sp)
+     else if(tr!=null)Text(tr,color=if(tr.startsWith("可用"))Color(0xFF7CE38B) else Color(0xFFFF8A8A),fontSize=13.sp)}
+    Text("测试",color=Cyan,fontSize=15.sp,modifier=Modifier.clickable(enabled=s.file !in testing){
+     scope.launch{testing=testing+s.file
+      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,s)}
+      testResults=testResults+(s.file to r);testing=testing-s.file}}.padding(horizontal=8.dp))
     Switch(checked=s.enabled,onCheckedChange={v->scope.launch{
      sources=withContext(Dispatchers.IO){s.enabled=v;LxEngine.saveSources(ctx,sources);LxEngine.sources(ctx)}}})
     Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
@@ -818,8 +960,8 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
     Box(Modifier.size(40.dp).clip(CircleShape).border(1.dp,Cyan.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
      Text("⚙",color=Cyan,fontSize=20.sp)}}
    Spacer(Modifier.height(12.dp))
-   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(1083f/327f).clip(RoundedCornerShape(22.dp))
-    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(22.dp))){
+   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(1083f/327f).clip(RoundedCornerShape(16.dp))
+    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(16.dp))){
     Image(painterResource(R.drawable.mine_profile),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
    Spacer(Modifier.height(12.dp))
    Row(Modifier.padding(horizontal=14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -848,44 +990,71 @@ val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
    MineRow("下载设置",if(dlDir.isEmpty())"默认手机主目录 Wmusic 文件夹 · 点选改目录" else "本地磁盘目录："+Uri.decode(dlDir).substringAfterLast(':')){dirPicker.launch(null)}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{var brainBusy by remember{mutableStateOf(false)}
+   var brainInfo by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope()
-   val exporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
+   LaunchedEffect(Unit){brainInfo=withContext(Dispatchers.IO){
+    "收藏 ${Brain.fav(ctx).size} 首 · 听歌记忆 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}}
+   fun readBackup(uri:Uri):String=ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use{r->
+    val sb=StringBuilder();val buf=CharArray(16384)
+    while(true){val n=r.read(buf);if(n<0)break;sb.append(buf,0,n)
+     require(sb.length<=10_000_000){"备份文件过大"}};sb.toString()}?:error("无法读取备份文件")
+   fun writeBackup(uri:Uri,text:String){
+    val out=ctx.contentResolver.openOutputStream(uri)?:error("无法写入备份文件")
+    out.use{it.write(text.toByteArray(Charsets.UTF_8))}}
+   val brainExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
     if(uri!=null){brainBusy=true;scope.launch{
-     val ok=withContext(Dispatchers.IO){runCatching{
-      ctx.contentResolver.openOutputStream(uri)?.use{it.write(Brain.export(ctx).toByteArray(Charsets.UTF_8))};true}.getOrDefault(false)}
-     brainBusy=false;showToast(if(ok)"AI大脑备份完成（收藏+记忆+分类习惯）" else "备份失败")}}}
-   val importer=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
+     val r=withContext(Dispatchers.IO){runCatching{writeBackup(uri,Brain.export(ctx))}}
+     brainBusy=false;showToast(r.fold({"AI大脑备份完成（收藏+记忆+分类习惯+歌单）"},{"备份失败：${it.message}"}))}}}
+   val brainImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
     if(uri!=null){brainBusy=true;scope.launch{
-     val r=withContext(Dispatchers.IO){runCatching{
-      val text=ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use{r->
-       val sb=StringBuilder();val buf=CharArray(16384)
-       while(true){val n=r.read(buf);if(n<0)break;sb.append(buf,0,n)
-        require(sb.length<=10_000_000){"备份文件过大"}};sb.toString()}?:""
-      Brain.import(ctx,text)}}
+     val r=withContext(Dispatchers.IO){runCatching{Brain.import(ctx,readBackup(uri))}}
+     brainBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
+   val favExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
+    if(uri!=null){brainBusy=true;scope.launch{
+     val r=withContext(Dispatchers.IO){runCatching{writeBackup(uri,Brain.exportFavorites(ctx))}}
+     brainBusy=false;showToast(r.fold({"收藏备份完成"},{"备份失败：${it.message}"}))}}}
+   val favImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
+    if(uri!=null){brainBusy=true;scope.launch{
+     val r=withContext(Dispatchers.IO){runCatching{Brain.importFavorites(ctx,readBackup(uri))}}
      brainBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
    Column(Modifier.padding(horizontal=14.dp,vertical=5.dp).fillMaxWidth().background(Color(0xCC171233),RoundedCornerShape(20.dp))
     .border(1.dp,Gold.copy(.5f),RoundedCornerShape(20.dp)).padding(horizontal=16.dp,vertical=14.dp)){
     Text("🧠 音乐AI大脑",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
-    Text("私有数据库记忆 · 清缓存不删",
-     color=Color(0xFFB9A8FF),fontSize=13.sp)
+    Text("私有数据库记忆 · 清缓存不删 · 换机可还原",color=Color(0xFFB9A8FF),fontSize=13.sp)
+    if(brainInfo.isNotEmpty())Text(brainInfo,color=Cyan,fontSize=13.sp)
     Spacer(Modifier.height(10.dp))
+    Text("AI大脑备份还原（收藏+记忆+分类习惯+歌单）",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
      Box(Modifier.background(Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(16.dp))
-      .clickable(enabled=!brainBusy){exporter.launch("wmusic-ai-brain-backup.json")}
+      .clickable(enabled=!brainBusy){brainExporter.launch("wmusic-ai-brain-backup.json")}
       .padding(horizontal=18.dp,vertical=9.dp)){
-      Text("备份",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+      Text("备份AI大脑",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
      Box(Modifier.background(Color(0xFF241A4D),RoundedCornerShape(16.dp))
       .border(1.dp,Color.White.copy(.25f),RoundedCornerShape(16.dp))
-      .clickable(enabled=!brainBusy){importer.launch(arrayOf("application/json","*/*"))}
+      .clickable(enabled=!brainBusy){brainImporter.launch(arrayOf("application/json","*/*"))}
       .padding(horizontal=18.dp,vertical=9.dp)){
-      Text("还原",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+      Text("还原AI大脑",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}
+    Spacer(Modifier.height(14.dp))
+    Text("收藏备份还原（只收藏歌曲）",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Box(Modifier.background(Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(16.dp))
+      .clickable(enabled=!brainBusy){favExporter.launch("wmusic-favorites-backup.json")}
+      .padding(horizontal=18.dp,vertical=9.dp)){
+      Text("备份收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+     Box(Modifier.background(Color(0xFF241A4D),RoundedCornerShape(16.dp))
+      .border(1.dp,Color.White.copy(.25f),RoundedCornerShape(16.dp))
+      .clickable(enabled=!brainBusy){favImporter.launch(arrayOf("application/json","*/*"))}
+      .padding(horizontal=18.dp,vertical=9.dp)){
+      Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
      if(brainBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}}}
   item{val crash=remember{runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.86"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.86\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.120"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.120\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -932,8 +1101,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
    ?.also{synchronized(coverCache){coverCache[url]=it}}}.getOrNull()}}
  if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
- else{Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg))),contentAlignment=Alignment.Center){
-  Text("♪",color=Color.White,fontSize=72.sp,fontWeight=FontWeight.Bold)}}
+ else Image(painterResource(R.drawable.cover_placeholder),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
 }
 
 // A极光:封面清晰,边缘彩色流光沿边框旋转流动(青→粉→紫),平滑不闪
@@ -943,22 +1111,18 @@ fun parseLyric(raw:String):List<LyricLine>{
  Box(Modifier.fillMaxSize()){
   if(url.isNotEmpty())CoverImage(url) else CoverImage("")
   Canvas(Modifier.fillMaxSize()){
-   // 特效只在封面图框内:边缘流光沿边框流动,封面中间不叠加任何元素(定稿封面本身已有星云特效)
-   val w=size.width;val h=size.height;val per=2*(w+h);val n=90
-   for(i in 0 until n){
-    var d=(i.toFloat()/n*per)
-    val x:Float;val y:Float
-    when{
-     d<w->{x=d;y=6f}
-     d<w+h->{x=w-6f;y=d-w}
-     d<2*w+h->{x=w-(d-w-h);y=h-6f}
-     else->{x=6f;y=h-(d-2*w-h)}}
-    val ph=(i.toFloat()/n*2*PI+t).toFloat()
-    val col=when(((ph%(2*PI))/(2*PI)*3).toInt().coerceIn(0,2)){
-     0->Cyan;1->Pink;else->Color(0xFF8A5CFF)}
-    val glow=0.55f+0.45f*sin(ph*2)
-    drawCircle(col,13f,Offset(x,y),alpha=0.16f*glow)
-    drawCircle(col,5.5f,Offset(x,y),alpha=0.75f*glow)}}}
+   // 特效只在封面图框内:连续细边流光(旧版90个圆点成虚线框,真机粗糙),中间不叠加
+   val w=size.width;val h=size.height
+   val phase=(t/(2*PI)).toFloat()
+   val cols=listOf(Cyan,Color(0xFF8A5CFF),Pink,Cyan)
+   val brush=Brush.linearGradient(cols,
+    start=Offset(-w+2*w*phase,0f),end=Offset(2*w*phase,h))
+   drawRoundRect(brush,Offset(4f,4f),androidx.compose.ui.geometry.Size(w-8f,h-8f),
+    androidx.compose.ui.geometry.CornerRadius(58f,58f),
+    style=androidx.compose.ui.graphics.drawscope.Stroke(7f),alpha=0.22f)
+   drawRoundRect(brush,Offset(3f,3f),androidx.compose.ui.geometry.Size(w-6f,h-6f),
+    androidx.compose.ui.geometry.CornerRadius(58f,58f),
+    style=androidx.compose.ui.graphics.drawscope.Stroke(2.6f),alpha=0.75f)}}
 }
 
 // B星云:叠加在封面上的紫蓝星云云团缓慢漂移+星点慢闪,封面清晰
@@ -985,6 +1149,43 @@ fun parseLyric(raw:String):List<LyricLine>{
  Box(Modifier.fillMaxSize()){
   CoverImage(url)
   NebulaBg(playing)}}
+// 中间波浪条:素材里是静态线(真机不动),在原位置(y约0.518H实测)叠加动态波形盖住静态线,
+// 振幅由DSP实测电平(低/中/高)驱动随音乐律动;兜底无电平时播放中用伪律动保证可见,暂停收平
+@Composable fun WaveBar(playing:Boolean,modifier:Modifier=Modifier){
+ var phase by remember{mutableFloatStateOf(0f)}
+ var amp by remember{mutableFloatStateOf(0f)}
+ LaunchedEffect(playing){
+  while(true){
+   if(playing){
+    phase+=0.16f
+    val lv=(DspState.bassLevel*0.5f+DspState.midLevel*0.35f+DspState.highLevel*0.15f)
+    val target=if(lv>0.02f)lv else 0.38f+0.18f*sin(phase*0.7f)
+    amp+=(target-amp)*0.35f}
+   else amp+=(0f-amp)*0.12f
+   delay(if(playing||amp>0.002f)16 else 250)}}
+ Canvas(modifier){
+  val w=size.width;val h=size.height;val cy=h/2f
+  // 渐隐暗带盖住素材静态波浪线,上下边缘透明不显矩形
+  drawRect(Brush.verticalGradient(listOf(Color.Transparent,
+   Color(0xFF08040F).copy(.92f),Color(0xFF08040F).copy(.92f),Color.Transparent),
+   startY=0f,endY=h))
+  val grad=Brush.horizontalGradient(listOf(Cyan,Color(0xFF8A5CFF),Pink))
+  fun wavePath(ph:Float,scale:Float):Path{
+   val path=Path();val steps=140
+   for(i in 0..steps){
+    val t=i/steps.toFloat();val x=t*w
+    val env=0.30f+0.70f*sin(PI.toFloat()*t)
+    val a=(2.5f+amp*h*0.42f)*scale*env
+    val y=cy+sin(t*12.56f-ph)*a+sin(t*25.13f-ph*1.7f)*a*0.38f
+    if(i==0)path.moveTo(x,y) else path.lineTo(x,y)}
+   return path}
+  // 副波(相位错开,淡) + 主波光晕 + 主波芯线
+  drawPath(wavePath(phase+1.9f,0.62f),grad,alpha=0.32f,
+   style=androidx.compose.ui.graphics.drawscope.Stroke(1.4f,cap=StrokeCap.Round))
+  drawPath(wavePath(phase,1f),grad,alpha=0.28f,
+   style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
+  drawPath(wavePath(phase,1f),grad,alpha=0.95f,
+   style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
 @Composable fun PlayPage(showToast:(String)->Unit,goHome:()->Unit){
  // 系统返回回主页不退出(弹窗打开时弹窗先处理返回)
  BackHandler{goHome()}
@@ -1005,158 +1206,122 @@ fun parseLyric(raw:String):List<LyricLine>{
  var coverUrl by remember(song?.key){mutableStateOf(if(song!=null&&MusicApi.validCover(song.cover))song.cover else "")}
  LaunchedEffect(song?.key){val s=song
   if(s!=null&&coverUrl.isEmpty())coverUrl=withContext(Dispatchers.IO){runCatching{MusicApi.cover(s)}.getOrDefault("")}}
- Box(Modifier.fillMaxSize()){
-  Image(painterResource(R.drawable.play_bg),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-  Box(Modifier.fillMaxSize().background(Color.Black.copy(.68f)))
- // 原图实测(1232x1712):顶栏y4.4-7%,标题x17.4-80% y8.8-21%,歌手y21.5-25%,
- // 胶囊y26-28.9%,封面x15.6-84.4%(宽68.8%) y30.1-69.5%(宽高比1.256),
- // 波形y69.8-73.5%,歌词y74-91%(5行),进度x13-86.9% y92%,控制栏y94-99.5%
- // 长屏多余高度用弹性间隔沉底控制栏,不拉伸封面/不改元素比例
- BoxWithConstraints(Modifier.fillMaxSize()){
- val pageW=maxWidth
- val coverH=minOf(maxWidth*0.688f/1.256f,maxHeight*0.36f)
- Column(Modifier.fillMaxSize()
-  // 整页上下滑切歌（参考汽水）：滑过阈值立即切，不等松手；歌词列表禁用手动滚动只自动滚，不抢手势
+ // 播放器不用手绘:定稿图1000502662_39_cehq.jpg(928x2048)原切素材+清版底图play_panel2,
+ // 保留返回/⋮/封面框/波浪线,动态区清版;坐标按定稿图实测比例
+ // +透明点击区转链接,动态歌名/歌手/封面/歌词/进度叠加在素材对应位置
+ BoxWithConstraints(Modifier.fillMaxSize()
   .pointerInput(Unit){detectVerticalDragGestures(
    onDragStart={drag=0f;dragSwitched=false},
    onDragEnd={drag=0f;dragSwitched=false},
    onDragCancel={drag=0f;dragSwitched=false},
    onVerticalDrag={change,dy->change.consume();drag+=dy
     if(!dragSwitched&&drag<-110){dragSwitched=true;Player.next()}
-    else if(!dragSwitched&&drag>110){dragSwitched=true;Player.prev()}})},
-  horizontalAlignment=Alignment.CenterHorizontally){
-  Spacer(Modifier.height(6.dp))
-  Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f)){Text("‹",color=Color.White,fontSize=30.sp,
-    modifier=Modifier.clickable{goHome()}.padding(horizontal=8.dp,vertical=2.dp))}
-   // 临时开关「至臻母带」=黑钻蝰蛇母带,放顶部原「正在播放」位置(那个没用):点开切黑钻,点关回上一音效
-   val liujinOn=Player.effect==Effect.BLACK_DIAMOND
-   // 文案只留至臻母带,前面金色皇冠钻石小图标:开=金色高亮,关=同色亮度降低,不带开/关字
-   Row(verticalAlignment=Alignment.CenterVertically,
-    modifier=Modifier
-     .background(if(liujinOn)Brush.horizontalGradient(listOf(Color(0xFFFFE3A3),Gold,Color(0xFFB8860B)))
-      else Brush.horizontalGradient(listOf(Color(0xFF8A6D2F).copy(.35f),Color(0xFF6B5320).copy(.35f))),RoundedCornerShape(20.dp))
-     .border(1.dp,if(liujinOn)Color(0xFFFFE3A3) else Gold.copy(.3f),RoundedCornerShape(20.dp))
-     .clickable{
-      val prefs=ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
-      if(liujinOn){
-       val prev=runCatching{Effect.valueOf(prefs.getString("liujinPrevEffect","NONE")?:"NONE")}
-        .getOrDefault(Effect.NONE).let{if(it==Effect.BLACK_DIAMOND)Effect.NONE else it}
-       Player.applyEffect(prev);showToast("至臻母带关 · ${prev.label}")}
-      else{
-       prefs.edit().putString("liujinPrevEffect",Player.effect.name).apply()
-       Player.applyEffect(Effect.BLACK_DIAMOND);showToast("至臻母带开 · 黑钻蝰蛇母带")}}
-     .padding(start=13.dp,end=16.dp,top=6.dp,bottom=6.dp)){
-    CrownDiamondIcon(if(liujinOn)Color(0xFF2A1A00) else Gold.copy(.55f),Modifier.size(18.dp))
-    Spacer(Modifier.width(9.dp))
-    Text("至臻母带",color=if(liujinOn)Color(0xFF2A1A00) else Gold.copy(.45f),
-     fontSize=13.sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,letterSpacing=1.sp)}
-   Text("⋮  ⤢",color=Color.White,fontSize=20.sp,modifier=Modifier.weight(1f),textAlign=TextAlign.End)}
-  Spacer(Modifier.height(6.dp))
-  // 定稿标题区:大标题左对齐右倾斜,歌手行/胶囊行同左边缘正体,位置间距按定稿图
-  Column(Modifier.fillMaxWidth().padding(start=pageW*0.174f,end=pageW*0.08f)){
-   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
-   // 字号按字数:4字46sp占宽约74%(同原图),长标题逐档缩小不溢出;字距收紧
-   val titleSp=when{titleText.length<=4->60;titleText.length<=6->50;titleText.length<=8->42;else->34}
-   Text(titleText,modifier=Modifier.rightLean(),fontSize=titleSp.sp,fontWeight=FontWeight.Black,fontFamily=TitleFont,
-    lineHeight=(titleSp*1.12f).sp,letterSpacing=(-0.5).sp,maxLines=1,overflow=TextOverflow.Ellipsis,
-    style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFFDFF6FF),Color(0xFF9FE8FF),Color(0xFF59D8F5)))))
-   Spacer(Modifier.height(4.dp))
-   Row(verticalAlignment=Alignment.CenterVertically){
-    Text(if(Player.pendingLabel.isNotEmpty())"正在为你选歌…" else song?.singer?:"去主页选分类，或搜索歌曲",color=Color(0xFFBFEFFF),fontSize=19.sp,fontWeight=FontWeight.Black,fontFamily=LyricFont,
-     maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
-    if(song!=null&&song.album.isNotEmpty())Text("  |  ${song.album} · 专辑",color=Color(0xFFD8E6F2),fontSize=14.sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
-   if(song!=null)Row(Modifier.padding(top=8.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
-    Box(Modifier.background(Color(0xFF06222E).copy(.75f),RoundedCornerShape(16.dp)).border(1.2.dp,Cyan.copy(.9f),RoundedCornerShape(16.dp))
-     .padding(horizontal=14.dp,vertical=5.dp)){
-     Text(if(song.qualities.contains("flac"))"Hi-Res" else "标准音质",color=Color(0xFFBFEFFF),fontSize=14.sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont)}
-    Box(Modifier.background(Color(0xFF2A0626).copy(.75f),RoundedCornerShape(16.dp)).border(1.2.dp,Pink.copy(.9f),RoundedCornerShape(16.dp))
-     .padding(horizontal=14.dp,vertical=5.dp)){
-     Text(Player.effect.label,color=Color(0xFFFFC7F2),fontSize=14.sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont)}
-    Spacer(Modifier.weight(1f))
-    Text(if(song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),fontSize=14.sp,fontFamily=LyricFont)}}
-  Spacer(Modifier.height(6.dp))
-  // 定稿封面：宽幅图+底部频谱，高度按屏高自适应，歌词区不被挤压
-  // 点封面切换动画(极光→星云→关):封面中间不放开关胶囊,定稿没有;切换有toast提示
-  Box(Modifier.fillMaxWidth(0.688f).height(coverH).clip(RoundedCornerShape(20.dp)).border(1.dp,Pink.copy(.65f),RoundedCornerShape(24.dp))
-   .background(Brush.radialGradient(listOf(Color(0xFF2A1160),Bg)))
+    else if(!dragSwitched&&drag>110){dragSwitched=true;Player.prev()}})}) {
+  val W=maxWidth;val H=maxHeight
+  Image(painterResource(R.drawable.play_panel2),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+  // 顶部转链接:返回回主页 / 至臻母带开关盖住素材「正在播放」胶囊 / ⋮加入歌单
+  Box(Modifier.offset(x=W*0.01f,y=H*0.002f).size(W*0.12f,H*0.055f).clickable{goHome()})
+  val liujinOn=Player.masterOn // 独立叠加开关:与音效同开/单独开均可,不顶掉当前音效
+  Box(Modifier.offset(x=W*0.366f,y=H*0.026f).size(W*0.267f,H*0.030f)
+   .clickable{
+     Player.applyMaster(!liujinOn)
+     showToast(if(!liujinOn)"至臻母带开"+if(Player.effect==Effect.NONE)" · 单独母带" else " · 与${Player.effect.label}叠加"
+      else "至臻母带关 · ${Player.effect.label}")},
+   contentAlignment=Alignment.Center){
+   Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
+    Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
+  Box(Modifier.offset(x=W*0.825f,y=H*0.002f).size(W*0.08f,H*0.055f)
+   .clickable{if(song!=null)showAdd=true})
+  // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
+  val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
+  val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
+   titleText.length==6->0.114f;titleText.length<=8->0.096f;else->0.078f}
+  Text(titleText,modifier=Modifier.offset(x=W*0.095f,y=H*0.070f).width(W*0.76f).rightLean(),
+   fontSize=titleSp.sp,fontWeight=FontWeight.Black,fontFamily=TitleFont,
+   lineHeight=(titleSp*1.12f).sp,letterSpacing=(-0.5).sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+   style=TextStyle(brush=Brush.verticalGradient(listOf(Color.White,Color(0xFFDFF6FF),Color(0xFF9FE8FF),Color(0xFF59D8F5)))))
+  Row(Modifier.offset(x=W*0.102f,y=H*0.176f).width(W*0.74f),verticalAlignment=Alignment.CenterVertically){
+   Text(if(Player.pendingLabel.isNotEmpty())"正在为你选歌…" else song?.singer?:"去主页选分类，或搜索歌曲",
+    color=Color(0xFFBFEFFF),fontSize=(W.value*0.047f).sp,fontWeight=FontWeight.Black,fontFamily=LyricFont,
+    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
+   if(song!=null&&song.album.isNotEmpty())Text("  |  ${song.album} · 专辑",color=Color(0xFFD8E6F2),
+    fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
+  // 胶囊行:生成素材空框(青Hi-Res/粉音效)+动态文字;右侧时长动态
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.198f,H*0.026f),contentAlignment=Alignment.Center){
+   Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+   Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
+    color=Color(0xFFBFEFFF),fontSize=(W.value*0.034f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
+    maxLines=1,modifier=Modifier.offset(x=-W*0.014f))}
+  Box(Modifier.offset(x=W*0.303f,y=H*0.209f).size(W*0.251f,H*0.026f),contentAlignment=Alignment.Center){
+   Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+   Text(Player.effect.label+if(Player.masterOn)" +至臻" else "",color=Color(0xFFFFC7F2),fontSize=(W.value*0.033f).sp,
+    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.018f))}
+  Text(if(song!=null&&song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),
+   fontSize=(W.value*0.034f).sp,fontFamily=LyricFont,textAlign=TextAlign.End,
+   modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
+  // 动态封面叠加素材封面框内:点封面切极光/星云/关,动画只在封面内
+  Box(Modifier.offset(x=W*0.138f,y=H*0.259f).size(W*0.724f,H*0.313f)
+   .clip(RoundedCornerShape(16.dp))
+   .border(1.2.dp,Brush.horizontalGradient(listOf(Cyan,Color(0xFF8A5CFF),Pink)),RoundedCornerShape(16.dp))
    .clickable{
     playFx=when(playFx){"aurora"->"nebula";"nebula"->"off";else->"aurora"}
     ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
      .edit().putString("playFx",playFx).apply()
     showToast("动画："+when(playFx){"nebula"->"星云";"off"->"关";else->"极光"})},
    contentAlignment=Alignment.Center){
-   // 动画切换开关:极光/星云均叠加在封面上,封面清晰;关=纯封面
    when(playFx){
     "nebula"->NebulaCover(coverUrl,Player.playing)
     "off"->CoverImage(coverUrl)
     else->AuroraCover(coverUrl,Player.playing)}
-   // 原图封面内左上歌名小字
-   if(song!=null)Text(song.name,color=Color.White.copy(.92f),fontSize=15.sp,fontWeight=FontWeight.Bold,
-    fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis,
-    modifier=Modifier.align(Alignment.TopStart).padding(start=16.dp,top=12.dp,end=70.dp))
-   // 加载/错误提示放封面左上角标，不占歌词行高（旧版挤进歌词区成第一行）
+   if(song!=null)Text(song.name,color=Color.White.copy(.92f),fontSize=(W.value*0.038f).sp,
+    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis,
+    modifier=Modifier.align(Alignment.TopStart).padding(start=14.dp,top=10.dp,end=64.dp))
    if(Player.loading||Player.error.isNotEmpty())
     Text(if(Player.loading)"加载中…" else Player.error,color=if(Player.loading)Gold else Color(0xFFFF7A7A),
      fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
-     modifier=Modifier.align(Alignment.TopStart).padding(12.dp)
+     modifier=Modifier.align(Alignment.TopStart).padding(10.dp)
       .background(Color.Black.copy(.55f),RoundedCornerShape(10.dp)).padding(horizontal=8.dp,vertical=3.dp))
-   // 定稿：封面底部频谱条（青→粉）+右上360°
-   // 频谱节拍驱动:DSP实测低/中/高包络分段插值,非固定公式;暂停回落
    var specT by remember{mutableFloatStateOf(0f)}
    LaunchedEffect(Player.playing){while(true){specT+=0.12f;delay(50)}}
-   Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=14.dp,vertical=8.dp),
+   Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=12.dp,vertical=7.dp),
     horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){
-    (0 until 44).forEach{i->
-     val band=when{ i<15->DspState.bassLevel;i<30->DspState.midLevel;else->DspState.highLevel}
+    (0 until 64).forEach{i->
+     val band=when{i<22->DspState.bassLevel;i<44->DspState.midLevel;else->DspState.highLevel}
      val wob=0.55f+0.45f*abs(sin(specT*2.2f+i*0.85f))
-     val h=if(Player.playing)(5f+band*30f*wob).coerceIn(5f,34f) else 7f
-     Box(Modifier.width(3.dp).height(h.dp).background(if(i<22)Cyan.copy(.85f) else Pink.copy(.85f),RoundedCornerShape(2.dp)))}}
-   Text("360°",color=Color.White.copy(.9f),fontSize=12.sp,fontWeight=FontWeight.Bold,
-    modifier=Modifier.align(Alignment.TopEnd).padding(12.dp)
-     .border(1.dp,Pink.copy(.7f),RoundedCornerShape(12.dp)).padding(horizontal=8.dp,vertical=2.dp))}
-  Canvas(Modifier.fillMaxWidth().height(22.dp)){val path=androidx.compose.ui.graphics.Path()
-   for(x in 0..size.width.toInt() step 8){val y=size.height/2+kotlin.math.sin(x/46f)*5f
-    if(x==0)path.moveTo(0f,y) else path.lineTo(x.toFloat(),y)}
-   drawPath(path,Brush.horizontalGradient(listOf(Cyan,Pink)),style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f))}
-  Spacer(Modifier.weight(1f))
-  // 歌词区定稿立体渐远（逐行观察定稿图）：当前句最大白青发光；上一句蓝紫中号、上上句深蓝紫小号；
-  // 下一句小号粉白（用户纠正为白色，定稿图为粉色，取粉白兼顾）、下下句紫色小号变淡。
-  // 字体定版:大标题思源宋体Heavy右倾斜(TitleFont+rightLean),歌词OPPO Sans Heavy右倾斜,
-  // 其它文字(歌手/专辑/胶囊/开关)正体不倾斜。OPPO原样嵌入(授权禁止改字/子集),
-  // 许可全文 assets/lyric-font-LICENSE.txt,关于页已显著注明。
-  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(116.dp)){
-   if(lines.isEmpty())Text(if(song==null)"" else "暂无歌词",color=Color.Gray,fontSize=17.sp,modifier=Modifier.align(Alignment.Center))
+     val hh=if(Player.playing)(5f+band*34f*wob).coerceIn(5f,40f) else 6f
+     Box(Modifier.width(2.dp).height(hh.dp).background(lerp(Cyan,Pink,i/63f).copy(.75f),RoundedCornerShape(2.dp)))}}
+   Image(painterResource(R.drawable.badge360),null,
+    Modifier.align(Alignment.TopEnd).padding(8.dp).size(W*0.078f,W*0.059f),contentScale=ContentScale.Fit)}
+  // 中间波浪条动态叠加(素材静态线位置y约0.518H,盖住静态线随播放律动)
+  WaveBar(Player.playing,Modifier.offset(x=0.dp,y=H*0.600f).size(W,H*0.032f))
+  // 动态歌词叠加素材歌词区:5行立体渐远非等距+歌词线(发丝淡青粉,长=当前句x1.24,左亮点换句闪亮)
+  BoxWithConstraints(Modifier.offset(x=W*0.04f,y=H*0.640f).size(W*0.92f,H*0.210f)){
+   if(lines.isEmpty())Text(if(song==null)"" else "暂无歌词",color=Color.Gray,
+    fontSize=17.sp,modifier=Modifier.align(Alignment.Center))
    else{
     val center=if(curLine>=0)curLine else 0
     val anim=remember(lines){Animatable(center.toFloat())}
     LaunchedEffect(center,lines){
      if(abs(anim.value-center)>1.6f)anim.snapTo(center.toFloat())
      else anim.animateTo(center.toFloat(),tween(480,easing=FastOutSlowInEasing))}
-    // 当前句下方发光细线（原图放大细看 1000502644_26）：极细发丝线，整体淡、比进度条浅；
-    // 左段青色较亮，亮点在线上约13%处（白芯+十字光刺），向右转淡紫粉并渐隐到几乎看不见；
-    // 线长与当前句匹配、两端各伸出约一字；每换一句瞬间闪亮，再渐隐回常亮。
     val flash=remember(lines){Animatable(0f)}
     LaunchedEffect(center,lines){flash.snapTo(1f);flash.animateTo(0f,tween(750,easing=FastOutSlowInEasing))}
-    // 按当前句实际文字宽度定线长（同字体/字号/字距实测），略宽 14%，长句封顶不超屏
     val measurer=rememberTextMeasurer();val density=LocalDensity.current
     val curText=lines.getOrNull(center)?.text?:""
+    val curSp=if(curText.length>16)20f else 24f
     val textW=remember(curText,maxWidth){
-     with(density){measurer.measure(curText,TextStyle(fontFamily=LyricFont,fontSize=26.sp,
+     with(density){measurer.measure(curText,TextStyle(fontFamily=LyricFont,fontSize=curSp.sp,
       fontWeight=FontWeight.Black,letterSpacing=0.5.sp),maxLines=1).size.width.toDp()}}
     val lineTarget=(textW*1.24f).coerceIn(90.dp,maxWidth*0.94f)
     val lineW by animateDpAsState(lineTarget,tween(480,easing=FastOutSlowInEasing),label="lyricLineW")
-    Canvas(Modifier.align(Alignment.Center).offset(y=14.dp).width(lineW).height(14.dp)){
+    Canvas(Modifier.align(Alignment.Center).offset(y=16.dp).width(lineW).height(14.dp)){
      val f=flash.value;val y=size.height/2;val w=size.width
-     // 渐变按原图：左端渐入→亮点处青白最亮→中段淡紫粉→右段紫色渐隐，两端透明
      val grad=Brush.horizontalGradient(
       0f to Color.Transparent,0.05f to Cyan.copy(.30f+.18f*f),0.13f to Color(0xFFCFF6FF).copy(.55f+.25f*f),
       0.30f to Color(0xFF9A8FE8).copy(.30f+.15f*f),0.55f to Color(0xFFE8A8F0).copy(.24f+.12f*f),
       0.80f to Color(0xFF8A6FE0).copy(.15f+.08f*f),1f to Color.Transparent)
-     // 发丝线：薄光晕+极细核心，整体淡，不突兀；换句瞬间亮但幅度克制
      drawLine(grad,Offset(0f,y),Offset(w,y),strokeWidth=4.5f+2.5f*f,cap=StrokeCap.Round,alpha=.35f+.25f*f)
      drawLine(grad,Offset(0f,y),Offset(w,y),strokeWidth=1.6f+0.9f*f,cap=StrokeCap.Round,alpha=.95f)
-     // 亮点在线上约13%处：白芯+淡青晕+十字光刺（横长竖短），换句瞬间最亮
      val dx=w*0.13f
      drawLine(Brush.horizontalGradient(listOf(Color.Transparent,Color(0xFFBDF2FF).copy(.65f+.30f*f),Color.Transparent),
        startX=dx-22f-14f*f,endX=dx+22f+14f*f),
@@ -1174,33 +1339,25 @@ fun parseLyric(raw:String):List<LyricLine>{
       d<-0.5f->lerp(Color(0xFF8B8FE8),Color(0xFF4E63B8),((ad-0.5f)/1.5f).coerceIn(0f,1f))
       d>0.5f->lerp(Color(0xFFFFE3F7),Color(0xFF8A6FD0),((ad-0.5f)/1.5f).coerceIn(0f,1f))
       else->lerp(Color.White,Color(0xFFB9A8FF),ad*0.7f)}
-     // 行距按原图实测非等距(1232宽中心距48/57/73/54px):上两行收紧,
-     // 当前句与下一句之间留歌词线位置故间距最大;旧27dp等距撑太开,下下句压进度条
      val yOff=when{
-      d<=-1f->-21f+(d+1f)*17f
-      d<=0f->d*21f
-      d<=1f->d*24f
-      else->24f+(d-1f)*18f}
+      d<=-1f->-25f+(d+1f)*22f
+      d<=0f->d*25f
+      d<=1f->d*28f
+      else->28f+(d-1f)*22f}
      Text(lines[idx].text,textAlign=TextAlign.Center,maxLines=1,overflow=TextOverflow.Ellipsis,
-      modifier=Modifier.align(Alignment.Center)
-       .offset(y=yOff.dp)
+      modifier=Modifier.align(Alignment.Center).offset(y=yOff.dp)
        .graphicsLayer{
-        rotationX=-d*21f
-        cameraDistance=900f
-        val sc=(1f-0.13f*ad).coerceAtLeast(0.68f);scaleX=sc;scaleY=sc
-        alpha=(1f-0.28f*ad).coerceIn(0.38f,1f)}.rightLean(),
+        rotationX=-d*12f;cameraDistance=1600f
+        val sc=(1f-0.10f*ad).coerceAtLeast(0.74f);scaleX=sc;scaleY=sc
+        alpha=(1f-0.24f*ad).coerceIn(0.42f,1f)}.rightLean(),
       style=TextStyle(color=col,fontFamily=LyricFont,
-       fontSize=(26f-5.6f*ad).coerceAtLeast(14f).sp,
-       fontWeight=FontWeight.Black,
-       letterSpacing=0.5.sp,lineHeight=30.sp,
-       shadow=Shadow(if(ad<0.6f)Cyan else col,Offset.Zero,
-        if(ad<0.6f)18f else 5f+ad*5f)))}
+       fontSize=((24f-4.8f*ad).coerceAtLeast(13.5f)*(if(lines[idx].text.length>16)0.82f else 1f)).sp,
+       fontWeight=FontWeight.Black,letterSpacing=0.5.sp,lineHeight=28.sp,
+       shadow=Shadow(if(ad<0.6f)Cyan else col,Offset.Zero,if(ad<0.6f)10f else 4f+ad*4f)))}
    }
   }
-  Spacer(Modifier.weight(1f))
-  // 进度条定稿：青→粉细线+发光圆点在轨上，剩余时间右上，当前/总时长在线下方
-  // （旧版 Material3 Slider 竖条滑块与粗轨错位、圆点在轨尾，与定稿不符）
-  Column(Modifier.fillMaxWidth().padding(horizontal=pageW*0.13f)){
+  // 动态进度叠加素材进度区
+  Column(Modifier.offset(x=W*0.055f,y=H*0.862f).width(W*0.89f)){
    Text(if(Player.duration>0)"-"+fmt((Player.duration-Player.position).coerceAtLeast(0)) else "",
     color=Color.Gray,fontSize=11.sp,modifier=Modifier.align(Alignment.End))
    val frac=if(Player.duration>0)(Player.position.toFloat()/Player.duration).coerceIn(0f,1f) else 0f
@@ -1224,32 +1381,40 @@ fun parseLyric(raw:String):List<LyricLine>{
    Row(Modifier.fillMaxWidth()){
     Text(fmt(Player.position),color=Color.LightGray,fontSize=12.sp,modifier=Modifier.weight(1f))
     Text(fmt(Player.duration),color=Color.LightGray,fontSize=12.sp)}}
-  // 新定稿控制栏：音效/随机/收藏/大播放圆/下载/队列
-  Row(Modifier.fillMaxWidth().padding(start=pageW*0.12f,end=pageW*0.12f,bottom=14.dp,top=2.dp),
-   verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-   Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{showFx=true}.padding(horizontal=4.dp)){
-    Text("𝄜✦",color=Cyan,fontSize=21.sp,fontWeight=FontWeight.Bold)
-    Text("音效",color=Color.White,fontSize=11.sp)}
-   Column(horizontalAlignment=Alignment.CenterHorizontally,modifier=Modifier.clickable{
-     showToast(Player.cycleMode().label)}.padding(horizontal=2.dp)){
-    Text(Player.mode.icon,color=Color(0xFFBFEFFF),fontSize=21.sp,fontWeight=FontWeight.Bold)}
-   var isFav2 by remember(song?.key){mutableStateOf(false)}
-   LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
-    runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
-   val favScope=rememberCoroutineScope()
-   Text(if(isFav2)"♥" else "♡",color=Pink,fontSize=28.sp,modifier=Modifier.clickable{
-    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
-     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
-     Store.setFav(ctx,l)};showToast(if(target)"已收藏" else "已取消收藏")}}})
-   Box(Modifier.size(54.dp).clip(CircleShape).background(Color.Black.copy(.55f),CircleShape)
-    .border(2.dp,Brush.linearGradient(listOf(Cyan,Pink)),CircleShape)
-    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()},contentAlignment=Alignment.Center){
-    Text(if(Player.playing)"❚❚" else "▶",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)}
-   Text("↓",color=Color(0xFFBFEFFF),fontSize=26.sp,fontWeight=FontWeight.Bold,
-    modifier=Modifier.clickable{if(song!=null)Player.downloadCurrent(ctx){showToast(it)}})
-   Text("☰▶",color=Color(0xFFBFEFFF),fontSize=19.sp,modifier=Modifier.clickable{showQueue=true}.padding(horizontal=2.dp))
-  }
- }
+  // 控制栏素材图标+透明转链接:音效/模式/下载/播放/收藏/队列(定稿顺序,下载收藏互换)
+  var isFav2 by remember(song?.key){mutableStateOf(false)}
+  LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
+   runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
+  val favScope=rememberCoroutineScope()
+  // 控制栏:新细线霓虹生成素材ctl2_*(音效/模式/下载/播放/收藏/队列),标签动态文字与图标同排协调
+  val ctlIcons=listOf(
+   Triple(R.drawable.ctl2_fx,0.092f,"音效"),
+   Triple(when(Player.mode){PlayMode.SHUFFLE->R.drawable.ctl2_shuffle
+    PlayMode.SINGLE->R.drawable.ctl2_single
+    PlayMode.SEQUENCE->R.drawable.ctl2_sequence
+    else->R.drawable.ctl2_loop},0.210f,"模式"),
+   Triple(R.drawable.ctl2_download,0.334f,"下载"),
+   Triple(if(isFav2)R.drawable.ctl2_heart_filled else R.drawable.ctl2_heart,0.678f,"收藏"),
+   Triple(R.drawable.ctl2_queue,0.813f,"队列"))
+  ctlIcons.forEach{(res,cx,label)->
+   Image(painterResource(res),null,
+    Modifier.offset(x=W*cx-W*0.041f,y=H*0.918f).size(W*0.082f),contentScale=ContentScale.Fit)
+   Text(label,color=Color(0xFFD8E6F2),fontSize=(W.value*0.031f).sp,fontFamily=LyricFont,
+    textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
+  Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
+   Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
+  Box(Modifier.offset(x=W*0.035f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showFx=true})
+  Box(Modifier.offset(x=W*0.155f,y=H*0.905f).size(W*0.115f,H*0.075f)
+   .clickable{showToast(Player.cycleMode().label)})
+  Box(Modifier.offset(x=W*0.280f,y=H*0.905f).size(W*0.115f,H*0.075f)
+   .clickable{if(song!=null)Player.downloadCurrent(ctx){showToast(it)}})
+  Box(Modifier.offset(x=W*0.435f,y=H*0.900f).size(W*0.13f,H*0.085f)
+   .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
+  Box(Modifier.offset(x=W*0.620f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{
+   if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
+    val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
+    Store.setFav(ctx,l)};showToast(if(target)"已收藏" else "已取消收藏")}}})
+  Box(Modifier.offset(x=W*0.760f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showQueue=true})
  }
  if(showQueue){
   // 播放队列：底部弹出列表（AlertDialog 内 LazyColumn 不显示，改 Dialog+固定高度）
@@ -1283,68 +1448,69 @@ fun parseLyric(raw:String):List<LyricLine>{
        Divider(color=Color.White.copy(.06f))}}}}}
  }
  if(showFx){
-  // 音效管理定稿：黑金殿堂，全景主卡+精选2x2+耳机适配3卡+立即应用
-  AlertDialog(onDismissRequest={showFx=false},
-   containerColor=Color(0xFF0A0812),
-   title={Column{
-    Text("SOUND EFFECT",color=Color(0xFFB89A55),fontSize=11.sp)
-    Text("音效切换",color=Color(0xFFE8D9B0),fontSize=34.sp,fontWeight=FontWeight.Bold)
-    Text("选择你的专属听音空间",color=Color.LightGray,fontSize=14.sp)}},
-   text={Column(Modifier.verticalScroll(rememberScrollState())){
-    // 全景环绕主卡
-    Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(20.dp))
-     .border(if(Player.effect==Effect.PANORAMA_51)2.dp else 1.dp,Gold,RoundedCornerShape(20.dp))
-     .clickable{Player.applyEffect(Effect.PANORAMA_51)}){
-     Image(painterResource(R.drawable.fx_panorama),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-     Column(Modifier.padding(16.dp)){
-      Text("全景环绕",color=Color(0xFFE8D9B0),fontSize=28.sp,fontWeight=FontWeight.Bold)
-      Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)),RoundedCornerShape(14.dp))
-       .padding(horizontal=12.dp,vertical=4.dp)){Text("主音效",color=Color.Black,fontSize=13.sp,fontWeight=FontWeight.Bold)}
-      Spacer(Modifier.height(6.dp))
-      Text("360° 空间声场 立体沉浸 影院级体验",color=Color.White,fontSize=12.sp)}
-     if(Player.effect==Effect.PANORAMA_51)Text("✓",color=Gold,fontSize=24.sp,fontWeight=FontWeight.Bold,
-      modifier=Modifier.align(Alignment.TopEnd).padding(12.dp))}
-    Spacer(Modifier.height(14.dp))
-    Row{Text("精选音效",color=Color(0xFFE8D9B0),fontSize=17.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-     Text("原声",color=if(Player.effect==Effect.NONE)Gold else Color.Gray,fontSize=14.sp,
-      modifier=Modifier.clickable{Player.applyEffect(Effect.NONE)})}
-    Spacer(Modifier.height(8.dp))
-    listOf(listOf(Triple(Effect.VOCAL,R.drawable.fx_vocal,"人声清晰 细节真实"),Triple(Effect.BASS,R.drawable.fx_bass,"震撼低频 深沉有力")),
-     listOf(Triple(Effect.HIFI,R.drawable.fx_hifi,"高保真音质 原汁原味"),Triple(Effect.LIVE,R.drawable.fx_live,"身临其境 仿佛在现场")),
-     listOf(Triple(Effect.BLACK_DIAMOND,R.drawable.fx_blackdiamond,"母带调校 澎湃细腻"),Triple(Effect.NONE,R.drawable.fx_hifi,"关闭音效 纯净原声"))).forEach{row->
-     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-      row.forEach{(e,img,sub)->val sel=Player.effect==e
-       Box(Modifier.weight(1f).height(118.dp).clip(RoundedCornerShape(18.dp))
-        .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.18f),RoundedCornerShape(18.dp))
-        .clickable{Player.applyEffect(e)}){
-        Image(painterResource(img),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.78f)))))
-        Column(Modifier.align(Alignment.BottomStart).padding(12.dp)){
-         Text(e.label,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
-         Text(sub,color=Color.LightGray,fontSize=11.sp)}
-        Text(if(sel)"●" else "○",color=Gold,fontSize=16.sp,modifier=Modifier.align(Alignment.BottomEnd).padding(10.dp))}}}
-     Spacer(Modifier.height(10.dp))}
-    Row{Text("🎧 耳机适配",color=Color(0xFFE8D9B0),fontSize=17.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-     Text("不勾选（外放）",color=if(Player.headphone==Headphone.NONE)Gold else Color.Gray,fontSize=13.sp,
-      modifier=Modifier.clickable{Player.applyHeadphone(Headphone.NONE)})}
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-     listOf(Triple(Headphone.AKG,R.drawable.hp_akg,"AKG K240 MKII"),Triple(Headphone.SONY,R.drawable.hp_sony,"Sony XM5"),
-      Triple(Headphone.AIRPODS,R.drawable.hp_airpods,"AirPods Pro")).forEach{(h,img,label)->val sel=Player.headphone==h
-      Box(Modifier.weight(1f).height(128.dp).clip(RoundedCornerShape(18.dp))
-       .border(if(sel)2.dp else 1.dp,if(sel)Gold else Color.White.copy(.18f),RoundedCornerShape(18.dp))
-       .clickable{Player.applyHeadphone(h)}){
-       Image(painterResource(img),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
-       Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.82f)))))
-       Column(Modifier.align(Alignment.BottomCenter).padding(bottom=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
-        Text(label,color=Color.White,fontSize=13.sp,fontWeight=FontWeight.Bold)
-        Text(if(sel)"✓" else "○",color=Gold,fontSize=14.sp)}}}}
-    Spacer(Modifier.height(12.dp))
-    Text("当前效果：${Player.effect.label} · ${Player.headphone.label}",color=Color.LightGray,fontSize=13.sp)
-   }},
-   confirmButton={Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFFFFD98A),Gold)),RoundedCornerShape(28.dp))
-     .clickable{showFx=false}.padding(vertical=14.dp),contentAlignment=Alignment.Center){
-     Text("立即应用  ›",color=Color.Black,fontSize=18.sp,fontWeight=FontWeight.Bold)}})
+  // 音效管理定稿图1000502397整图面板+透明点击区:全景主卡/精选2x2/耳机AKG三星苹果/当前效果/立即应用
+  // 选中态叠加金框+勾选圆;非定稿默认态(全景+AKG)才补丁重绘当前效果行,避免字体错位
+  androidx.compose.ui.window.Dialog(onDismissRequest={showFx=false},
+   properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+   Box(Modifier.fillMaxSize().clickable{showFx=false},contentAlignment=Alignment.Center){
+   BoxWithConstraints(Modifier.fillMaxWidth(0.97f).aspectRatio(936f/1856f).clip(RoundedCornerShape(24.dp))
+    .clickable{}){
+    val W=maxWidth;val H=maxHeight
+    Image(painterResource(R.drawable.fx_panel),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+    // 未选主卡压暗+盖住定稿勾选圆(圆心.918/.184,径50x45px实测),补丁只大一圈再放同径空心环,不突兀
+    if(Player.effect!=Effect.PANORAMA_51){
+     Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
+      .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(.30f)).border(2.dp,Color.Black.copy(.45f),RoundedCornerShape(16.dp)))
+     Box(Modifier.offset(x=W*0.890f,y=H*0.170f).size(W*0.056f,H*0.027f).clip(CircleShape)
+      .background(Color(0xFF14100A)))
+     SelectBadge(false,Modifier.offset(x=W*0.891f,y=H*0.171f),bw=W*0.053f,bh=H*0.024f)}
+    // 精选选中金框+勾选:金环正盖底图空心圆(径32x28px,圆心实测),同心同径不另加盘
+    listOf(Triple(Effect.VOCAL,0.045f,0.396f) to (0.462f to 0.507f),Triple(Effect.BASS,0.507f,0.396f) to (0.923f to 0.507f),
+     Triple(Effect.HIFI,0.045f,0.523f) to (0.462f to 0.630f),Triple(Effect.LIVE,0.507f,0.523f) to (0.923f to 0.630f)).forEach{(t,c)->
+     val(e,fx,fy)=t
+     if(Player.effect==e){
+      Box(Modifier.offset(x=W*fx,y=H*fy).size(W*0.449f,H*0.116f)
+       .border(2.dp,Gold,RoundedCornerShape(16.dp)))
+      SelectBadge(true,Modifier.offset(x=W*(c.first-0.017f),y=H*(c.second-0.008f)),
+       bw=W*0.034f,bh=H*0.015f)}}
+    // AKG未选压暗+盖勾(选中圆径约40x30px,圆心.192/.844);三星/苹果选中金环正盖空心圆(径30x30px,圆心实测)
+    if(Player.headphone!=Headphone.AKG){
+     Box(Modifier.offset(x=W*0.045f,y=H*0.679f).size(W*0.292f,H*0.181f)
+      .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(.38f)).border(2.dp,Color.Black.copy(.45f),RoundedCornerShape(16.dp)))
+     Box(Modifier.offset(x=W*0.169f,y=H*0.835f).size(W*0.046f,H*0.018f).clip(CircleShape)
+      .background(Color(0xFF14100A)))
+     SelectBadge(false,Modifier.offset(x=W*0.176f,y=H*0.836f),bw=W*0.032f,bh=H*0.016f)}
+    listOf(Triple(Headphone.SAMSUNG,0.353f,0.497f),Triple(Headphone.AIRPODS,0.662f,0.804f)).forEach{(h,fx,cx)->
+     if(Player.headphone==h){
+      Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f)
+       .border(2.dp,Gold,RoundedCornerShape(16.dp)))
+      SelectBadge(true,Modifier.offset(x=W*(cx-0.016f),y=H*0.836f),bw=W*0.032f,bh=H*0.016f)}}
+    // 当前效果动态行(与定稿默认不同才补丁)
+    if(Player.effect!=Effect.PANORAMA_51){
+     Box(Modifier.offset(x=W*0.115f,y=H*0.883f).size(W*0.30f,H*0.022f).background(Color(0xFF0A0805)))
+     Text(when(Player.effect){Effect.HIFI->"HiFi";Effect.NONE->"原声";else->Player.effect.label},
+      color=Color(0xFFE8D9B0),fontSize=(W.value*0.036f).sp,fontWeight=FontWeight.Bold,
+      modifier=Modifier.offset(x=W*0.120f,y=H*0.884f))}
+    if(Player.headphone!=Headphone.AKG){
+     Box(Modifier.offset(x=W*0.720f,y=H*0.883f).size(W*0.240f,H*0.022f).background(Color(0xFF0A0805)))
+     Text(when(Player.headphone){Headphone.SAMSUNG->"已为三星优化";Headphone.AIRPODS->"已为苹果优化";else->"外放未优化"},
+      color=Color(0xFFCBB98A),fontSize=(W.value*0.028f).sp,textAlign=TextAlign.End,
+      modifier=Modifier.offset(x=W*0.720f,y=H*0.886f).width(W*0.235f))}
+    // 透明点击区:关闭/主卡/更多模式(=原声)/精选/耳机说明(=外放)/耳机三卡/立即应用
+    Box(Modifier.offset(x=W*0.905f,y=H*0.005f).size(W*0.085f,H*0.045f).clickable{showFx=false})
+    Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
+     .clickable{Player.applyEffect(Effect.PANORAMA_51)})
+    Box(Modifier.offset(x=W*0.78f,y=H*0.360f).size(W*0.18f,H*0.030f)
+     .clickable{Player.applyEffect(Effect.NONE);showToast("已切原声")})
+    listOf(Triple(Effect.VOCAL,0.045f,0.396f),Triple(Effect.BASS,0.507f,0.396f),
+     Triple(Effect.HIFI,0.045f,0.523f),Triple(Effect.LIVE,0.507f,0.523f)).forEach{(e,fx,fy)->
+     Box(Modifier.offset(x=W*fx,y=H*fy).size(W*0.449f,H*0.116f).clickable{Player.applyEffect(e)})}
+    Box(Modifier.offset(x=W*0.72f,y=H*0.645f).size(W*0.24f,H*0.030f)
+     .clickable{Player.applyHeadphone(Headphone.NONE);showToast("外放，不勾选耳机")})
+    listOf(Headphone.AKG to 0.045f,Headphone.SAMSUNG to 0.353f,Headphone.AIRPODS to 0.662f).forEach{(h,fx)->
+     Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f).clickable{Player.applyHeadphone(h)})}
+    Box(Modifier.offset(x=W*0.245f,y=H*0.918f).size(W*0.510f,H*0.038f).clickable{showFx=false})
+   }}}
  }
  if(showAdd&&song!=null){
   var lists by remember{mutableStateOf<List<Playlist>>(Store.playlists(ctx))}

@@ -19,48 +19,62 @@ object DspState{
  @Volatile var level=0f;@Volatile var bassLevel=0f;@Volatile var midLevel=0f;@Volatile var highLevel=0f
  @Volatile var effect:Effect=Effect.NONE
  @Volatile var headphone:Headphone=Headphone.NONE
+ // 至臻母带独立叠加层:可与任一音效同开,也可单独开(原声+至臻=黑钻母带本体);不再占用effect槽位
+ @Volatile var masterOn:Boolean=false
  // 5 段 EQ 增益 dB（60/230/910/3.6k/14k）：音效+耳机叠加，钳制 ±12
  fun gainsDb():FloatArray{
   val base=when(effect){
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.3f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,3.4f,2.9f,0.8f)
-   Effect.BASS->floatArrayOf(5f,2.4f,-0.3f,-0.2f,0.2f)
-   Effect.HIFI->floatArrayOf(1.4f,0.2f,0f,0.6f,1.3f)
+   Effect.BASS->floatArrayOf(6.5f,3f,-0.3f,-0.2f,0.2f)
+   Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(1.9f,0.9f,-0.3f,1.1f,1.3f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
   val hp=when(headphone){
    Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)
-   Headphone.SONY->floatArrayOf(-5f,-2f,2f,3f,3f)
+   Headphone.SAMSUNG->floatArrayOf(-2f,-1f,1f,2f,2f)
    Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}
-  return FloatArray(5){(base[it]+hp[it]).coerceIn(-12f,12f)}}
+  val master=floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f) // 至臻母带EQ增量
+  val mk=if(!masterOn)0f else if(effect==Effect.NONE)1f else 0.55f // 单独开全量,叠加开半量防染色过量/限幅重压
+  return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}
  // center, side, rear, rearDelayMs, reflect, bassAdd, airAdd, makeup, hallWet(殿堂混响)
  fun params():FloatArray{
-  val p=when(effect){
+  val eff=if(masterOn&&effect==Effect.NONE)Effect.BLACK_DIAMOND else effect // 单独开=黑钻本体
+  val p=when(eff){
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
-  Effect.PANORAMA_51->floatArrayOf(0.96f,1.44f,0.52f,15f,0.36f,0.28f,0.15f,0.578f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.50f,0.10f,0.18f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
-  Effect.VOCAL->floatArrayOf(1.06f,0.62f,0.04f,12f,0.04f,-0.10f,0.07f,1.136f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.45f,0.04f,0f,0.05f,0.18f,-0.06f,-0.35f,-0.95f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0.78f,0.13f,0.522f,0.02f,0.65f,0.06f,0.04f,1.2f,0f,0f,0.18f,0.26f,0.12f,0.90f,0.05f,0.35f,0.35f,-1.1f,-0.6f) // 动态低频+谐波+瞬态冲击,量感不靠峰值硬推
-  Effect.HIFI->floatArrayOf(1f,1.05f,0.08f,14f,0.05f,0.12f,0.17f,0.908f,0.01f,0.70f,0.08f,0.04f,0.3f,0f,0f,0.04f,0.10f,0.07f,0.08f,0.08f,0.22f,0.05f,-0.45f,-0.5f) // 激励器补空气感,实测高频+0.8dB
-  Effect.LIVE->floatArrayOf(0.92f,1.04f,0.60f,18f,0.38f,0.24f,0.16f,0.462f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.62f,0.08f,0.26f,0.09f,0.12f,0.72f,0.22f,0.08f,-1.1f,-0.8f)
-  Effect.BLACK_DIAMOND->floatArrayOf(1f,1.22f,0.28f,14f,0.22f,0.32f,0.18f,0.647f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.24f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
+  Effect.PANORAMA_51->floatArrayOf(0.96f,1.48f,0.52f,15f,0.36f,0.28f,0.15f,0.578f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.22f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
+  Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,1.136f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.41f,0.04f,0f,0.05f,0.18f,-0.06f,-0.35f,-0.95f) // 动态去齿音+人声临场带,实测临场+1.4dB
+  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,1.05f,0.13f,0.46f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.30f,0.14f,1.2f,0.05f,0.35f,0.55f,-1.1f,-0.6f) // 动态低频+谐波+瞬态冲击,量感不靠峰值硬推
+  Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.860f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
+  Effect.LIVE->floatArrayOf(0.92f,1.04f,0.60f,18f,0.38f,0.24f,0.16f,0.462f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.30f,0.09f,0.12f,0.72f,0.22f,0.08f,-1.1f,-0.8f)
+  Effect.BLACK_DIAMOND->floatArrayOf(1f,1.26f,0.28f,14f,0.22f,0.32f,0.18f,0.647f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.28f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
   }
+  if(masterOn&&effect!=Effect.NONE){ // 叠加:参数向黑钻母带靠拢45%(声场/临场/激励/冲击补强),延迟保持原音效,makeup留余量防破音
+   val bd=floatArrayOf(1f,1.26f,0.28f,14f,0.22f,0.32f,0.18f,0.647f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.28f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f)
+   for(i in p.indices){if(i==3)continue
+    p[i]=if(i==22||i==23)min(p[i],bd[i]) else p[i]+(bd[i]-p[i])*0.45f}
+   p[7]*=0.92f}
   // 耳机曲线与音效EQ叠加时自动留余量:最大增益超5dB部分按一半补偿,防限幅器重压破音
   val excess=max(0f,(gainsDb().maxOrNull()?:0f)-5f)
   if(excess>0f)p[7]*=10f.pow(-excess*0.5f/20f)
   return p}
  // 10段PEQ性格曲线(31.25/62.5/125/250/500/1k/2k/4k/8k/16kHz,Q=1.2):借鉴Breeze曲线辨识度思路自研,
  // 增益按我们口径收敛(峰值≤1dB),只补5段EQ没有的250/500凹陷与2k/4k/8k性格,不叠加过量
- fun gains10Db():FloatArray=when(effect){
+ fun gains10Db():FloatArray{
+  val base10=when(if(masterOn&&effect==Effect.NONE)Effect.BLACK_DIAMOND else effect){
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
   Effect.BASS->floatArrayOf(0.8f,0.7f,0.4f,0.1f,-0.5f,-0.6f,-0.3f,0.1f,0.2f,0.2f)
-  Effect.HIFI->floatArrayOf(0.3f,0.2f,0.1f,0f,0.1f,0.3f,0.5f,0.7f,0.8f,0.7f)
+  Effect.HIFI->floatArrayOf(0.1f,0.1f,0f,-0.3f,-0.2f,0.2f,0.5f,0.7f,0.7f,0.6f)
   Effect.LIVE->floatArrayOf(0.6f,0.5f,0.3f,0f,-0.2f,0.2f,0.5f,0.6f,0.6f,0.5f)
   Effect.BLACK_DIAMOND->floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)}
- val bypass get()=effect==Effect.NONE&&headphone==Headphone.NONE
+  if(!masterOn||effect==Effect.NONE)return base10
+  val bd10=floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)
+  return FloatArray(10){base10[it]+bd10[it]*0.55f}}
+ val bypass get()=effect==Effect.NONE&&headphone==Headphone.NONE&&!masterOn
 }
 
 /**
