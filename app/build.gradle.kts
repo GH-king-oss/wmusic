@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 386
         versionName = "0.3.86"
+        ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {

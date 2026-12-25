@@ -55,7 +55,7 @@ val LyricFont=FontFamily(Font(R.font.lyric,FontWeight.Black))
 // 原图标题为宋体粗体:横细竖粗、衬线尖锐;方正清刻本悦宋更接近但商用嵌入须方正授权,未嵌入
 val TitleFont=FontFamily(Font(R.font.title,FontWeight.Black))
 // 右倾斜:字顶向右倒。显式剪切不依赖合成斜体方向:skewX=-0.14 时底部左移、顶部相对右移(约8°),再右移补偿防裁切
-fun Modifier.rightLean()=drawWithContent{withTransform({skew(-0.14f,0f);translate(size.height*0.14f,0f)}){this@drawWithContent.drawContent()}}
+fun Modifier.rightLean()=drawWithContent{withTransform({transform(Matrix().apply{this[0,1]=-0.14f});translate(size.height*0.14f,0f)}){this@drawWithContent.drawContent()}}
 // 至臻母带开关小图标:标准对称三尖皇冠,三尖圆点+冠身+底线,替代♛符号
 @Composable fun CrownDiamondIcon(color:Color,modifier:Modifier=Modifier){
  Canvas(modifier){
