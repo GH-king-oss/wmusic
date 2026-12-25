@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -113,12 +115,21 @@ enum class Overlay{NONE,SEARCH,CHART,PLAYLISTS,SOURCES}
 
 class MainActivity:ComponentActivity(){
  override fun onCreate(b:Bundle?){super.onCreate(b)
+  // 沉浸式垫底:窗口铺满到物理底边,状态/导航栏透明;否则系统预留导航栏区,胶囊下方留一整块黑空间(真机反馈)
+  enableEdgeToEdge(statusBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+   navigationBarStyle=SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
   val prev=Thread.getDefaultUncaughtExceptionHandler()
   Thread.setDefaultUncaughtExceptionHandler{th,e->runCatching{java.io.File(filesDir,"crash.log").writeText(
    java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(java.util.Date())+"\n"+android.util.Log.getStackTraceString(e))};prev?.uncaughtException(th,e)}
-  Player.init(this)
-  if(Build.VERSION.SDK_INT>=33)runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)}
-  setContent{App()}}}
+  // 秒进:窗口底先刷深色(启动窗退出到首帧之间不再闪白),首帧直接出主页;
+  // Player.init(读存档+DNS预热+音源引擎预热)与通知权限延到首帧后,不堵冷启动
+  // (点歌路径playList/prefetch自带init,首帧后立刻点也不会缺初始化)
+  window.decorView.setBackgroundColor(0xFF050510.toInt())
+  setContent{App()}
+  android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+   runCatching{Player.init(this@MainActivity)}},300)
+  android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+   if(Build.VERSION.SDK_INT>=33)runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)}},1500)}}
 
 @Composable fun App(){
  val ctx=LocalContext.current
@@ -126,8 +137,11 @@ class MainActivity:ComponentActivity(){
  var overlay by remember{mutableStateOf(Overlay.NONE)}
  var toast by remember{mutableStateOf("")}
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
- Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).statusBarsPadding()){
-  Box(Modifier.weight(1f).fillMaxWidth()){Starfield()
+ // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
+ // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
+ Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).statusBarsPadding().imePadding()){
+  Starfield()
+  Box(Modifier.fillMaxSize()){
    when{
     overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
@@ -140,11 +154,12 @@ class MainActivity:ComponentActivity(){
     tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},showToast=::showToast)
    }
   }
-  if(Player.error.isNotEmpty()&&tab!=Tab.PLAY)Text(Player.error,color=Color(0xFFFF7A7A),fontSize=14.sp,modifier=Modifier.padding(horizontal=20.dp))
+  if(Player.error.isNotEmpty()&&tab!=Tab.PLAY)Text(Player.error,color=Color(0xFFFF7A7A),fontSize=14.sp,
+   modifier=Modifier.align(Alignment.BottomStart).padding(start=20.dp,end=20.dp,bottom=132.dp))
   val scope=rememberCoroutineScope()
   // 播放页面不显示底部导航,其他页保留
   if(!(overlay==Overlay.NONE&&tab==Tab.PLAY))
-  StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;tab=t
+  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;tab=t
    // 主页直接点播放=随机播放（没选分类、没在播时取热歌池随机）
    if(t==Tab.PLAY&&Player.current==null){Player.beginPending("随机播放");scope.launch{
     // 两榜并行竞速够30首即播,旧版串行两榜最坏等24秒
@@ -162,7 +177,7 @@ class MainActivity:ComponentActivity(){
      refill={pg++;val r=runCatching{MusicApi.search("热歌",pg+1)}.getOrDefault(emptyList())
       (r.ifEmpty{runCatching{MusicApi.chart(listOf("3778678","19723756","3779629","2884035")[pg%4],5000)}.getOrDefault(emptyList())}).shuffled()})}
     else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}}
- }
+ }}
 }
 
 @Composable fun NavGlyph(t:Tab,color:Color,filled:Boolean){
@@ -282,6 +297,8 @@ object NavSound{
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
  // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
+ // 40帧已抠透背景:暗紫雾/胶囊底按亮度键透(胶囊成玻璃半透),不挡后面画面;星尘/光轨亮饱和像素单独提Alpha+增亮恢复显示
+ // (抠透曾把特效一起抠没,真机/预览反馈),帧序只走特效强帧往返(跳过0/7弱帧),特效常显不消失。
  // 每态8帧原帧序列(选中图标弹起放大+光轨+星尘,取目标已弹起/上一已缩小的帧段,任意跳转不串态)循环播放;
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
  // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
@@ -293,20 +310,20 @@ object NavSound{
  LaunchedEffect(shown,burst){frame=0
   while(true){delay(140);frame=(frame+1)%8}}
  val frames=when(shown){
-  Tab.HOME->listOf(R.drawable.nav_home_0,R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,
-   R.drawable.nav_home_4,R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_7)
-  Tab.DOWNLOAD->listOf(R.drawable.nav_download_0,R.drawable.nav_download_1,R.drawable.nav_download_2,R.drawable.nav_download_3,
-   R.drawable.nav_download_4,R.drawable.nav_download_5,R.drawable.nav_download_6,R.drawable.nav_download_7)
-  Tab.PLAY->listOf(R.drawable.nav_play_0,R.drawable.nav_play_1,R.drawable.nav_play_2,R.drawable.nav_play_3,
-   R.drawable.nav_play_4,R.drawable.nav_play_5,R.drawable.nav_play_6,R.drawable.nav_play_7)
-  Tab.FAV->listOf(R.drawable.nav_fav_0,R.drawable.nav_fav_1,R.drawable.nav_fav_2,R.drawable.nav_fav_3,
-   R.drawable.nav_fav_4,R.drawable.nav_fav_5,R.drawable.nav_fav_6,R.drawable.nav_fav_7)
-  Tab.MINE->listOf(R.drawable.nav_mine_0,R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,
-   R.drawable.nav_mine_4,R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_7)}
+  Tab.HOME->listOf(R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,R.drawable.nav_home_4,
+   R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_5,R.drawable.nav_home_3)
+  Tab.DOWNLOAD->listOf(R.drawable.nav_download_1,R.drawable.nav_download_2,R.drawable.nav_download_3,R.drawable.nav_download_4,
+   R.drawable.nav_download_5,R.drawable.nav_download_6,R.drawable.nav_download_5,R.drawable.nav_download_3)
+  Tab.PLAY->listOf(R.drawable.nav_play_1,R.drawable.nav_play_2,R.drawable.nav_play_3,R.drawable.nav_play_4,
+   R.drawable.nav_play_5,R.drawable.nav_play_6,R.drawable.nav_play_5,R.drawable.nav_play_3)
+  Tab.FAV->listOf(R.drawable.nav_fav_1,R.drawable.nav_fav_2,R.drawable.nav_fav_3,R.drawable.nav_fav_4,
+   R.drawable.nav_fav_5,R.drawable.nav_fav_6,R.drawable.nav_fav_5,R.drawable.nav_fav_3)
+  Tab.MINE->listOf(R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,R.drawable.nav_mine_4,
+   R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_5,R.drawable.nav_mine_3)}
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
   scope.launch{delay(700);on(t);pending=null}}}
  // 不加navigationBarsPadding:窗口未沉浸时系统已留出导航栏,再加等于胶囊下多一块黑空间;贴窗口底边即靠近底部
- BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp)){
+ BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
   Box(Modifier.fillMaxWidth().height(barH-popH)){
@@ -577,7 +594,7 @@ fun prefetchCoverMemory(song:Song){
  LaunchedEffect(catTick){val r=withContext(Dispatchers.IO){runCatching{
   Brain.sortedCats(ctx,baseCats) to Brain.pinned(ctx)}.getOrNull()}
   if(r!=null){orderedCats=r.first;pinnedSet=r.second}}
- LazyColumn(Modifier.background(Color(0xFF030202))){
+ LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){ // 透明底:根背景星空透过导航玻璃显示;底部留白让末项能滚出导航上方
   // 主图百分百复制：定稿图 1000502532 整幅裁入（头图+搜索+听歌模式），透明点击区叠在原位置
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/802f)){
     Image(painterResource(R.drawable.home_top),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
@@ -585,10 +602,10 @@ fun prefetchCoverMemory(song:Song){
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    listOf(Triple("默认",0.028f,0.317f) to 0.017f,Triple("熟悉",0.357f,0.314f) to 0.022f,Triple("新鲜",0.683f,0.289f) to 0.015f).forEach{(t,padEnd)->val(m,fx,fw)=t // padEnd逐卡实测圆心:默认382/熟悉786/新鲜1175px
-     Box(Modifier.offset(x=W*fx,y=H*0.611f).size(W*fw,H*0.374f)
-      .clip(RoundedCornerShape(10.dp)) // 圆角按底图卡框实测约32px/1260宽
-      .then(if(mode==m&&m!="默认")Modifier.border(1.5.dp,Gold,RoundedCornerShape(10.dp)) else Modifier)
+    listOf(Triple("默认",0.0278f,0.3159f) to 0.0156f,Triple("熟悉",0.3571f,0.3040f) to 0.0121f,Triple("新鲜",0.6738f,0.3024f) to 0.0192f).forEach{(t,padEnd)->val(m,fx,fw)=t // padEnd逐卡实测圆心:默认382/熟悉786/新鲜1175px
+     Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*fw,H*0.3903f)
+      .clip(RoundedCornerShape(11.dp)) // 圆角按底图卡框实测约35px/1260宽,选框与卡框同偏移同尺寸完全对齐(0.3.147)
+      .then(if(mode==m&&m!="默认")Modifier.border(1.5.dp,Gold,RoundedCornerShape(11.dp)) else Modifier)
       .clickable{playMode(m)}){ // 点模式立即出歌随机一直播(汽水式);模式已持久化,回主页点分类=模式+分类
       // 定稿图默认卡自带金框/「当前」/小勾,熟悉/新鲜自带空心圆:状态与底图一致时不叠加,避免双勾错位变粗大
       if(mode==m){
@@ -598,16 +615,16 @@ fun prefetchCoverMemory(song:Song){
          modifier=Modifier.align(Alignment.TopStart).padding(start=7.dp,top=6.dp)
           .background(Brush.horizontalGradient(listOf(Color(0xFFFFE9B0),Color(0xFFF3D488))),RoundedCornerShape(50))
           .padding(horizontal=6.dp,vertical=1.5.dp))
-        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.023f),
+        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.0256f),
          bw=W*0.050f,bh=H*0.066f,cream=true)}
       }else{
        Box(Modifier.fillMaxSize().background(Color.Black.copy(.30f)))
        if(m=="默认"){ // 盖住底图自带「当前」与奶油盘:补丁取卡面同色渐变且只比原圆大一圈,再放同径空心环
         Box(Modifier.align(Alignment.TopStart).padding(start=5.dp,top=4.dp).size(width=32.dp,height=16.dp)
          .background(Brush.horizontalGradient(listOf(Color(0xFF9A7434),Color(0xFF8A6528))),RoundedCornerShape(50)))
-        Box(Modifier.align(Alignment.TopEnd).padding(end=W*0.015f,top=H*0.020f).size(W*0.054f,H*0.072f)
+        Box(Modifier.align(Alignment.TopEnd).padding(end=W*0.0137f,top=H*0.0224f).size(W*0.054f,H*0.072f)
          .background(Brush.radialGradient(listOf(Color(0xFFA67E3A),Color(0xFF8A6528))),CircleShape))
-        SelectBadge(false,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.023f),
+        SelectBadge(false,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.0256f),
          bw=W*0.050f,bh=H*0.066f,cream=true)}
        // 熟悉/新鲜未选:底图空心圆即定稿样式,不叠加
       }}}}}
@@ -747,7 +764,7 @@ fun prefetchCoverMemory(song:Song){
    Text("时长",color=Color.Gray,fontSize=12.sp,modifier=Modifier.width(44.dp),textAlign=TextAlign.End)
    if(songs.isNotEmpty())Text("  共${songs.size}首",color=Gold,fontSize=12.sp)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
-  LazyColumn{itemsIndexed(songs){i,s->
+  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){itemsIndexed(songs){i,s->
    Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,songs,i);goPlay()}
     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.width(40.dp),horizontalAlignment=Alignment.CenterHorizontally){
@@ -836,7 +853,7 @@ fun prefetchCoverMemory(song:Song){
    Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}
    results.forEachIndexed{i,s->SongRow(s){Player.playList(ctx,results,i);goPlay()}}
   }
-  Spacer(Modifier.height(24.dp))
+  Spacer(Modifier.height(152.dp)) // 末项可滚出浮动导航上方
  }}
 }
 @Composable fun FlowRowChips(items:List<String>,onClick:(String)->Unit){
@@ -913,7 +930,7 @@ fun prefetchCoverMemory(song:Song){
    OutlinedButton(onClick={batch=false}){Text("取消")}}
   Spacer(Modifier.height(8.dp))
   if(shown.isEmpty())Text("暂无歌曲",color=Color.Gray,fontSize=18.sp,modifier=Modifier.padding(24.dp))
-  LazyColumn{items(shown){s->SongRow(s,trailing={
+  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(shown){s->SongRow(s,trailing={
     Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
      songs=songs.filter{it.key!=s.key}
      if(isDownload){Store.downloadFile(ctx,s).delete();val u=Store.downloadUri(ctx,s);if(u.isNotEmpty())runCatching{android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,Uri.parse(u))};Store.clearDownloadUri(ctx,s);Store.setDownloads(ctx,songs)}else Store.setFav(ctx,songs)
@@ -934,7 +951,7 @@ fun prefetchCoverMemory(song:Song){
     Text("‹",color=Cyan,fontSize=34.sp,modifier=Modifier.clickable{openIdx=-1}.padding(horizontal=16.dp))
     Title(pl.name,"${pl.songs.size} 首")}
    if(pl.songs.isEmpty())Text("歌单是空的，播放页点＋加入",color=Color.Gray,modifier=Modifier.padding(24.dp))
-   LazyColumn{items(pl.songs){s->SongRow(s,trailing={
+   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(pl.songs){s->SongRow(s,trailing={
      Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
       pl.songs.removeAll{it.key==s.key};Store.setPlaylists(ctx,lists);lists=Store.playlists(ctx)}.padding(start=10.dp))}){
     Player.playList(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
@@ -956,7 +973,7 @@ fun prefetchCoverMemory(song:Song){
    .border(1.dp,Pink.copy(.6f),RoundedCornerShape(20.dp)).clickable{showNew=true}){
    Image(painterResource(R.drawable.playlist_new),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
   Spacer(Modifier.height(10.dp))
-  LazyColumn{itemsIndexed(lists){i,pl->
+  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){itemsIndexed(lists){i,pl->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).clickable{openIdx=i}.padding(18.dp),
     verticalAlignment=Alignment.CenterVertically){
     Text("♪",color=Cyan,fontSize=30.sp);Spacer(Modifier.width(14.dp))
@@ -1008,7 +1025,7 @@ fun prefetchCoverMemory(song:Song){
      testResults=testResults+(src.file to r);testing=testing-src.file}
     showToast("音源测试完成") }}){Text("全部测试")}}
   if(busy)Text("导入中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp))
-  LazyColumn{items(sources){s->
+  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(sources){s->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp),
     verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){Text(s.name,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
@@ -1031,7 +1048,7 @@ fun prefetchCoverMemory(song:Song){
 @Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,showToast:(String)->Unit){
  val ctx=LocalContext.current
  var quality by remember{mutableStateOf(Store.getStr(ctx,"quality","320k"))}
- LazyColumn{
+ LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){
   item{
    Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
@@ -1133,8 +1150,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.137"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.137\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.147"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.147\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1327,12 +1344,12 @@ fun parseLyric(raw:String):List<LyricLine>{
    if(song!=null&&song.album.isNotEmpty())Text("  |  ${song.album} · 专辑",color=Color(0xFFD8E6F2),
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
   // 胶囊行:生成素材空框(青Hi-Res/粉音效)+动态文字;右侧时长动态
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.198f,H*0.026f),contentAlignment=Alignment.Center){
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.174f,H*0.026f),contentAlignment=Alignment.Center){
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
-    color=Color(0xFFBFEFFF),fontSize=(W.value*0.034f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
-    maxLines=1,modifier=Modifier.offset(x=-W*0.014f))}
-  Box(Modifier.offset(x=W*0.303f,y=H*0.209f).size(W*0.251f,H*0.026f),contentAlignment=Alignment.Center){
+    color=Color(0xFFBFEFFF),fontSize=(W.value*if(song!=null&&song.qualities.contains("flac"))0.036f else 0.030f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
+    maxLines=1,modifier=Modifier.offset(x=-W*0.012f))}
+  Box(Modifier.offset(x=W*0.279f,y=H*0.209f).size(W*0.251f,H*0.026f),contentAlignment=Alignment.Center){
    Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(Player.effect.label+if(Player.masterOn)" +至臻" else "",color=Color(0xFFFFC7F2),fontSize=(W.value*0.033f).sp,
     fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.018f))}
