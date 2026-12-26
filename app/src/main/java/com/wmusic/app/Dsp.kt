@@ -30,7 +30,7 @@ object DspState{
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
-   Effect.BASS->floatArrayOf(4.6f,1.2f,0.6f,1.2f,1.6f) // 0.3.214酒吧档:收230泄漏,中高音优质调校(910/3.6k/14k补临场空气),低频靠分频超低路
+   Effect.BASS->floatArrayOf(6.0f,1.8f,0.6f,1.2f,1.6f) // 0.3.226改回之前重版:60Hz+1.4/230+0.6加重,中高910/3.6k/14k保留0.3.214优质调校
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
@@ -45,7 +45,7 @@ object DspState{
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
   Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0f,0.24f,0.64f,0.02f,0.65f,0.06f,0.04f,1.0f,0f,0f,0.18f,0.48f,0.16f,0.6f,0.05f,0.35f,2.9f,-0.8f,-0.4f) // 0.3.214:makeup0.45->0.64补中频响度,bassAdd0.15->0收120-160泄漏,subGain2.15->2.9保60Hz下+10~12相对中频心脏冲击,净空放宽保中频
+  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0.10f,0.24f,0.64f,0.02f,0.65f,0.06f,0.04f,1.0f,0f,0f,0.18f,0.48f,0.16f,0.6f,0.05f,0.35f,3.6f,-0.8f,-0.4f) // 0.3.226重版:subGain2.9->3.6超低再+1.9dB心脏冲击,bassAdd0->0.10回补鼓点厚度,makeup0.64中高保留,限幅天花板收紧防爆音
   Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
   Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
   Effect.BLACK_DIAMOND->floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
@@ -598,7 +598,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    // 前瞻联动限幅:增益按未来峰值平滑(攻0.5ms/放80ms),输出延迟96采样,无瞬态硬压泵感
    for(i in 0..6){tpHistL[i]=tpHistL[i+1];tpHistR[i]=tpHistR[i+1]};tpHistL[7]=outL;tpHistR[7]=outR
    val pk=max(max(abs(outL),abs(outR)),max(sincPeak(tpHistL),sincPeak(tpHistR))) // 4x采样间真峰值估计
-   val target=min(1f,(0.80f+0.10f*clubMix)/max(pk,1e-6f)) // 酒吧档限幅天花板0.90
+   val target=min(1f,(0.80f+0.08f*clubMix)/max(pk,1e-6f)) // 0.3.226酒吧档限幅天花板0.88防爆音(软削封顶0.90兜底)
    val coef=if(target<limGain)0.044f else 0.00028f;limGain+=coef*(target-limGain)
    val dl=laBuf[laPos*2];val dr=laBuf[laPos*2+1];laBuf[laPos*2]=outL;laBuf[laPos*2+1]=outR;laPos=(laPos+1)%96
    outL=softClip(dl*limGain,clubMix);outR=softClip(dr*limGain,clubMix)

@@ -1160,8 +1160,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.225"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.225\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.226"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.226\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1427,7 +1427,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  // 0.3.225量像素:外框同高同顶(截图青372-422/粉373-422),显大在粉字高33>Hi-Res30+图标大,内部收10%
+  // 0.3.226量像素:外框同高同顶(截图青372-422/粉373-422),显大在粉字高33>Hi-Res30+图标大,内部收10%
   // 0.3.223胶囊与Hi-Res一样大:同高0.0586W同顶边,字重/图标/描边/非文字区按Hi-Res比例收,消除显大
   // 0.3.221音效徽章胶囊形状修正(用户2026-12-26反馈胶囊变形):
   // 标准圆角长条=两端严格半圆(半径恒=本体高/2,不随宽度变化)+中间直段;
@@ -1467,7 +1467,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      Modifier.size(W*0.0306f,W*0.0236f),contentScale=ContentScale.Fit)
     Spacer(Modifier.width(W*0.0094f))
     Text(fxLabel,color=Color(0xFFEDE6F2), // 0.3.223白字降亮按用户图,字迹高清不刺眼
-     fontSize=(W.value*0.0255f).sp, // 0.3.225中文全高字形按Hi-Res拉丁字高收至同视觉高,所有音效名统一,不靠缩小字体塞
+     fontSize=(W.value*0.0255f).sp, // 0.3.226中文全高字形按Hi-Res拉丁字高收至同视觉高,所有音效名统一,不靠缩小字体塞
      fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,
      style=TextStyle(shadow=Shadow(Color(0xFFFF2BD6).copy(alpha=0.35f),Offset.Zero,3f)))
     Spacer(Modifier.width(W*0.0094f))
