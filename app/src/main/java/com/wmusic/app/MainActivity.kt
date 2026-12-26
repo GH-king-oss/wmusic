@@ -1160,8 +1160,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.229"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.229\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.230"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.230\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1464,7 +1464,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Row(Modifier.fillMaxSize().padding(start=W*0.0117f,end=W*0.0129f),
     verticalAlignment=Alignment.CenterVertically){
     Image(painterResource(R.drawable.badge_diamond),null,
-     Modifier.size(W*0.0306f,W*0.0236f),contentScale=ContentScale.Fit) // 0.3.229钻石恢复上一版大小
+     Modifier.size(W*0.0306f,W*0.0236f),contentScale=ContentScale.Fit) // 0.3.230钻石恢复上一版大小
     Spacer(Modifier.width(W*0.0094f))
     Text(fxLabel,color=Color(0xFFEDE6F2), // 0.3.223白字降亮按用户图,字迹高清不刺眼
      fontSize=(W.value*0.028f).sp, // 0.3.227粉字加大与Hi-Res英文同字号0.028W,胶囊同高0.0586W同顶,宽随文字自动收缩
@@ -1472,7 +1472,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      style=TextStyle(shadow=Shadow(Color(0xFFFF2BD6).copy(alpha=0.35f),Offset.Zero,3f)))
     Spacer(Modifier.width(W*0.0094f))
     Image(painterResource(R.drawable.badge_note),null,
-     Modifier.size(W*0.032f,W*0.038f),contentScale=ContentScale.Fit)}} // 0.3.229音符变大
+     Modifier.size(W*0.032f,W*0.038f),contentScale=ContentScale.Fit)}} // 0.3.230音符变大
   Text(if(song!=null&&song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),
    fontSize=(W.value*0.034f).sp,fontFamily=LyricFont,textAlign=TextAlign.End,
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
