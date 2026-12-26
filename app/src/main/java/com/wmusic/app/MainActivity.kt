@@ -1160,8 +1160,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.226"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.226\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.227"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.227\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1439,7 +1439,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   // (非文字区0.106W=左垫+钻石+双间隙+音符+右垫,按参考图比例)
   val fxMeasurer=rememberTextMeasurer();val fxDensity=LocalDensity.current
   val fxTextW=remember(fxLabel,W){with(fxDensity){fxMeasurer.measure(fxLabel,
-   TextStyle(fontFamily=LyricFont,fontSize=(W.value*0.0255f).sp,fontWeight=FontWeight.Bold),
+   TextStyle(fontFamily=LyricFont,fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold),
    maxLines=1).size.width.toDp()}}
   // 宽=文字实测+固定非文字区,只长直段;上限到时长区左界(0.310+0.448=0.758W)防挤压文字
   val fxCapsuleW=(fxTextW+W*0.086f).coerceIn(W*0.0586f*2.2f,W*0.448f)
@@ -1467,7 +1467,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      Modifier.size(W*0.0306f,W*0.0236f),contentScale=ContentScale.Fit)
     Spacer(Modifier.width(W*0.0094f))
     Text(fxLabel,color=Color(0xFFEDE6F2), // 0.3.223白字降亮按用户图,字迹高清不刺眼
-     fontSize=(W.value*0.0255f).sp, // 0.3.226中文全高字形按Hi-Res拉丁字高收至同视觉高,所有音效名统一,不靠缩小字体塞
+     fontSize=(W.value*0.028f).sp, // 0.3.227粉字加大与Hi-Res英文同字号0.028W,胶囊同高0.0586W同顶,宽随文字自动收缩
      fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,
      style=TextStyle(shadow=Shadow(Color(0xFFFF2BD6).copy(alpha=0.35f),Offset.Zero,3f)))
     Spacer(Modifier.width(W*0.0094f))
