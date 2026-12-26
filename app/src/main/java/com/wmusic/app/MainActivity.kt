@@ -874,6 +874,7 @@ fun prefetchCoverMemory(song:Song){
 @Composable fun LibraryPage(isDownload:Boolean,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
  var songs by remember{mutableStateOf<List<Song>>(if(isDownload)Store.downloads(ctx) else Store.fav(ctx))}
+ if(isDownload)LaunchedEffect(Unit){songs=withContext(Dispatchers.IO){Store.scanDownloads(ctx)}}
  var query by remember{mutableStateOf("")}
  var batch by remember{mutableStateOf(false)}
  val shown=songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}
@@ -935,14 +936,14 @@ fun prefetchCoverMemory(song:Song){
    colors=TextFieldDefaults.colors(focusedContainerColor=Card,unfocusedContainerColor=Card,focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
   if(batch&&isDownload)Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-   Button(onClick={songs.forEach{Store.downloadFile(ctx,it).delete();val u=Store.downloadUri(ctx,it);if(u.isNotEmpty())runCatching{android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,Uri.parse(u))};Store.clearDownloadUri(ctx,it)};songs=emptyList();Store.setDownloads(ctx,emptyList());batch=false;showToast("已批量删除")}){Text("批量删除全部")}
+   Button(onClick={songs.forEach{Store.deleteDownload(ctx,it)};songs=emptyList();Store.setDownloads(ctx,emptyList());batch=false;showToast("已批量删除")}){Text("批量删除全部")}
    OutlinedButton(onClick={batch=false}){Text("取消")}}
   Spacer(Modifier.height(8.dp))
   if(shown.isEmpty())Text("暂无歌曲",color=Color.Gray,fontSize=18.sp,modifier=Modifier.padding(24.dp))
   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(shown){s->SongRow(s,trailing={
     Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
      songs=songs.filter{it.key!=s.key}
-     if(isDownload){Store.downloadFile(ctx,s).delete();val u=Store.downloadUri(ctx,s);if(u.isNotEmpty())runCatching{android.provider.DocumentsContract.deleteDocument(ctx.contentResolver,Uri.parse(u))};Store.clearDownloadUri(ctx,s);Store.setDownloads(ctx,songs)}else Store.setFav(ctx,songs)
+     if(isDownload){Store.deleteDownload(ctx,s);Store.setDownloads(ctx,songs)}else Store.setFav(ctx,songs)
      showToast("已移除")}.padding(start=10.dp))}){
    Player.playList(ctx,shown,shown.indexOf(s));goPlay()}}}
  }
@@ -1089,12 +1090,16 @@ fun prefetchCoverMemory(song:Song){
     Box(Modifier.background(if(sel)Brush.linearGradient(listOf(Pink,Cyan)) else Brush.linearGradient(listOf(Color(0xFF241A4D),Color(0xFF241A4D))),RoundedCornerShape(18.dp))
      .clickable{quality=q;Store.putStr(ctx,"quality",q);showToast("音质 $q")}.padding(horizontal=18.dp,vertical=9.dp)){
      Text(q,color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}}}}}
-  item{var dlDir by remember{mutableStateOf(Store.downloadDirUri(ctx))}
+  item{var dlDir by remember{mutableStateOf(Store.downloadDirLabel(ctx))}
+   val dlScope=rememberCoroutineScope()
    val dirPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri:Uri?->
-    if(uri!=null){runCatching{ctx.contentResolver.takePersistableUriPermission(uri,
-     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)}
-     Store.setDownloadDirUri(ctx,uri.toString());dlDir=uri.toString();showToast("下载目录已设置")}}
-   MineRow("下载设置",if(dlDir.isEmpty())"默认手机主目录 Wmusic 文件夹 · 点选改目录" else "本地磁盘目录："+Uri.decode(dlDir).substringAfterLast(':')){dirPicker.launch(null)}}
+    if(uri==null)showToast("未选择文件夹")
+    else if(!Store.saveDownloadDir(ctx,uri))showToast("授权失败，请重新选择文件夹")
+    else dlScope.launch{val r=withContext(Dispatchers.IO){runCatching{Store.ensureDownloadDir(ctx)}}
+     dlDir=Store.downloadDirLabel(ctx)
+     showToast(r.fold({"已授权，Wmusic 文件夹已建好，下载都放那里"},{"无法创建 Wmusic 文件夹，请换一个文件夹重试"}))}}
+   MineRow("下载设置",dlDir){showToast("请选择手机首目录，App 会自动建 Wmusic 文件夹")
+    dirPicker.launch(Store.downloadDirInitialUri())}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{var brainBusy by remember{mutableStateOf(false)}
    var brainInfo by remember{mutableStateOf("")}
@@ -1160,8 +1165,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.233"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.233\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.235"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.235\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1369,6 +1374,19 @@ fun parseLyric(raw:String):List<LyricLine>{
   (ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
    .getString("playFx","aurora")?:"aurora").let{if(it=="particle")"aurora" else it})}
  var showQueue by remember{mutableStateOf(false)}
+ var showDlGuide by remember{mutableStateOf(false)}
+ val dlScope=rememberCoroutineScope()
+ val dlDirPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri:Uri?->
+  if(uri==null)showToast("未选择文件夹，下载已取消")
+  else if(!Store.saveDownloadDir(ctx,uri))showToast("授权失败，请重新选择文件夹")
+  else dlScope.launch{val r=withContext(Dispatchers.IO){runCatching{Store.ensureDownloadDir(ctx)}}
+   if(r.isSuccess){showToast("Wmusic 文件夹已建好，开始下载");Player.downloadCurrent(ctx){showToast(it)}}
+   else showToast("无法在所选文件夹里创建 Wmusic，请换一个文件夹重试")}}
+ if(showDlGuide)AlertDialog(onDismissRequest={showDlGuide=false},
+  title={Text("选择下载文件夹")},
+  text={Text("请选择手机首目录，点“使用此文件夹”授权，App 会自动在里面创建 Wmusic 文件夹，以后下载都放那里，只需授权这一次。\n若首目录不能选，就选一个能选的文件夹，App 同样会在里面自动建 Wmusic。")},
+  confirmButton={TextButton(onClick={showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri())}){Text("去选择")}},
+  dismissButton={TextButton(onClick={showDlGuide=false}){Text("取消")}})
  var showAdd by remember{mutableStateOf(false)}
  var drag by remember{mutableFloatStateOf(0f)}
  var dragSwitched by remember{mutableStateOf(false)}
@@ -1620,7 +1638,9 @@ fun parseLyric(raw:String):List<LyricLine>{
   Box(Modifier.offset(x=W*0.155f,y=H*0.905f).size(W*0.115f,H*0.075f)
    .clickable{showToast(Player.cycleMode().label)})
   Box(Modifier.offset(x=W*0.280f,y=H*0.905f).size(W*0.115f,H*0.075f)
-   .clickable{if(song!=null)Player.downloadCurrent(ctx){showToast(it)}})
+   .clickable{when{song==null->showToast("先选一首歌")
+     Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
+     else->showDlGuide=true}})
   Box(Modifier.offset(x=W*0.435f,y=H*0.900f).size(W*0.13f,H*0.085f)
    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
   Box(Modifier.offset(x=W*0.620f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{

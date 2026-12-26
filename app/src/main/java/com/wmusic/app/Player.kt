@@ -232,7 +232,9 @@ object Player{
     if(mem!=null){Stage.log(c,"mem hit ${mem.size}")
      if(gen==playGen.get())withContext(Dispatchers.Main){if(gen==playGen.get())startMedia("mem://${song.key}",song,gen)}
      Store.addHeard(c,song);Brain.onPlay(c,song);prefetchNext(gen);return@launch}
-    val local=Store.downloadFile(c,song);val localUri=Store.downloadUri(c,song)
+    val local=Store.downloadFile(c,song);val rawLocalUri=Store.downloadUri(c,song)
+    val localUri=if(rawLocalUri.isNotEmpty()&&Store.canReadDownload(c,rawLocalUri))rawLocalUri
+     else{if(rawLocalUri.isNotEmpty())Store.clearDownloadUri(c,song);""}
     val url=if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
      else cachedUrl(song.key)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"),fast=true,token=token).also{putUrl(song.key,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
     Stage.log(c,"resolved gen=$gen")
@@ -479,37 +481,42 @@ object Player{
    loud?.setTargetGain(when(effect){Effect.HIFI->200;Effect.PANORAMA_51->300;Effect.BASS->0;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
-  val song=current?:return;scope.launch{
-   try{var url=cachedUrl(song.key)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{putUrl(song.key,it)}
+  val song=current?:return
+  // 下载只落SAF授权目录里的Wmusic(用户定版):未授权不直写主目录/不走MediaStore,由界面先弹选择器
+  if(!Store.hasDownloadDir(c)){onDone("请先选择下载文件夹：选手机首目录，App 会自动建 Wmusic");return}
+  scope.launch{
+   try{val dir=Store.ensureDownloadDir(c) // 先确保Wmusic存在,建不了立刻中文报错,不白下载
+    var url=cachedUrl(song.key)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{putUrl(song.key,it)}
     val bytes=try{Net.bytesMulti(url,max=100*1024*1024)}catch(e:Throwable){invalidateUrl(song.key)
-     url=LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"));putUrl(song.key,url);Net.bytesMulti(url,max=100*1024*1024)};val tree=Store.downloadDirUri(c)
-    if(tree.isNotEmpty()){
-     val treeUri=Uri.parse(tree);val docId=DocumentsContract.getTreeDocumentId(treeUri)
-     val parent=DocumentsContract.buildDocumentUriUsingTree(treeUri,docId)
-     val name=(song.name+" - "+song.singer).replace(Regex("[\\\\/:*?\"<>|]"),"_")+".audio"
-     val doc=DocumentsContract.createDocument(c.contentResolver,parent,"audio/*",name)?:error("无法在所选目录创建文件")
-     c.contentResolver.openOutputStream(doc)?.use{it.write(bytes)}?:error("无法写入所选目录")
-     Store.setDownloadUri(c,song,doc.toString())
-    }else{
-     // 默认下载到手机主目录 Wmusic 文件夹；系统不允许直写时走 MediaStore 同名目录，uri 存档供播放/删除
-     val name=(song.name+" - "+song.singer).replace(Regex("[\\\\/:*?\"<>|]"),"_")+".audio"
-     val root=File(android.os.Environment.getExternalStorageDirectory(),"Wmusic")
-     val wroteRoot=runCatching{root.mkdirs();val f=File(root,name);val tmp=File(root,name+".part")
-      tmp.writeBytes(bytes);if(f.exists())f.delete()
-      if(!tmp.renameTo(f)){tmp.copyTo(f,overwrite=true);tmp.delete()}
-      require(f.length()==bytes.size.toLong());Store.setDownloadUri(c,song,Uri.fromFile(f).toString());true}.getOrDefault(false)
-     if(!wroteRoot){
-      val cv=android.content.ContentValues().apply{
-       put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,name)
-       put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"audio/*")
-       if(android.os.Build.VERSION.SDK_INT>=29)put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,"Wmusic")}
-      val uri=(if(android.os.Build.VERSION.SDK_INT>=29)c.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv) else null)
-       ?:error("无法创建主目录 Wmusic 文件夹，请在下载设置里选目录")
-      c.contentResolver.openOutputStream(uri)?.use{it.write(bytes)}?:error("无法写入 Wmusic 文件夹")
-      Store.setDownloadUri(c,song,uri.toString())}}
+     url=LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"));putUrl(song.key,url);Net.bytesMulti(url,max=100*1024*1024)}
+    val tree=Uri.parse(Store.downloadDirUri(c))
+    // 真实格式命名:文件头魔数优先,其次URL/Content-Type;识别不了不落.audio假扩展名
+    val ext=Store.detectAudioExt(bytes.copyOf(minOf(16,bytes.size)),url,Net.lastContentType)
+     ?:error("无法识别这首歌的音频格式，下载已取消")
+    val name=Store.downloadFileName(song,ext)
+    // 同歌已存在(旧.audio或其它扩展名)就改名到真实格式后截断重写,不生成"(1)"副本
+    val exist=Store.childDocs(c,tree,DocumentsContract.getDocumentId(dir))
+     .firstOrNull{it.third!=DocumentsContract.Document.MIME_TYPE_DIR&&
+      it.second.substringBeforeLast('.')==Store.downloadBaseName(song)}
+    val doc=when{
+     exist==null->DocumentsContract.createDocument(c.contentResolver,dir,Store.audioMime(ext),name)
+      ?:error("无法在 Wmusic 文件夹里创建文件，请重新授权下载文件夹")
+     exist.second==name->DocumentsContract.buildDocumentUriUsingTree(tree,exist.first)
+     else->{val oldUri=DocumentsContract.buildDocumentUriUsingTree(tree,exist.first)
+      runCatching{DocumentsContract.renameDocument(c.contentResolver,oldUri,name)}.getOrNull()
+       ?:run{runCatching{DocumentsContract.deleteDocument(c.contentResolver,oldUri)}
+        DocumentsContract.createDocument(c.contentResolver,dir,Store.audioMime(ext),name)
+         ?:error("无法在 Wmusic 文件夹里创建文件，请重新授权下载文件夹")}}}
+    c.contentResolver.openOutputStream(doc,"wt")?.use{it.write(bytes)}
+     ?:error("无法写入 Wmusic 文件夹，请重新授权下载文件夹")
+    Store.setDownloadUri(c,song,doc.toString())
     val l=Store.downloads(c);l.removeAll{it.key==song.key};l.add(0,song);Store.setDownloads(c,l)
-    withContext(Dispatchers.Main){onDone("已下载 ${song.name}")}}
-   catch(e:Throwable){withContext(Dispatchers.Main){onDone("下载失败：${e.message}")}}}}
+    withContext(Dispatchers.Main){onDone("已下载到 Wmusic：${song.name}")}}
+   catch(e:Throwable){Stage.log(c,"download fail ${(e.message?:"").take(300)}")
+    withContext(Dispatchers.Main){onDone(when{
+     e is SecurityException->"下载文件夹授权已失效，请重新选择首目录授权"
+     (e.message?:"").any{it in '\u4e00'..'\u9fff'}->"下载失败：${e.message}"
+     else->"下载失败，请检查网络后重试"})}}}}
 }
 
 class PlaybackService:Service(){

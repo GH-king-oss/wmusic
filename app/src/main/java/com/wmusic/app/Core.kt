@@ -1,5 +1,8 @@
 package com.wmusic.app
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -69,6 +72,7 @@ object Net{
   return ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
    while(sb.length<=4_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,4_000_001-sb.length))};sb.toString()}?:""
  }
+ @Volatile var lastContentType:String=""
  fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null,timeoutMs:Int=12000,readTimeoutMs:Int=30000):ByteArray{
   val c=URL(url).openConnection() as HttpURLConnection
   try{
@@ -76,7 +80,7 @@ object Net{
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   if(range!=null)c.setRequestProperty("Range",range)
   headers.forEach{(k,v)->c.setRequestProperty(k,v)}
-  val code=c.responseCode;require(code in 200..299){"HTTP $code"}
+  val code=c.responseCode;lastContentType=c.contentType?:"";require(code in 200..299){"HTTP $code"}
   if(range==null&&c.contentLengthLong>max)throw IllegalStateException("文件过大（超过${max/1024/1024}MB）")
   val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
   c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break
@@ -93,7 +97,7 @@ object Net{
    val c=URL(url).openConnection() as HttpURLConnection
    try{c.connectTimeout=4000;c.readTimeout=4000;c.instanceFollowRedirects=true
     c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-    c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
+    c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode;lastContentType=c.contentType?:""
     val cr=c.getHeaderField("Content-Range")?:""
     runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()}
     if(code!=206)0L else cr.substringAfterLast('/').toLongOrNull()?:0L
@@ -489,4 +493,114 @@ object Store{
  fun downloadUri(c:Context,s:Song)=getStr(c,"dl_uri_"+s.key)
  fun setDownloadUri(c:Context,s:Song,v:String)=putStrSync(c,"dl_uri_"+s.key,v)
  fun clearDownloadUri(c:Context,s:Song){prefs(c).edit().remove("dl_uri_"+s.key).apply()}
+ // ---- 下载目录:SAF文件夹授权(用户定版,不走MediaStore/不直写主目录) ----
+ // 选择器初始定位手机首目录(primary:),用户授权首目录(或任一父目录)后App自动在里面建/复用Wmusic子文件夹;
+ // 选的正好是Wmusic就直接用它,不套娃。授权持久化,重启/升级后仍有效。
+ fun downloadDirInitialUri():Uri=DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents","primary:")
+ fun hasDownloadDir(c:Context):Boolean{val v=downloadDirUri(c);if(v.isEmpty())return false
+  val u=runCatching{Uri.parse(v)}.getOrNull()?:return false
+  return c.contentResolver.persistedUriPermissions.any{it.uri==u&&it.isReadPermission&&it.isWritePermission}}
+ fun saveDownloadDir(c:Context,uri:Uri):Boolean{
+  val flags=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+  if(!runCatching{c.contentResolver.takePersistableUriPermission(uri,flags);true}.getOrDefault(false))return false
+  val old=downloadDirUri(c)
+  if(old.isNotEmpty()&&old!=uri.toString())runCatching{c.contentResolver.releasePersistableUriPermission(Uri.parse(old),flags)}
+  setDownloadDirUri(c,uri.toString());prefs(c).edit().remove("dl_dir_target").apply();return true}
+ fun downloadDirLabel(c:Context):String{
+  if(!hasDownloadDir(c))return "未授权 · 点选首目录，自动建 Wmusic 文件夹"
+  val path=Uri.decode(downloadDirUri(c)).substringAfterLast(':').trim('/')
+  return "下载到："+(if(path.isEmpty())"首目录/Wmusic" else if(path.endsWith("Wmusic",true))path else "$path/Wmusic")}
+ private fun docName(c:Context,uri:Uri):String=runCatching{
+  c.contentResolver.query(uri,arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use{cur->
+   if(cur.moveToFirst())cur.getString(0)?:"" else ""}?:""}.getOrDefault("")
+ // 子项列表:(documentId,显示名,mime)
+ fun childDocs(c:Context,tree:Uri,parentId:String):List<Triple<String,String,String>>{
+  val out=mutableListOf<Triple<String,String,String>>()
+  runCatching{c.contentResolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree,parentId),
+   arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE),
+   null,null,null)?.use{cur->while(cur.moveToNext())out+=Triple(cur.getString(0)?:"",cur.getString(1)?:"",cur.getString(2)?:"")}}
+  return out}
+ // 确保Wmusic文件夹存在,返回可直接建文件的目录document uri;未授权抛SecurityException,建不了抛中文原因
+ fun ensureDownloadDir(c:Context):Uri{
+  if(!hasDownloadDir(c))throw SecurityException("未授权下载文件夹")
+  val tree=Uri.parse(downloadDirUri(c));val rootId=DocumentsContract.getTreeDocumentId(tree)
+  val root=DocumentsContract.buildDocumentUriUsingTree(tree,rootId)
+  if(docName(c,root).equals("Wmusic",true))return root
+  val cached=getStr(c,"dl_dir_target")
+  if(cached.isNotEmpty()){val u=DocumentsContract.buildDocumentUriUsingTree(tree,cached)
+   if(docName(c,u).equals("Wmusic",true))return u}
+  childDocs(c,tree,rootId).firstOrNull{it.second.equals("Wmusic",true)&&it.third==DocumentsContract.Document.MIME_TYPE_DIR}
+   ?.let{putStrSync(c,"dl_dir_target",it.first);return DocumentsContract.buildDocumentUriUsingTree(tree,it.first)}
+  val created=DocumentsContract.createDocument(c.contentResolver,root,DocumentsContract.Document.MIME_TYPE_DIR,"Wmusic")
+   ?:throw IllegalStateException("无法在所选文件夹里创建 Wmusic，请换一个文件夹重试")
+  if(!docName(c,created).equals("Wmusic",true))
+   throw IllegalStateException("所选文件夹里已有同名文件，无法创建 Wmusic 文件夹")
+  putStrSync(c,"dl_dir_target",DocumentsContract.getDocumentId(created));return created}
+ fun downloadBaseName(s:Song)=(s.name+" - "+s.singer).replace(Regex("[\\/:*?\"<>|]"),"_")
+ fun downloadFileName(s:Song,ext:String)=downloadBaseName(s)+"."+ext
+ fun audioMime(ext:String)=when(ext){"mp3"->"audio/mpeg";"flac"->"audio/flac";"m4a"->"audio/mp4"
+  "ogg"->"audio/ogg";"wav"->"audio/wav";"aac"->"audio/aac";"ape"->"audio/ape";"wma"->"audio/x-ms-wma";else->"audio/*"}
+ fun detectAudioExt(head:ByteArray,url:String="",contentType:String=""):String?{
+  fun at(i:Int,t:String)=head.size>=i+t.length&&String(head,i,t.length,Charsets.US_ASCII)==t
+  val magic=when{
+   at(0,"fLaC")->"flac"
+   at(0,"OggS")->"ogg"
+   at(0,"RIFF")&&at(8,"WAVE")->"wav"
+   at(4,"ftyp")->"m4a" // mp4/m4a容器,音频下载统一.m4a
+   at(0,"ID3")->"mp3"
+   at(0,"MAC ")->"ape"
+   head.size>=4&&head[0]==0x30.toByte()&&head[1]==0x26.toByte()&&head[2]==0xB2.toByte()&&head[3]==0x75.toByte()->"wma"
+   head.size>=2&&head[0]==0xFF.toByte()&&(head[1].toInt() and 0xE0)==0xE0->
+    if(((head[1].toInt() shr 1) and 0x3)==0)"aac" else "mp3" // ADTS层位恒0,MP3帧层位非0
+   else->null}
+  if(magic!=null)return magic
+  val known=setOf("flac","mp3","m4a","ogg","wav","aac","ape","wma")
+  val fromUrl=url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase()
+  if(fromUrl in known)return fromUrl
+  val ct=contentType.lowercase()
+  return when{"flac" in ct->"flac";"mpeg" in ct||"mp3" in ct->"mp3";"mp4" in ct||"m4a" in ct->"m4a"
+   "ogg" in ct->"ogg";"wav" in ct||"wave" in ct->"wav";"aac" in ct->"aac";else->null}}
+ fun canReadDownload(c:Context,v:String):Boolean{
+  val u=runCatching{Uri.parse(v)}.getOrNull()?:return false
+  return when(u.scheme){"content"->runCatching{c.contentResolver.openFileDescriptor(u,"r")?.use{true}?:false}.getOrDefault(false)
+   "file"->runCatching{val f=File(u.path?:"");f.exists()&&f.length()>10000}.getOrDefault(false)
+   else->false}}
+ // 下载页列表:扫授权Wmusic目录真实文件与本地记录合并(目录里有的必显示,旧落点记录保留)
+ fun scanDownloads(c:Context):List<Song>{
+  val meta=downloads(c)
+  if(!hasDownloadDir(c))return meta
+  return runCatching{
+   val tree=Uri.parse(downloadDirUri(c));val dir=ensureDownloadDir(c)
+   val files=childDocs(c,tree,DocumentsContract.getDocumentId(dir))
+    .filter{it.third!=DocumentsContract.Document.MIME_TYPE_DIR&&
+     (it.second.endsWith(".audio",true)||it.second.endsWith(".mp3",true)||it.second.endsWith(".flac",true)||
+      it.second.endsWith(".m4a",true)||it.second.endsWith(".ogg",true)||it.second.endsWith(".wav",true)||
+      it.second.endsWith(".aac",true)||it.second.endsWith(".ape",true)||it.second.endsWith(".wma",true)||it.third.startsWith("audio"))}
+   val used=mutableSetOf<String>();val out=mutableListOf<Song>()
+   for(raw in files){var f=raw
+    var docUri=DocumentsContract.buildDocumentUriUsingTree(tree,f.first).toString()
+    if(f.second.endsWith(".audio",true)){ // 老版.audio:读文件头判真实格式并重命名,失败保留原名照常显示
+     val ext=runCatching{c.contentResolver.openInputStream(Uri.parse(docUri))?.use{ins->
+      val head=ByteArray(16);var n=0;while(n<head.size){val r=ins.read(head,n,head.size-n);if(r<0)break;n+=r}
+      detectAudioExt(head.copyOf(n))}}.getOrNull()
+     if(ext!=null){val newName=f.second.dropLast(6)+"."+ext
+      val renamed=runCatching{DocumentsContract.renameDocument(c.contentResolver,Uri.parse(docUri),newName)}.getOrNull()
+      if(renamed!=null){docUri=renamed.toString();f=Triple(DocumentsContract.getDocumentId(renamed),newName,audioMime(ext))}}}
+    val hit=meta.firstOrNull{it.key !in used&&(downloadUri(c,it)==docUri||downloadBaseName(it)==f.second.substringBeforeLast('.'))}
+    if(hit!=null){used+=hit.key;if(downloadUri(c,hit)!=docUri)setDownloadUri(c,hit,docUri);out+=hit}
+    else{val base=f.second.substringBeforeLast('.')
+     val song=Song(f.first,base.substringBeforeLast(" - ").ifEmpty{base},
+      base.substringAfterLast(" - ","").ifEmpty{"本地下载"},"","local")
+     used+=song.key;setDownloadUri(c,song,docUri);out+=song}}
+   out+=meta.filter{it.key !in used}
+   setDownloads(c,out);out}.getOrDefault(meta)}
+ // 删除下载:授权目录文件走DocumentsContract,旧file/MediaStore落点一并清
+ fun deleteDownload(c:Context,s:Song){
+  runCatching{downloadFile(c,s).delete()}
+  val v=downloadUri(c,s)
+  if(v.isNotEmpty()){val u=runCatching{Uri.parse(v)}.getOrNull()
+   if(u!=null){if(u.scheme=="file")runCatching{File(u.path?:"").delete()}
+    else if(!runCatching{DocumentsContract.deleteDocument(c.contentResolver,u)}.getOrDefault(false))
+     runCatching{c.contentResolver.delete(u,null,null)}}}
+  clearDownloadUri(c,s)}
 }
