@@ -1423,17 +1423,17 @@ window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
   // 胶囊行:宽高都按屏宽同源计算=素材原比例(青1456x434/粉2097x486,高同为0.0586W),
   // 旧版宽按W高按H,屏比不同就拉伸变形+字压图标(0.3.148);字号按定稿图比例,长标签自动缩小
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.197f,W*0.0586f),contentAlignment=Alignment.Center){
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.197胶囊拉宽:青0.197->0.205W与粉协调
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
-    color=Color(0xFFBFEFFF),fontSize=(W.value*if(song!=null&&song.qualities.contains("flac"))0.029f else 0.025f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
+    color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  Box(Modifier.offset(x=W*0.302f,y=H*0.209f).size(W*0.253f,W*0.0586f),contentAlignment=Alignment.Center){
+  Box(Modifier.offset(x=W*0.310f,y=H*0.209f).size(W*0.360f,W*0.0586f),contentAlignment=Alignment.Center){ // 粉胶囊0.253->0.360W按最长标签适配,不挤
    Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(fxLabel,color=Color(0xFFFFC7F2),
-    fontSize=(W.value*when{fxLabel.length<=6->0.030f;fxLabel.length<=8->0.026f;fxLabel.length<=10->0.022f;else->0.018f}).sp,
-    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*if(fxLabel.length<=6)0.004f else 0.002f))}
+    fontSize=(W.value*0.028f).sp, // 所有音效名统一字号,不靠缩小字体塞
+    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.012f))}
   Text(if(song!=null&&song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),
    fontSize=(W.value*0.034f).sp,fontFamily=LyricFont,textAlign=TextAlign.End,
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
