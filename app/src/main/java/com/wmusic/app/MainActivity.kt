@@ -524,7 +524,7 @@ object RadioEngine{
   tasks+={{MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
    .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}}
   // 搜索长尾：53分类子目录轮换
-  val catMap=MusicCats
+  val cats=MusicCats
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
    tasks+={{strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
