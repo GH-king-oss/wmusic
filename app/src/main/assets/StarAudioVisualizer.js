@@ -46,7 +46,7 @@
   const TOTAL_W = 844;
   const STEP = TOTAL_W / BARS;
   const BAR_W = 8.6;
-  const MAX_H = 1520; // 0.3.211用户:柱顶至少到至臻母带下方,420->1520(bleed620,baseY1545,满柱顶y=25逻辑≈母带下沿)
+  const MAX_H = 420; // 0.3.212回退0.3.210高度(211太高)
   const MIN_H = 44;
   const IDLE_MIN_H = 66; // 无数据/静默时可见底座(修复文档)
   const BOTTOM_SCRIM_ALPHA = 0.22;
@@ -670,7 +670,7 @@
           raw = Math.max(0, (raw - 0.10) / 0.90);
           const tilt = i <= 13 ? 0.96 : (i <= 29 ? 1.18 : 1.42);
           raw *= tilt * this.cfg.sensitivity;
-          let v = Math.pow(Math.min(1, raw), 1.2) // 0.3.211强峰更易冲到母带下方;
+          let v = Math.pow(Math.min(1, raw), 1.65);
           if (v < 0.045) v = 0;
           this.normNow[i] = v;
         }
@@ -680,7 +680,7 @@
           raw = Math.max(0, (raw - 0.10) / 0.90);
           const tilt = i <= 13 ? 0.96 : (i <= 29 ? 1.18 : 1.42);
           raw *= tilt * this.cfg.sensitivity;
-          let v = Math.pow(Math.min(1, raw), 1.2) // 0.3.211强峰更易冲到母带下方;
+          let v = Math.pow(Math.min(1, raw), 1.65);
           if (v < 0.045) v = 0;
           this.normNow[i] = v;
         }
