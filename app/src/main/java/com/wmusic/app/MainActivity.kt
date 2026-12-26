@@ -178,7 +178,7 @@ class MainActivity:ComponentActivity(){
     if(saved.isNotEmpty()){
      // 中央播放续上次队列/位置；电台队列恢复续拉上下文
      Player.playList(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
-      refill=if(savedType=="radio")RadioEngine.refillFn(ctx,savedMode,savedCat) else null,
+      refill=if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
       type=savedType,reasons=Player.savedReasons(ctx),cats=Player.savedCats(ctx),
       modeName=savedMode,category=savedCat)
     }else{
@@ -189,7 +189,7 @@ class MainActivity:ComponentActivity(){
        if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"))
        else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)}.getOrNull()}
       if(result!=null&&result.songs.isNotEmpty())
-       Player.playList(ctx,result.songs,0,refill=RadioEngine.refillFn(ctx,m,cat),type="radio",
+       Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
         reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category=cat)
       else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}} }}
 }
@@ -543,11 +543,11 @@ object RadioEngine{
   if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
   return Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode())}
- fun refillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.Result{
-  val app=ctx.applicationContext
-  return {val seed=Brain.nextSeed(app,if(cat.isEmpty())"mode_$mode" else "cat_$cat")
-   if(cat.isEmpty())fetchMode(app,mode,seed) else fetchCategory(app,cat,seed,mode)}}
 }
+fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.Result{
+ val app=ctx.applicationContext
+ return {val seed=Brain.nextSeed(app,if(cat.isEmpty())"mode_$mode" else "cat_$cat")
+  if(cat.isEmpty())RadioEngine.fetchMode(app,mode,seed) else RadioEngine.fetchCategory(app,cat,seed,mode)}}
 @OptIn(ExperimentalFoundationApi::class)
 @Composable fun HomePage(openSearch:()->Unit,openChart:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
@@ -639,7 +639,7 @@ object RadioEngine{
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("分类加载失败，检查网络")}
-   else Player.playList(ctx,result.songs,0,refill=RadioEngine.refillFn(ctx,m,cat),
+   else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),
     type="radio",reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category=cat)}}
  fun playMode(m:String){mode=m;Store.putStr(ctx,"home_mode",m)
   val cat=selectedCat
@@ -652,13 +652,13 @@ object RadioEngine{
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("加载失败，检查网络")}
-   else Player.playList(ctx,result.songs,0,refill=RadioEngine.refillFn(ctx,m,""),
+   else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,""),
     type="radio",reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category="")}}
  fun onCategoryClick(c:String){
   val sel=if(c=="DJ")"DJ/电音" else c
   if(selectedCat==sel){ // 再点已选分类取消回全库，当前歌不切断，下一批全库
    selectedCat="";Store.putStr(ctx,"home_cat","")
-   Player.updateRadioContext(mode,"",RadioEngine.refillFn(ctx,mode,""))
+   Player.updateRadioContext(mode,"",radioRefillFn(ctx,mode,""))
    showToast("已取消分类，下一批全库播放")}
   else{selectedCat=sel;Store.putStr(ctx,"home_cat",sel);playCategory(c)}}
  val catSub=mapOf("甜美女声" to "温柔治愈 每一句都心动","DJ" to "节奏现场 尽享律动","浪漫情歌" to "把爱意 唱进耳朵里","深夜电台" to "慢下来 陪你入眠",
