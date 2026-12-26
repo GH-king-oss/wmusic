@@ -1156,8 +1156,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.201"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.201\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.202"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.202\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1349,7 +1349,7 @@ window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
     if(hasData)spec[i].coerceIn(0f,1f) else {
      val t=i/47f
      val b=if(t<0.5f)DspState.bassLevel+(DspState.midLevel-DspState.bassLevel)*t*2f
-      else DspState.midLevel+(DspState.highLevel-DspState.midLevel)*(t-0.5f)*2f}
+      else DspState.midLevel+(DspState.highLevel-DspState.midLevel)*(t-0.5f)*2f
      b.coerceIn(0f,1f)}}
    val js=arr.joinToString(",","window.onNativeSpectrum&&window.onNativeSpectrum([","]);"){
     String.format(java.util.Locale.US,"%.3f",it)}
@@ -1424,13 +1424,13 @@ window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
   // 胶囊行:宽高都按屏宽同源计算=素材原比例(青1456x434/粉2097x486,高同为0.0586W),
   // 旧版宽按W高按H,屏比不同就拉伸变形+字压图标(0.3.148);字号按定稿图比例,长标签自动缩小
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.201胶囊拉宽:青0.197->0.205W与粉协调
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.202胶囊拉宽:青0.197->0.205W与粉协调
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  // 粉胶囊按字数自动收缩(0.3.201):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
+  // 粉胶囊按字数自动收缩(0.3.202):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
   // 高/圆角/字号与左青胶囊一致紧凑饱满,不拉宽变形
   val fxMeasurer=rememberTextMeasurer();val fxDensity=LocalDensity.current
   val fxTextW=remember(fxLabel,W){with(fxDensity){fxMeasurer.measure(fxLabel,
@@ -1451,7 +1451,7 @@ window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
   // 动态封面叠加素材封面框内:点封面切极光/星云/关,动画只在封面内
   Box(Modifier.offset(x=W*0.138f,y=H*0.259f).size(W*0.724f,H*0.313f)
-   .clip(RoundedCornerShape(16.dp)) // 0.3.201去双框:素材自带霓虹框,只留一圈,删代码border防封面上多一条线
+   .clip(RoundedCornerShape(16.dp)) // 0.3.202去双框:素材自带霓虹框,只留一圈,删代码border防封面上多一条线
    .clickable{
     playFx=when(playFx){"aurora"->"nebula";"nebula"->"off";else->"aurora"}
     ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
