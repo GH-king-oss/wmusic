@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:visible}
+#vizCanvas{position:absolute;left:0;bottom:0;width:100%;height:100%;display:block;background:transparent;pointer-events:none;z-index:2}
+</style></head>
+<body>
+<canvas id="vizCanvas"></canvas>
+<script src="StarAudioVisualizer.js"></script>
+<script>
+var viz=new StarAudioVisualizer(document.getElementById('vizCanvas'),{
+ bleedTop:220,drawCardBg:false,drawFrame:false,clipCardContent:true,
+ bottomScrimAlpha:0.22,allowPopOutCanvas:true,popOutMinLevel:4,
+ popOutDistLv4:70,popOutDistLv5:190,sensitivity:1.0,maxStars:28});
+window.viz=viz;viz.start();
+window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
+if(window.VizBridge&&VizBridge.onReady)VizBridge.onReady();
+</script>
+</body></html>
