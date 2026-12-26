@@ -30,7 +30,7 @@ object DspState{
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
-   Effect.BASS->floatArrayOf(6.5f,3f,0.2f,0.4f,0.6f)
+   Effect.BASS->floatArrayOf(4.6f,1.2f,0.6f,1.2f,1.6f) // 0.3.214酒吧档:收230泄漏,中高音优质调校(910/3.6k/14k补临场空气),低频靠分频超低路
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
@@ -45,16 +45,18 @@ object DspState{
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
   Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,1.05f,0.18f,0.42f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.48f,0.16f,1.2f,0.05f,0.35f,0.55f,-1.1f,-0.6f) // 动态低频+谐波+瞬态冲击,量感不靠峰值硬推
+  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0f,0.24f,0.64f,0.02f,0.65f,0.06f,0.04f,1.0f,0f,0f,0.18f,0.48f,0.16f,0.6f,0.05f,0.35f,2.9f,-0.8f,-0.4f) // 0.3.214:makeup0.45->0.64补中频响度,bassAdd0.15->0收120-160泄漏,subGain2.15->2.9保60Hz下+10~12相对中频心脏冲击,净空放宽保中频
   Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
   Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
   Effect.BLACK_DIAMOND->floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
   }
   if(masterOn&&effect!=Effect.NONE){ // 叠加:参数向黑钻母带靠拢45%(声场/临场/激励/冲击补强),延迟保持原音效,makeup留余量防破音
    val bd=floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f)
+   val bassCore=effect==Effect.BASS // 超重低音酒吧档核心(bassAdd/makeup/dynBass/punch/subGain/净空)不被至臻靠拢稀释,其余照常叠
    for(i in p.indices){if(i==3)continue
+    if(bassCore&&(i==5||i==7||i==12||i==18||i==21||i==22||i==23))continue
     p[i]=if(i==22||i==23)min(p[i],bd[i]) else p[i]+(bd[i]-p[i])*0.45f}
-   p[7]*=0.92f}
+   if(!bassCore)p[7]*=0.92f}
   // 耳机曲线与音效EQ叠加时自动留余量:最大增益超5dB部分按一半补偿,防限幅器重压破音
   // 耳机10段含官方Preamp后全频峰值≈0dB(AKG+0.02/XM5+0.04/AirPods-0.04,脚本实测),净峰值计入
   val excess=max(0f,(gainsDb().maxOrNull()?:0f)+HeadphoneEq.netPeakDb(headphone)-5f)
@@ -67,7 +69,7 @@ object DspState{
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
-  Effect.BASS->floatArrayOf(0.8f,0.7f,0.4f,0.1f,-0.5f,-0.6f,-0.3f,0.1f,0.2f,0.2f)
+  Effect.BASS->floatArrayOf(0.6f,0.5f,-0.8f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.214:125Hz-0.8收泄漏不糊人声,250-8k中高音优质曲线补人声临场空气
   Effect.HIFI->floatArrayOf(0.1f,0.1f,0f,-0.3f,-0.2f,0.2f,0.5f,0.7f,0.7f,0.6f)
   Effect.LIVE->floatArrayOf(0.6f,0.5f,0.3f,0f,-0.2f,0.2f,0.5f,0.6f,0.6f,0.5f)
   Effect.BLACK_DIAMOND->floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)}
@@ -290,6 +292,30 @@ class SurroundProcessor:BaseAudioProcessor(){
    val out=c[0]*y+c[1]*s[0]+c[2]*s[1]-c[3]*s[2]-c[4]*s[3]
    s[1]=s[0];s[0]=y;s[3]=s[2];s[2]=out;y=out}
   return y}
+ // 超重低音酒吧档(0.3.210,仅Effect.BASS,clubMix 0->1平滑门控,其它音效数学上与旧版一致):
+ // 25Hz二阶Butterworth高通(12dB/oct砍次声,40Hz仅-0.65dB);整混音100Hz互补分频LR4(24dB/oct):
+ // 主路LR4高通+超低路LR4低通*subGain,两路同相无80-120Hz抵消坑(陡低通直叠全频实测挖坑-2.5dB,故用互补分频);
+ // 动态只压超低增益部分(1+(subGain-1)*dyn),阈值0.26/攻25ms保鼓点瞬态/放150ms防泵;限幅天花板0.80->0.90只防破音
+ private var clubMix=0f;private var clubEnv=0f
+ private var clubHp25State=Array(2){DoubleArray(4)}
+ private var clubLpState=Array(2){Array(2){DoubleArray(4)}}
+ private var clubHpState=Array(2){Array(2){DoubleArray(4)}}
+ private var clubCoeffKey=""
+ private var clubHp25Coeff=doubleArrayOf(1.0,0.0,0.0,0.0,0.0)
+ private var clubLpCoeff=doubleArrayOf(1.0,0.0,0.0,0.0,0.0)
+ private var clubHpCoeff=doubleArrayOf(1.0,0.0,0.0,0.0,0.0)
+ private fun rbjLpHp(f:Double,low:Boolean):DoubleArray{ // Butterworth Q=0.7071
+  val ff=min(f,sampleRate*0.45);val w=2*PI*ff/sampleRate
+  val alpha=sin(w)/(2*0.70710678);val cw=cos(w)
+  val b0:Double;val b1:Double;val b2:Double
+  if(low){b0=(1-cw)/2;b1=1-cw;b2=(1-cw)/2}else{b0=(1+cw)/2;b1=-(1+cw);b2=(1+cw)/2}
+  val a0=1+alpha;val a1=-2*cw;val a2=1-alpha
+  return doubleArrayOf(b0/a0,b1/a0,b2/a0,a1/a0,a2/a0)}
+ private fun updateClubCoeff(){if(clubCoeffKey=="$sampleRate")return;clubCoeffKey="$sampleRate"
+  clubHp25Coeff=rbjLpHp(25.0,false);clubLpCoeff=rbjLpHp(100.0,true);clubHpCoeff=rbjLpHp(100.0,false)}
+ private fun biquadRun(c:DoubleArray,s:DoubleArray,x:Double):Double{
+  val y=c[0]*x+c[1]*s[0]+c[2]*s[1]-c[3]*s[2]-c[4]*s[3]
+  s[1]=s[0];s[0]=x;s[3]=s[2];s[2]=y;return y}
  // 殿堂混响：Schroeder 4 并联反馈梳状(低通阻尼) + 2 串联全通，左右延迟错开去相关
  private val combMsL=floatArrayOf(29.7f,31.1f,34.5f,36.9f);private val combMsR=floatArrayOf(30.3f,32.9f,35.3f,37.7f)
  private var combL=Array(4){FloatArray(0)};private var combR=Array(4){FloatArray(0)}
@@ -391,9 +417,10 @@ class SurroundProcessor:BaseAudioProcessor(){
     val sc=if(abs(d)<1e-6f)1f else (sin(PI*d)/(PI*d)).toFloat();sum+=h[j]*sc*w}}
    pk=max(pk,abs(sum))};return pk}
  private val laBuf=FloatArray(96*2);private var laPos=0 // 前瞻限幅延迟线96采样≈2.2ms
- private fun softClip(x:Float):Float{
-  val a=abs(x);if(a<=0.71f)return x
-  return sign(x)*(0.71f+0.09f*tanh((a-0.71f)/0.09f))} // 渐近封顶0.80,真峰值实测全档≤0.83
+ private fun softClip(x:Float,mix:Float=0f):Float{ // mix=clubMix:超重低音膝点0.71->0.80/封顶0.80->0.90,只防破音不压量感
+  val knee=0.71f+0.09f*mix;val span=0.09f+0.01f*mix
+  val a=abs(x);if(a<=knee)return x
+  return sign(x)*(knee+span*tanh((a-knee)/span))} // 渐近封顶0.80(酒吧档0.90)
  override fun onConfigure(input:AudioProcessor.AudioFormat):AudioProcessor.AudioFormat{
   if(input.encoding!=C.ENCODING_PCM_16BIT||input.sampleRate<=0||input.channelCount<=0)
    throw AudioProcessor.UnhandledAudioFormatException(input)
@@ -442,7 +469,8 @@ class SurroundProcessor:BaseAudioProcessor(){
    DspState.level=max((rms*2.6f).coerceIn(0f,1f),
     max(DspState.bassLevel,max(DspState.midLevel,DspState.highLevel)))
    out.put(input);out.flip();return}
-  updateCoeff(sg);updateCoeff10(sg10,sp[22],sp[23])
+  updateCoeff(sg);updateCoeff10(sg10,sp[22],sp[23]);updateClubCoeff()
+  val clubTarget=if(DspState.effect==Effect.BASS)1f else 0f
   val p=sp;p[3]=targetP[3] // 延迟量直接切,增益平滑防爆音
   var center=p[0];var sideGain=p[1];var rear=p[2]
   val rearDelay=(sampleRate*p[3]/1000f).toInt().coerceIn(1,ringSide.size-1)
@@ -459,13 +487,18 @@ class SurroundProcessor:BaseAudioProcessor(){
   val decorDL=(sampleRate*0.0031f).toInt().coerceAtLeast(1);val decorDR=(sampleRate*0.0043f).toInt().coerceAtLeast(1)
   val aHp=lp(22.0);val aMidLp=lp(2500.0);val aBassEnv=lp(8.0);val aDe8=lp(8000.0);val aDe45=lp(4500.0);val aDeEnv=lp(60.0) // 0.3.121采样率正确系数(旧硬编码只对44.1kHz准,48kHz频点漂移)
   val aMeter=lp(30.0) // 封面A4计量包络
+  val clubAtt=(1-exp(-1.0/(sampleRate*0.025))).toFloat();val clubRel=(1-exp(-1.0/(sampleRate*0.150))).toFloat() // 酒吧动态攻25ms/放150ms
   input.order(ByteOrder.nativeOrder())
   while(input.remaining()>=2*channels){
    for(i in p.indices)if(i!=3)p[i]+=(targetP[i]-p[i])*0.002f
    center=p[0];sideGain=p[1];rear=p[2];refl=p[4];bassAdd=p[5];airAdd=p[6];makeup=p[7];hallWet=p[8];hallFb=p[9];hrtf=p[10];irWet=p[11];dynBass=p[12];deess=p[13];rearMid=p[14];harmGain=p[15];vocalFocus=p[16];exciter=p[17];punch=p[18];decor=p[19];transient=p[20];subGain=p[21]
    var l=input.short/32768f
    var r=if(channels==2)input.short/32768f else l
-   hpLpL+=aHp*(l-hpLpL);hpLpR+=aHp*(r-hpLpR);l-=hpLpL;r-=hpLpR // 22Hz高通去次声,低频推高不浪费余量
+   clubMix+=(clubTarget-clubMix)*0.002f;if(abs(clubTarget-clubMix)<0.001f)clubMix=clubTarget
+   hpLpL+=aHp*(l-hpLpL);hpLpR+=aHp*(r-hpLpR)
+   val clubInL=biquadRun(clubHp25Coeff,clubHp25State[0],l.toDouble()).toFloat() // 状态常跑保热,仅超重低音混入
+   val clubInR=biquadRun(clubHp25Coeff,clubHp25State[1],r.toDouble()).toFloat()
+   l=(l-hpLpL)*(1f-clubMix)+clubInL*clubMix;r=(r-hpLpR)*(1f-clubMix)+clubInR*clubMix // 22Hz高通(酒吧档25Hz二阶)去次声
    val mid=(l+r)*0.5f;val side=(l-r)*0.5f;feedSpectrum(mid)
    // 后环绕：Side 低通延迟（Haas），左右反相去相关
    sideLp+=aSide*(side-sideLp)
@@ -483,7 +516,9 @@ class SurroundProcessor:BaseAudioProcessor(){
    // .1 低频：Mid 低通提取
    bassLp+=aBass*(mid-bassLp)
    bassEnv+=aBassEnv*(abs(bassLp)-bassEnv)
-   val bassDyn=if(dynBass>0f)1f/(1f+dynBass*max(0f,bassEnv-0.12f)/0.12f) else 1f
+   val bassDynOld=if(dynBass>0f)1f/(1f+dynBass*max(0f,bassEnv-0.12f)/0.12f) else 1f
+   val bassDynClub=1f/(1f+dynBass*max(0f,clubEnv-0.26f)/0.26f) // 酒吧档阈值0.26只管峰值,clubEnv由分频超低路更新(1采样延迟)
+   val bassDyn=bassDynOld*(1f-clubMix)+bassDynClub*clubMix
    // HRTF方向感:对侧声ITD 0.35ms延迟+ILD低通衰减交叉馈送(CIPIC方向),单声道兼容+包围定位
    val itd=(sampleRate*0.00035f).toInt().coerceAtLeast(1)
    val crossL=ringR[(ringPos-itd+ringR.size)%ringR.size];val crossR=ringL[(ringPos-itd+ringL.size)%ringL.size]
@@ -502,7 +537,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    bassFastEnv+=aBassFast*(abs(bassLp)-bassFastEnv)
    // 瞬态塑形:2.5k高通快慢包络差只增强起音,细节/鼓点更立体不推响度;动态次低频70Hz受bassDyn管理不轰头
    val hpMid=mid-midLp;transFastEnv+=aTransFast*(abs(hpMid)-transFastEnv);transSlowEnv+=aTransSlow*(abs(hpMid)-transSlowEnv)
-   subLp+=aSub*(mid-subLp);val subSig=subGain*bassDyn*subLp
+   subLp+=aSub*(mid-subLp);val subSig=subGain*bassDyn*subLp*(1f-clubMix) // 酒吧档超低走互补分频路,旧70Hz一阶叠加关闭防相位糊
    val airRes=mid-midAirLp;val extra=vocalFocus*(presLp36-presLp700)+exciter*0.5f*(tanh(1.25f*(prevAirRes+(mid-midAirLp)))+tanh(2.5f*(mid-midAirLp)))+punch*max(0f,bassFastEnv-bassEnv)*sign(bassLp)+transient*min(1.2f,max(0f,transFastEnv-transSlowEnv)/(transSlowEnv+0.02f))*hpMid;prevAirRes=airRes
    // 封面A4计量(只读):中=2500Hz下原始包络(发布减低频),高=7kHz二阶高通,与直通口径一致
    meterMidEnv+=aMeter*(abs(midLp)-meterMidEnv)
@@ -529,6 +564,16 @@ class SurroundProcessor:BaseAudioProcessor(){
    outL+=airAdd*(outL-airLpL);outR+=airAdd*(outR-airLpR)
    if(hallWet>0f){outL+=hallWet*hall(0,outL,hallFb);outR+=hallWet*hall(1,outR,hallFb)}
    if(irWet>0f){val cl=convL;val cr=convR;if(cl!=null&&cr!=null){outL+=irWet*cl.process(outL);outR+=irWet*cr.process(outR)}}
+   // 酒吧互补分频(整混音进分频保相位一致):LR4高通100主路+LR4低通100超低路*增益,状态常跑保热
+   val clubLpL=biquadRun(clubLpCoeff,clubLpState[0][1],biquadRun(clubLpCoeff,clubLpState[0][0],outL.toDouble()))
+   val clubLpR=biquadRun(clubLpCoeff,clubLpState[1][1],biquadRun(clubLpCoeff,clubLpState[1][0],outR.toDouble()))
+   val clubHpL=biquadRun(clubHpCoeff,clubHpState[0][1],biquadRun(clubHpCoeff,clubHpState[0][0],outL.toDouble()))
+   val clubHpR=biquadRun(clubHpCoeff,clubHpState[1][1],biquadRun(clubHpCoeff,clubHpState[1][0],outR.toDouble()))
+   val clubLpMono=((clubLpL+clubLpR)*0.5).toFloat()
+   clubEnv+=(if(abs(clubLpMono)>clubEnv)clubAtt else clubRel)*(abs(clubLpMono)-clubEnv)
+   if(clubMix>0f){val subBoost=1f+(subGain-1f)*bassDynClub // 动态只压增益部分,不压平直主路
+    outL=outL*(1f-clubMix)+(clubHpL+subBoost*clubLpL).toFloat()*clubMix
+    outR=outR*(1f-clubMix)+(clubHpR+subBoost*clubLpR).toFloat()*clubMix}
    // 耳机官方10段PEQ+官方Preamp:在音效EQ之后、去齿/动态/限幅之前(线性级联,曲线本身精确)
    outL=(hpEq(0,eq10(0,eq(0,outL.toDouble())))*makeup*hpPreampLin).toFloat()
    outR=(hpEq(1,eq10(1,eq(1,outR.toDouble())))*makeup*hpPreampLin).toFloat()
@@ -547,15 +592,16 @@ class SurroundProcessor:BaseAudioProcessor(){
     mbLowLpL+=a150*(outL-mbLowLpL);mbHighLpL+=a6k*(outL-mbHighLpL);val hiL=outL-mbHighLpL;val midL2=outL-mbLowLpL-hiL
     mbLowLpR+=a150*(outR-mbLowLpR);mbHighLpR+=a6k*(outR-mbHighLpR);val hiR=outR-mbHighLpR;val midR2=outR-mbLowLpR-hiR
     mbEnvLowL+=aMbEnv*(max(abs(mbLowLpL),abs(mbLowLpR))-mbEnvLowL);mbEnvMidL+=aMbEnv*(max(abs(midL2),abs(midR2))-mbEnvMidL);mbEnvHighL+=aMbEnv*(max(abs(hiL),abs(hiR))-mbEnvHighL)
-    val gLow=1f/(1f+0.14f*max(0f,mbEnvLowL-0.18f)/0.18f);val gMid=1f/(1f+0.10f*max(0f,mbEnvMidL-0.16f)/0.16f);val gHi=1f/(1f+0.12f*max(0f,mbEnvHighL-0.06f)/0.06f)
+    val mbThr=0.18f+0.14f*clubMix;val mbCoef=0.14f-0.06f*clubMix // 酒吧档低频段压缩阈值0.18->0.32/系数0.14->0.08,只管峰值不压量感
+    val gLow=1f/(1f+mbCoef*max(0f,mbEnvLowL-mbThr)/mbThr);val gMid=1f/(1f+0.10f*max(0f,mbEnvMidL-0.16f)/0.16f);val gHi=1f/(1f+0.12f*max(0f,mbEnvHighL-0.06f)/0.06f)
     outL=mbLowLpL*gLow+midL2*gMid+hiL*gHi;outR=mbLowLpR*gLow+midR2*gMid+hiR*gHi}
    // 前瞻联动限幅:增益按未来峰值平滑(攻0.5ms/放80ms),输出延迟96采样,无瞬态硬压泵感
    for(i in 0..6){tpHistL[i]=tpHistL[i+1];tpHistR[i]=tpHistR[i+1]};tpHistL[7]=outL;tpHistR[7]=outR
    val pk=max(max(abs(outL),abs(outR)),max(sincPeak(tpHistL),sincPeak(tpHistR))) // 4x采样间真峰值估计
-   val target=min(1f,0.80f/max(pk,1e-6f))
+   val target=min(1f,(0.80f+0.10f*clubMix)/max(pk,1e-6f)) // 酒吧档限幅天花板0.90
    val coef=if(target<limGain)0.044f else 0.00028f;limGain+=coef*(target-limGain)
    val dl=laBuf[laPos*2];val dr=laBuf[laPos*2+1];laBuf[laPos*2]=outL;laBuf[laPos*2+1]=outR;laPos=(laPos+1)%96
-   outL=softClip(dl*limGain);outR=softClip(dr*limGain)
+   outL=softClip(dl*limGain,clubMix);outR=softClip(dr*limGain,clubMix)
    if(++lvlCount>=512){lvlCount=0 // 约86Hz发布分频包络:低=bassFastEnv(120Hz下) 中=人声带 高=空气带
     DspState.bassLevel=(bassFastEnv*4.2f).coerceIn(0f,1f)
     DspState.midLevel=(max(0f,meterMidEnv-0.9f*bassFastEnv)*5.0f).coerceIn(0f,1f)
@@ -573,6 +619,7 @@ class SurroundProcessor:BaseAudioProcessor(){
   limGain=1f;laBuf.fill(0f);laPos=0;tpHistL.fill(0f);tpHistR.fill(0f);smoothParams=DspState.params();smoothGains=DspState.gainsDb();smoothGains10=DspState.gains10Db();coeff10Key="";hpKey="";hpSmoothGains=null;hpState=Array(2){Array(10){DoubleArray(4)}};eqState10=Array(2){Array(10){DoubleArray(4)}};clarityState=Array(2){Array(2){DoubleArray(4)}};hpLpL=0f;hpLpR=0f;sideLp=0f;bassLp=0f;airLpL=0f;airLpR=0f;reflLpL=0f;reflLpR=0f;sideLowLp=0f;midEnv=0f;sideEnv=0f;harmHpLp=0f;harmLp=0f;presLp36=0f;presLp700=0f;midAirLp=0f;bassFastEnv=0f;subLp=0f;transFastEnv=0f;transSlowEnv=0f;prevBassLp=0f;prevAirRes=0f;decorXL.fill(0f);decorYL.fill(0f);decorXR.fill(0f);decorYR.fill(0f);decorPos=0;mudLp400L=0f;mudLp200L=0f;mudEnvL=0f;mudLp400R=0f;mudLp200R=0f;mudEnvR=0f;mbLowLpL=0f;mbHighLpL=0f;mbLowLpR=0f;mbHighLpR=0f;mbEnvLowL=0f;mbEnvMidL=0f;mbEnvHighL=0f;mbEnvLowR=0f;mbEnvMidR=0f;mbEnvHighR=0f
   fftBuf.fill(0f);fftPos=0;fftCount=0;DspState.spectrum48=FloatArray(48)
   meterBassEnv=0f;meterMidEnv=0f;meterHighEnv=0f;bpLp120=0f;bpLp2500=0f;bpLp6000=0f;bpHpLp=0f;meterHpLp=0f
-  eqState=Array(2){Array(5){DoubleArray(4)}}}
+  eqState=Array(2){Array(5){DoubleArray(4)}}
+  clubMix=if(DspState.effect==Effect.BASS)1f else 0f;clubEnv=0f;clubHp25State=Array(2){DoubleArray(4)};clubLpState=Array(2){Array(2){DoubleArray(4)}};clubHpState=Array(2){Array(2){DoubleArray(4)}}}
  override fun onReset(){onFlush();coeffKey=""}
 }

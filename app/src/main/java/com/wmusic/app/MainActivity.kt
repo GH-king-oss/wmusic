@@ -1157,8 +1157,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.213"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.213\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.214"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.214\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1434,9 +1434,9 @@ fun parseLyric(raw:String):List<LyricLine>{
   Box(Modifier.offset(x=W*0.310f,y=H*0.209f).size(fxCapsuleW,W*0.0586f),contentAlignment=Alignment.Center){
    Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    // 金钻石小图标(用户图抠透明底)盖原粉菱形:深色圆底遮粉菱形,金钻石居左
-   Box(Modifier.align(Alignment.CenterStart).offset(x=W*0.014f).size(W*0.052f,W*0.052f)
-    .background(Color(0xFF2A0A2E),CircleShape),contentAlignment=Alignment.Center){
-    Image(painterResource(R.drawable.gold_diamond),null,Modifier.size(W*0.046f,W*0.033f),contentScale=ContentScale.Fit)}
+   Box(Modifier.align(Alignment.CenterStart).offset(x=W*0.016f).size(W*0.040f,W*0.040f),
+    contentAlignment=Alignment.Center){ // 0.3.214金钻石抠图去背景缩小,不超胶囊,无深色圆底
+    Image(painterResource(R.drawable.gold_diamond),null,Modifier.size(W*0.036f,W*0.027f),contentScale=ContentScale.Fit)}
    Text(fxLabel,color=Color(0xFFFFC7F2),
     fontSize=(W.value*0.028f).sp, // 所有音效名统一字号,不靠缩小字体塞
     fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.012f))}
@@ -1470,7 +1470,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   // 底对齐封面底,JS逻辑1000x1220与视口同比例,baseY(220+925)落在封面内不被裁
   CoverA4(Player.playing&&playFx!="off",song?.key?:"",
    Modifier.offset(x=W*0.141f,
-    y=H*0.257f+coverH-coverW*1.46f) // 0.3.213 WebView高=封面宽x1.46星光区,立柱不动
+    y=H*0.257f+coverH-coverW*1.46f) // 0.3.214 WebView高=封面宽x1.46星光区,立柱不动
    .size(coverW,coverW*1.46f)
    .alpha(if(playFx=="off")0f else 1f)) // 动画关=JS柱星一并隐藏暂停,极光/星云与JS共存(同原柱)
   // 中间波浪条动态叠加(素材静态线位置y约0.518H,盖住静态线随播放律动)
