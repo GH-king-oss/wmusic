@@ -39,6 +39,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -1157,8 +1160,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.219"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.219\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.222"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.222\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1424,22 +1427,50 @@ fun parseLyric(raw:String):List<LyricLine>{
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  // 粉胶囊按字数自动收缩(0.3.204):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
-  // 高/圆角/字号与左青胶囊一致紧凑饱满,不拉宽变形
+  // 0.3.221音效徽章胶囊形状修正(用户2026-12-26反馈胶囊变形):
+  // 标准圆角长条=两端严格半圆(半径恒=本体高/2,不随宽度变化)+中间直段;
+  // 宽度只随文字实测增减直段,两端半圆与描边粗细恒定,绝不拉伸位图/椭圆化。
+  // 旧版变形根因:三层粗描边(最宽0.16高)以本体轮廓为中心向内外各扩一半,
+  // 内侧辉光侵入内部使霓虹带过厚、两端显胖发椭,且本体仅占总高82%比Hi-Res矮一截。
+  // 新版:辉光只在本体外侧等距扩散(扩多少半径同步加多少,保持同心半圆),
+  // 本体占总高89%,亮芯细描边均匀,内侧高光线等距内缩;总高与Hi-Res同为0.0586W。
+  // (非文字区0.106W=左垫+钻石+双间隙+音符+右垫,按参考图比例)
   val fxMeasurer=rememberTextMeasurer();val fxDensity=LocalDensity.current
   val fxTextW=remember(fxLabel,W){with(fxDensity){fxMeasurer.measure(fxLabel,
-   TextStyle(fontFamily=LyricFont,fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold),
+   TextStyle(fontFamily=LyricFont,fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Black),
    maxLines=1).size.width.toDp()}}
-  val fxCapsuleW=(fxTextW+W*0.115f).coerceIn(W*0.205f,W*0.360f)
-  Box(Modifier.offset(x=W*0.310f,y=H*0.209f).size(fxCapsuleW,W*0.0586f),contentAlignment=Alignment.Center){
-   Image(painterResource(R.drawable.capsule_effect),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-   // 金钻石小图标(用户图抠透明底)盖原粉菱形:深色圆底遮粉菱形,金钻石居左
-   Box(Modifier.align(Alignment.CenterStart).offset(x=W*0.016f).size(W*0.040f,W*0.040f),
-    contentAlignment=Alignment.Center){ // 0.3.214金钻石抠图去背景缩小,不超胶囊,无深色圆底
-    Image(painterResource(R.drawable.gold_diamond),null,Modifier.size(W*0.036f,W*0.027f),contentScale=ContentScale.Fit)}
-   Text(fxLabel,color=Color(0xFFFFC7F2),
-    fontSize=(W.value*0.028f).sp, // 所有音效名统一字号,不靠缩小字体塞
-    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,modifier=Modifier.offset(x=W*0.012f))}
+  // 宽=文字实测+固定非文字区,只长直段;上限到时长区左界(0.310+0.448=0.758W)防挤压文字
+  val fxCapsuleW=(fxTextW+W*0.106f).coerceIn(W*0.0586f*2.2f,W*0.448f)
+  Box(Modifier.offset(x=W*0.310f,y=H*0.209f).size(fxCapsuleW,W*0.0586f)){
+   Canvas(Modifier.fillMaxSize()){
+    val hc=size.height;val pad=hc*0.055f // 辉光预留边,本体+辉光总高=Hi-Res高
+    val bodyH=hc-pad*2;val r=bodyH/2 // 两端半圆半径恒定,只与高度有关
+    val tl=Offset(pad,pad);val sz=Size(size.width-pad*2,bodyH)
+    // 外辉光:等距外扩的同心胶囊填充(半径r+扩距),只向外发光不侵内部、不改形状
+    listOf(0.050f to 0.10f,0.034f to 0.16f,0.018f to 0.26f).forEach{(ef,af)->
+     val e=hc*ef
+     drawRoundRect(Color(0xFFFF2BD6).copy(alpha=af),Offset(pad-e,pad-e),
+      Size(size.width-(pad-e)*2,hc-(pad-e)*2),CornerRadius(r+e,r+e))}
+    drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF2A0530),Color(0xFF12001A),Color(0xFF1E0226))),
+     tl,sz,CornerRadius(r,r))
+    // 亮芯描边:均匀细线沿标准胶囊轮廓,粗细恒为高3.2%,宽窄标签一致
+    drawRoundRect(Color(0xFFFF4FE0),tl,sz,CornerRadius(r,r),style=Stroke(hc*0.032f))
+    // 内侧细高光线:等距内缩0.038高,半径同步减小保持同心半圆(参考图双线感)
+    val i2=pad+hc*0.038f;val r2=r-hc*0.038f
+    drawRoundRect(Color(0xFFFFB3F2).copy(alpha=0.40f),Offset(i2,i2),
+     Size(size.width-i2*2,hc-i2*2),CornerRadius(r2,r2),style=Stroke(hc*0.011f))}
+   Row(Modifier.fillMaxSize().padding(start=W*0.0117f,end=W*0.0129f),
+    verticalAlignment=Alignment.CenterVertically){
+    Image(painterResource(R.drawable.badge_diamond),null,
+     Modifier.size(W*0.0396f,W*0.0305f),contentScale=ContentScale.Fit)
+    Spacer(Modifier.width(W*0.0094f))
+    Text(fxLabel,color=Color.White,
+     fontSize=(W.value*0.028f).sp, // 所有音效名统一字号,不靠缩小字体塞
+     fontWeight=FontWeight.Black,fontFamily=LyricFont,maxLines=1,
+     style=TextStyle(shadow=Shadow(Color(0xFFFF2BD6).copy(alpha=0.55f),Offset.Zero,6f)))
+    Spacer(Modifier.width(W*0.0094f))
+    Image(painterResource(R.drawable.badge_note),null,
+     Modifier.size(W*0.0227f,W*0.0270f),contentScale=ContentScale.Fit)}}
   Text(if(song!=null&&song.duration>0)fmt(song.duration*1000L) else "",color=Color(0xFFD8E6F2),
    fontSize=(W.value*0.034f).sp,fontFamily=LyricFont,textAlign=TextAlign.End,
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
