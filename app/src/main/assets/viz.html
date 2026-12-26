@@ -18,7 +18,7 @@
     left: 0;
     top: 0;
     width: 100vw;
-    height: 122vw; /* 0.3.208 cssH=0修复:100vh在小WebView为0,高显式=宽x1.22 */
+    height: 162vw; /* 0.3.211柱扩高到母带下方:高=宽x1.62(bleed620) */
     display: block;
     background: transparent;
     pointer-events: none;
@@ -31,15 +31,15 @@
 <script src="StarAudioVisualizer.js"></script>
 <script>
   var viz = new StarAudioVisualizer('#vizCanvas', {
-    bleedTop: 220,
+    bleedTop: 620, // 0.3.211出血区扩到至臻母带下方
     drawCardBg: false,
     drawFrame: false,
-    clipCardContent: true,
+    clipCardContent: false, // 0.3.211柱要冲出封面框,不裁剪
     bottomScrimAlpha: 0.22,
     allowPopOutCanvas: true,
     popOutMinLevel: 4,
-    popOutDistLv4: 70,
-    popOutDistLv5: 190,
+    popOutDistLv4: 500, // Lv4顶点y=120逻辑(标题区)不冲顶
+    popOutDistLv5: 590, // Lv5顶点y=30逻辑(母带下方)不冲顶
     sensitivity: 1.0,
     maxStars: 28
   });
@@ -55,7 +55,7 @@
     var c = document.getElementById('vizCanvas');
     var w = window.innerWidth || document.documentElement.clientWidth || c.clientWidth;
     var h = window.innerHeight || document.documentElement.clientHeight || c.clientHeight;
-    if (w > 0 && (!h || h < w * 0.5)) h = Math.round(w * 1.22);
+    if (w > 0 && (!h || h < w * 0.5)) h = Math.round(w * 1.62);
     if (w > 0 && h > 0) {
       c.style.width = w + 'px';
       c.style.height = h + 'px';

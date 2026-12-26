@@ -1157,8 +1157,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.210"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.210\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.211"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.211\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1470,8 +1470,8 @@ fun parseLyric(raw:String):List<LyricLine>{
   // 底对齐封面底,JS逻辑1000x1220与视口同比例,baseY(220+925)落在封面内不被裁
   CoverA4(Player.playing&&playFx!="off",song?.key?:"",
    Modifier.offset(x=W*0.141f,
-    y=H*0.257f+coverH-coverW*1.22f)
-   .size(coverW,coverW*1.22f)
+    y=H*0.257f+coverH-coverW*1.62f) // 0.3.211 WebView高=封面宽x1.62,顶达至臻母带下方
+   .size(coverW,coverW*1.62f)
    .alpha(if(playFx=="off")0f else 1f)) // 动画关=JS柱星一并隐藏暂停,极光/星云与JS共存(同原柱)
   // 中间波浪条动态叠加(素材静态线位置y约0.518H,盖住静态线随播放律动)
   WaveBar(Player.playing,Modifier.offset(x=0.dp,y=H*0.600f).size(W,H*0.032f))
