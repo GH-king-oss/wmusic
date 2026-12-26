@@ -134,7 +134,7 @@ object Player{
   refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
- fun playList(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?=null,
+ fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?=null,
   type:String=if(refill!=null)"radio" else "fixed",reasons:Map<String,String>=emptyMap(),
   catMap:Map<String,String>=emptyMap(),slots:Map<String,String>=emptyMap(),
   modeName:String="",category:String=""){

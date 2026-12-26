@@ -177,7 +177,7 @@ class MainActivity:ComponentActivity(){
     val savedCat=Store.getStr(ctx,"saved_cat",Store.getStr(ctx,"home_cat",""))
     if(saved.isNotEmpty()){
      // 中央播放续上次队列/位置；电台队列恢复续拉上下文
-     Player.playList(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
+     Player.playListV2(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
       if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
       savedType,Player.savedReasons(ctx),Player.savedCats(ctx),emptyMap(),savedMode,savedCat)
     }else{
@@ -188,7 +188,7 @@ class MainActivity:ComponentActivity(){
        if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"))
        else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)}.getOrNull()}
       if(result!=null&&result.songs.isNotEmpty())
-       Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
+       Player.playListV2(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
         reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)
       else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}} }}
 }
@@ -638,7 +638,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("分类加载失败，检查网络")}
-   else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),
+   else Player.playListV2(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),
     type="radio",reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)}}
  fun playMode(m:String){mode=m;Store.putStr(ctx,"home_mode",m)
   val cat=selectedCat
@@ -651,7 +651,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("加载失败，检查网络")}
-   else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,""),
+   else Player.playListV2(ctx,result.songs,0,refill=radioRefillFn(ctx,m,""),
     type="radio",reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category="")}}
  fun onCategoryClick(c:String){
   val sel=if(c=="DJ")"DJ/电音" else c
@@ -762,7 +762,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     .background(Color(0xFF17142E),RoundedCornerShape(16.dp))
     // 主页点歌=汽水式无限续播:点中首先播,其余新歌洗牌跟上,续拉新歌搜索翻页+榜单轮换无限追加,不管列表/随机模式都不限首数(旧版无refill只有50首循环)
     .clickable{val pg=java.util.concurrent.atomic.AtomicInteger(0)
-     Player.playList(ctx,listOf(song)+newSongs.filter{it.key!=song.key},0,refill={
+     Player.playListV2(ctx,listOf(song)+newSongs.filter{it.key!=song.key},0,refill={
       val b=pg.incrementAndGet()
       val r=runCatching{MusicApi.search(if(b%3==0)"热歌" else "新歌",b,timeoutMs=9000,minResults=24)}.getOrDefault(emptyList())
        .ifEmpty{runCatching{MusicApi.chart(listOf("3779629","3778678","19723756","2884035")[b%4],5000)}.getOrDefault(emptyList())}
@@ -850,7 +850,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(songs.isNotEmpty())Text("  共${songs.size}首",color=Gold,fontSize=12.sp)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){itemsIndexed(songs){i,s->
-   Row(Modifier.fillMaxWidth().clickable{Player.playList(ctx,songs,i,type="chart");goPlay()}
+   Row(Modifier.fillMaxWidth().clickable{Player.playListV2(ctx,songs,i,type="chart");goPlay()}
     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.width(40.dp),horizontalAlignment=Alignment.CenterHorizontally){
      if(i==0)Text("👑",fontSize=13.sp)
@@ -936,7 +936,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    Spacer(Modifier.height(18.dp))
   if(searched){
    Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}
-   results.forEachIndexed{i,s->SongRow(s){Player.playList(ctx,results,i);goPlay()}}
+   results.forEachIndexed{i,s->SongRow(s){Player.playListV2(ctx,results,i);goPlay()}}
   }
   Spacer(Modifier.height(152.dp)) // 末项可滚出浮动导航上方
  }}
@@ -1021,7 +1021,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
      songs=songs.filter{it.key!=s.key}
      if(isDownload){Store.deleteDownload(ctx,s);Store.setDownloads(ctx,songs)}else Store.setFav(ctx,songs)
      showToast("已移除")}.padding(start=10.dp))}){
-   Player.playList(ctx,shown,shown.indexOf(s));goPlay()}}}
+   Player.playListV2(ctx,shown,shown.indexOf(s));goPlay()}}}
  }
 }
 
@@ -1040,7 +1040,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(pl.songs){s->SongRow(s,trailing={
      Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
       pl.songs.removeAll{it.key==s.key};Store.setPlaylists(ctx,lists);lists=Store.playlists(ctx)}.padding(start=10.dp))}){
-    Player.playList(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
+    Player.playListV2(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
   return}
  Column{
   Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
