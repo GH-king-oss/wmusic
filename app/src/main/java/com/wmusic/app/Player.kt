@@ -39,6 +39,7 @@ object Player{
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
  var masterOn by mutableStateOf(false) // 至臻母带叠加开关:只能与其它音效叠加,原声下不能开(0.3.148)
+ var bassLimit by mutableStateOf(false) // 0.3.236临时A/B:false=A酒吧档 true=B极限档,只影响超重低音
  var headphone by mutableStateOf(Headphone.NONE)
  var mode by mutableStateOf(PlayMode.LOOP)
  private val shuffleHistory=mutableListOf<Int>()
@@ -111,7 +112,8 @@ object Player{
   if(effect==Effect.BLACK_DIAMOND){effect=Effect.NONE;masterOn=false;Store.putStr(c,"effect","NONE");Store.putStr(c,"masterOn","0")}
   else{masterOn=Store.getStr(c,"masterOn","0")=="1"&&effect!=Effect.NONE
    if(effect==Effect.NONE)Store.putStr(c,"masterOn","0")}
-  DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;LxEngine.prewarm(c)}
+  bassLimit=Store.getStr(c,"bass_limit","0")=="1"
+  DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;DspState.bassLimit=bassLimit;LxEngine.prewarm(c)}
  private fun ctx()=appCtx!!
 
  /** 点模式/分类立即停旧歌进加载态:旧版选歌期间旧歌继续播十几秒,像没切过去 */
@@ -435,6 +437,8 @@ object Player{
    appCtx?.let{Store.putStr(it,"masterOn","0")};applyFx();return false}
   masterOn=on;DspState.masterOn=on;appCtx?.let{Store.putStr(it,"masterOn",if(on)"1" else "0")};applyFx();return true}
  fun applyHeadphone(h:Headphone){headphone=h;DspState.headphone=h;appCtx?.let{Store.putStr(it,"headphone",h.name)};applyFx()}
+ /** 0.3.236临时A/B:播放中即时切酒吧/极限档(DSP参数逐采样平滑,不重启不重播),持久化 */
+ fun applyBassLimit(on:Boolean){bassLimit=on;DspState.bassLimit=on;appCtx?.let{Store.putStr(it,"bass_limit",if(on)"1" else "0")};applyFx()}
 
  // 酷我听感近似（非私有算法复刻）+ 耳机官方曲线校正（频段增益 dB，60/230/910/3.6k/14k）
  private fun gains():FloatArray{

@@ -1165,8 +1165,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.235"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.235\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.236"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.236\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1444,7 +1444,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
-  val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
+  val fxLabel=Player.effect.label+(if(Player.effect==Effect.BASS)if(Player.bassLimit)" ·B 极限" else " ·A 酒吧" else "")+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else "" // 0.3.236临时A/B当前档显示
   // 0.3.226量像素:外框同高同顶(截图青372-422/粉373-422),显大在粉字高33>Hi-Res30+图标大,内部收10%
   // 0.3.223胶囊与Hi-Res一样大:同高0.0586W同顶边,字重/图标/描边/非文字区按Hi-Res比例收,消除显大
   // 0.3.221音效徽章胶囊形状修正(用户2026-12-26反馈胶囊变形):
@@ -1750,6 +1750,16 @@ fun parseLyric(raw:String):List<LyricLine>{
      .clickable{Player.applyHeadphone(Headphone.NONE);showToast("外放，不勾选耳机")})
     listOf(Headphone.AKG to 0.045f,Headphone.SONY to 0.353f,Headphone.AIRPODS to 0.662f).forEach{(h,fx)->
      Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f).clickable{Player.applyHeadphone(h)})}
+    // 0.3.236临时A/B开关(超重低音卡内底部小药丸,播放中即时切不重播;选定后撤):A 酒吧默认/B 极限
+    listOf(false to "A 酒吧",true to "B 极限").forEachIndexed{i,(lim,label)->
+     val sel=Player.bassLimit==lim
+     Box(Modifier.offset(x=W*(0.545f+i*0.205f),y=H*0.472f).size(W*0.185f,H*0.032f)
+      .clip(RoundedCornerShape(50)).background(if(sel)Gold else Color.Black.copy(.55f))
+      .border(1.dp,if(sel)Gold else Color.White.copy(.35f),RoundedCornerShape(50))
+      .clickable{Player.applyEffect(Effect.BASS);Player.applyBassLimit(lim);showToast("超重低音 "+label)},
+      contentAlignment=Alignment.Center){
+      Text(label,color=if(sel)Color.Black else Color.White,fontSize=(W.value*0.030f).sp,
+       fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)}}
     Box(Modifier.offset(x=W*0.245f,y=H*0.918f).size(W*0.510f,H*0.038f).clickable{showFx=false})
    }}}
  }

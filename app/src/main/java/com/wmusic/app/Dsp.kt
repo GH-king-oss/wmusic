@@ -24,13 +24,14 @@ object DspState{
  @Volatile var headphone:Headphone=Headphone.NONE
  // 至臻母带叠加层:只能与其它音效叠加,原声下不能开/不生效(0.3.148);不再占用effect槽位
  @Volatile var masterOn:Boolean=false
+ @Volatile var bassLimit:Boolean=false // 0.3.236临时A/B: false=A酒吧档(默认) true=B极限档,只影响超重低音,选定后撤开关
  // 5 段 EQ 增益 dB（60/230/910/3.6k/14k）：音效+耳机叠加，钳制 ±12
  fun gainsDb():FloatArray{
   val base=when(effect){
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
-   Effect.BASS->floatArrayOf(6.6f,3.8f,0.6f,1.2f,1.6f) // 0.3.234外放对齐旧版:230Hz2.4->3.8补100-250Hz厚度,中高910/3.6k/14k不动;实验室相对1k 120Hz+6.86dB(旧+6.54)
+   Effect.BASS->if(bassLimit)floatArrayOf(6.6f,5.2f,0.6f,1.2f,1.6f) else floatArrayOf(6.6f,4.8f,0.6f,1.2f,1.6f) // 0.3.236 A/B:230Hz酒吧4.8/极限5.2,中高910/3.6k/14k两档不动;实验室相对1k酒吧50+11.52/120+8.58,极限+12.14/+9.71dB,合成仿真非真机
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
@@ -45,7 +46,8 @@ object DspState{
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
   Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,1.32f,0.24f,0.353f,0.02f,0.65f,0.06f,0.04f,1.2f,0f,0f,0.27f,0.48f,0.16f,1.6f,0.05f,0.35f,1.5f,-0.2f,-0.1f) // 0.3.234外放单独超重低音实验室对齐旧版+鼓点增强:bassAdd0.70->1.32厚度,makeup0.50->0.353(实际约0.322)响度对齐旧版不整体抬高,subGain2.0->1.5少堆超低,dyn1.5->1.2,harm0.24->0.27,punch1.2->1.6鼓点砰砰,净空-0.8/-0.4->-0.2/-0.1;合成仿真RMS-10.98/crest10.04/相对1k 50+10.28/120+6.86/160+5.85/250+4.56dB,非真机
+  Effect.BASS->if(bassLimit)floatArrayOf(1f,1f,0.06f,14f,0.03f,1.85f,0.24f,0.283f,0.02f,0.65f,0.06f,0.04f,1.8f,0f,0f,0.28f,0.66f,0.22f,2.55f,0.05f,0.35f,2.05f,-0.6f,-0.3f) // 0.3.236 B极限档(扫参脚本原值):bassAdd1.85,makeup0.283(实际约0.258),subGain2.05,dyn1.8,harm0.28,punch2.55,vocal0.66/exciter0.22,净空-0.6/-0.3;合成仿真RMS-10.44/crest9.49/kick1.85dB/THD5.42%,非真机
+   else floatArrayOf(1f,1f,0.06f,14f,0.03f,1.65f,0.24f,0.302f,0.02f,0.65f,0.06f,0.04f,1.6f,0f,0f,0.26f,0.62f,0.21f,2.25f,0.05f,0.35f,1.85f,-0.5f,-0.25f) // 0.3.236 A酒吧档默认:bassAdd1.65,makeup0.302(实际约0.275),subGain1.85,dyn1.6,harm0.26,punch2.25,vocal0.62/exciter0.21,净空-0.5/-0.25;合成仿真RMS-10.63/crest9.69/kick1.72dB/THD4.94%,非真机
   Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
   Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
   Effect.BLACK_DIAMOND->floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
@@ -69,7 +71,7 @@ object DspState{
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
-  Effect.BASS->floatArrayOf(0.8f,0.7f,0.5f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.234:31/62/125Hz低段0.6/0.5/0.2->0.8/0.7/0.5对齐旧版,250Hz以上中高曲线不动
+  Effect.BASS->if(bassLimit)floatArrayOf(1.6f,1.4f,1.1f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) else floatArrayOf(1.4f,1.2f,0.9f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.236 A/B:31/62/125Hz酒吧1.4/1.2/0.9,极限1.6/1.4/1.1,250Hz以上中高曲线两档不动
   Effect.HIFI->floatArrayOf(0.1f,0.1f,0f,-0.3f,-0.2f,0.2f,0.5f,0.7f,0.7f,0.6f)
   Effect.LIVE->floatArrayOf(0.6f,0.5f,0.3f,0f,-0.2f,0.2f,0.5f,0.6f,0.6f,0.5f)
   Effect.BLACK_DIAMOND->floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)}
