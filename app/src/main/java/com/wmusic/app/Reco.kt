@@ -35,8 +35,8 @@ object Reco{
  // 熟悉配额：常听收藏(75/80/70)+久未听10+同类没听过(0/5/10)+新歌5，陌生=exp[1]
  fun decide(cands:List<Candidate>,mode:String,category:String,exploreLevel:String,
   memory:Map<String,Memory>,singerAff:Map<String,Double>,catAff:Map<String,Double>,
-  lessSinger:Set<String>=emptySet(),lessCat:Set<String>=emptySet(),timeBonus:(Candidate)->Double={0.0},
-  now:Long=System.currentTimeMillis(),seed:Long=now,target:Int=100):Result{
+  lessSinger:Set<String>,lessCat:Set<String>,timeBonus:(Candidate)->Double,
+  now:Long,seed:Long,target:Int):Result{
   val day=24L*3600*1000
   // 三级去重：source:id -> variant -> work，同作品留质量/元数据最优
   val byWork=LinkedHashMap<String,Candidate>()

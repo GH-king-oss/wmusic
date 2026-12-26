@@ -290,7 +290,7 @@ object Brain{
   val preferred=prefs[bucket].orEmpty()
   val decided=Reco.decide(cands,mode,cat,exploreLevel(c),memoryMap(c),sa,ca,lessS,lessC,
    timeBonus={cand->if(cat.isEmpty()&&cand.category in preferred)4.0 else 0.0},
-   seed=seed,target=target)
+   now=System.currentTimeMillis(),seed=seed,target=target)
   return decided}
  data class MemorySummary(val totalListenMs:Long,val todayListenMs:Long,val heardSongs:Int,
   val topSingers:List<Pair<String,Double>>,val topCats:List<Pair<String,Double>>,
