@@ -1156,8 +1156,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.198"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.198\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.199"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.199\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1289,7 +1289,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
   drawPath(wavePath(phase,1f),grad,alpha=0.95f,
    style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
-// 封面音柱:原版StarAudioVisualizer.js同算法原生Canvas移植(0.3.198:WebView透明层真机两版不显示,
+// 封面音柱:原版StarAudioVisualizer.js同算法原生Canvas移植(0.3.199:WebView透明层真机两版不显示,
 // 根因在WebView渲染层:柱最小高44逻辑px本应常显,真机全无=canvas未上屏;数据层FFT正常)。
 // 参数与JS逐项一致:48柱/基线925+bleed220/START_X88/TOTAL_W844/BAR_W8.6/MAX_H300/MIN_H44,
 // 五级星LEVEL_CFG/三频异色/触发公式/伴星/花瓣飘落;精灵改径向渐变+十字芒路径等效绘制
@@ -1348,7 +1348,7 @@ private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Floa
     floatArrayOf(40f,50f,240f,330f,480f,1f,2f,2.3f,3.0f,14f,22f,1.85f,1.12f,0.34f),
     floatArrayOf(54f,68f,430f,560f,470f,2f,2f,2.6f,3.4f,16f,26f,2.10f,1.20f,0.38f),
     floatArrayOf(74f,92f,620f,780f,460f,3f,3f,3.0f,3.8f,18f,30f,2.40f,1.32f,0.42f))
-   fun colorOf(i:Int):Pair<Color,Color>=when{
+   fun colorOf(i:Int):Pair<Color,Color> = when{
     i<=12->Color(0xFF39F3FF) to Color(0xFFB8FBFF)
     i==13->Color(0xFF6FBFFF) to Color(0xFFD4F3FF)
     i<=28->Color(0xFFB27CFF) to Color(0xFFE4CCFF)
@@ -1536,13 +1536,13 @@ private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Floa
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
   // 胶囊行:宽高都按屏宽同源计算=素材原比例(青1456x434/粉2097x486,高同为0.0586W),
   // 旧版宽按W高按H,屏比不同就拉伸变形+字压图标(0.3.148);字号按定稿图比例,长标签自动缩小
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.198胶囊拉宽:青0.197->0.205W与粉协调
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.199胶囊拉宽:青0.197->0.205W与粉协调
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  // 粉胶囊按字数自动收缩(0.3.198):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
+  // 粉胶囊按字数自动收缩(0.3.199):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
   // 高/圆角/字号与左青胶囊一致紧凑饱满,不拉宽变形
   val fxMeasurer=rememberTextMeasurer();val fxDensity=LocalDensity.current
   val fxTextW=remember(fxLabel,W){with(fxDensity){fxMeasurer.measure(fxLabel,
@@ -1559,8 +1559,7 @@ private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Floa
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
   // 动态封面叠加素材封面框内:点封面切极光/星云/关,动画只在封面内
   Box(Modifier.offset(x=W*0.138f,y=H*0.259f).size(W*0.724f,H*0.313f)
-   .clip(RoundedCornerShape(16.dp))
-   .border(1.2.dp,Brush.horizontalGradient(listOf(Cyan,Color(0xFF8A5CFF),Pink)),RoundedCornerShape(16.dp))
+   .clip(RoundedCornerShape(16.dp)) // 0.3.199去双框:素材自带霓虹框,只留一圈,删代码border防封面上多一条线
    .clickable{
     playFx=when(playFx){"aurora"->"nebula";"nebula"->"off";else->"aurora"}
     ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
