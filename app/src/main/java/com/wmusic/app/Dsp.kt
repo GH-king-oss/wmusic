@@ -30,7 +30,7 @@ object DspState{
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
-   Effect.BASS->floatArrayOf(6.6f,1.4f,0.6f,1.2f,1.6f) // 0.3.230超重加重不糊:60Hz+0.6,230Hz-0.4收糊,中高910/3.6k/14k不动
+   Effect.BASS->floatArrayOf(6.6f,2.4f,0.6f,1.2f,1.6f) // 0.3.233恢复旧版厚度:230Hz1.4->2.4补100-250Hz肉感,中高910/3.6k/14k不动
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
@@ -45,7 +45,7 @@ object DspState{
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
   Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0.14f,0.24f,0.68f,0.02f,0.65f,0.06f,0.04f,1.4f,0f,0f,0.18f,0.48f,0.16f,0.9f,0.05f,0.35f,1.45f,-0.8f,-0.4f) // 0.3.232限幅占用5%:subGain2.0->1.45+释放0.0012->0.004,限幅后增益1.08->1.18补满,中高EQ不动,仿真占用22.7%->5.0%
+  Effect.BASS->floatArrayOf(1f,1f,0.06f,14f,0.03f,0.70f,0.24f,0.50f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.48f,0.16f,1.2f,0.05f,0.35f,2.0f,-0.8f,-0.4f) // 0.3.233恢复旧版比例厚度:bassAdd0.14->0.70,makeup0.68->0.50人声压回,subGain1.45->2.0,harm/punch/dyn回旧版0.24/1.2/1.5,中高不动;仿真50Hz相对1k+10.70dB/120Hz+5.18dB/1k-2.34dB
   Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
   Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
   Effect.BLACK_DIAMOND->floatArrayOf(1f,1.34f,0.28f,14f,0.22f,0.32f,0.18f,0.692f,0.025f,0.72f,0.22f,0.16f,0.7f,0.25f,0.35f,0.10f,0.32f,0.10f,0.35f,0.35f,0.30f,0.12f,-0.9f,-0.7f) // 黑钻蝰蛇母带:借鉴Breeze性格思路自研进化,响度对齐/浑浊净空/真峰值干净,非照搬兴奋参数 // C位深度+临场/激励/冲击,分频拓宽保外放
@@ -69,7 +69,7 @@ object DspState{
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
-  Effect.BASS->floatArrayOf(0.6f,0.5f,-0.8f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.214:125Hz-0.8收泄漏不糊人声,250-8k中高音优质曲线补人声临场空气
+  Effect.BASS->floatArrayOf(0.6f,0.5f,0.2f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.233:125Hz-0.8->+0.2恢复厚度,250Hz以上中高曲线不动
   Effect.HIFI->floatArrayOf(0.1f,0.1f,0f,-0.3f,-0.2f,0.2f,0.5f,0.7f,0.7f,0.6f)
   Effect.LIVE->floatArrayOf(0.6f,0.5f,0.3f,0f,-0.2f,0.2f,0.5f,0.6f,0.6f,0.5f)
   Effect.BLACK_DIAMOND->floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)}
@@ -601,7 +601,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    val target=min(1f,(0.80f+0.08f*clubMix)/max(pk,1e-6f)) // 0.3.226酒吧档限幅天花板0.88防爆音(软削封顶0.90兜底)
    val coef=if(target<limGain)0.044f else 0.00028f+0.00372f*clubMix;limGain+=coef*(target-limGain) // 0.3.232酒吧档释放->0.004,限幅占用约5%(仿真),鼓点不被压平
    val dl=laBuf[laPos*2];val dr=laBuf[laPos*2+1];laBuf[laPos*2]=outL;laBuf[laPos*2+1]=outR;laPos=(laPos+1)%96
-   val postGain=1f+0.18f*clubMix;outL=softClip(dl*limGain*postGain,clubMix);outR=softClip(dr*limGain*postGain,clubMix) // 限幅后增益补音量,软削封顶防爆
+   val postGain=1f+0.05f*clubMix;outL=softClip(dl*limGain*postGain,clubMix);outR=softClip(dr*limGain*postGain,clubMix) // 限幅后增益补音量,软削封顶防爆
    if(++lvlCount>=512){lvlCount=0 // 约86Hz发布分频包络:低=bassFastEnv(120Hz下) 中=人声带 高=空气带
     DspState.bassLevel=(bassFastEnv*4.2f).coerceIn(0f,1f)
     DspState.midLevel=(max(0f,meterMidEnv-0.9f*bassFastEnv)*5.0f).coerceIn(0f,1f)
