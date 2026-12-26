@@ -1156,8 +1156,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.200"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.200\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.201"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.201\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1289,190 +1289,78 @@ fun parseLyric(raw:String):List<LyricLine>{
    style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
   drawPath(wavePath(phase,1f),grad,alpha=0.95f,
    style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
-// 封面音柱:原版StarAudioVisualizer.js同算法原生Canvas移植(0.3.200:WebView透明层真机两版不显示,
-// 根因在WebView渲染层:柱最小高44逻辑px本应常显,真机全无=canvas未上屏;数据层FFT正常)。
-// 参数与JS逐项一致:48柱/基线925+bleed220/START_X88/TOTAL_W844/BAR_W8.6/MAX_H300/MIN_H44,
-// 五级星LEVEL_CFG/三频异色/触发公式/伴星/花瓣飘落;精灵改径向渐变+十字芒路径等效绘制
-private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Float,val level:Int,val color:Color,val bright:Color,
- var phaseUp:Boolean=true,var vx:Float=0f,var vy:Float=0f,val gravUp:Float,val fallMaxLife:Float,val fallVy:Float,val terminalVy:Float,
- val swayPhase:Float,val swayAmp:Float,val swayFreq:Float,var rot:Float,val spin:Float,val haloMul:Float,val rayMul:Float,val holdRatio:Float,
- var fallAge:Float=0f,val trail:MutableList<Offset> = mutableListOf())
+// 封面音柱:修复版StarAudioVisualizer.js(ResizeObserver/尺寸0重试/IDLE底座66/bottomScrim0.22/
+// getDebugInfo/hasData新鲜度)透明WebView叠加;canvas absolute left0 bottom0 width100% height122%
+// z-index2 pointer-events none;Android透明+clipChildren false,星弹出不被裁
 @Composable fun CoverA4(playing:Boolean,songKey:String,modifier:Modifier=Modifier){
- val curH=remember{FloatArray(48){44f}}
- val stars=remember{mutableListOf<VizStar>()}
- val pending=remember{mutableListOf<FloatArray>()} // delay,i,h,level,ultra
- val bandPeakEma=remember{floatArrayOf(0.25f,0.20f,0.15f)}
- val barCd=remember{FloatArray(48)};val bandCd=remember{FloatArray(3)}
- var globalCd by remember{mutableFloatStateOf(0f)};var suppressComp by remember{mutableFloatStateOf(0f)}
- var frame by remember{mutableLongStateOf(0L)}
- LaunchedEffect(songKey){stars.clear();pending.clear()}
- LaunchedEffect(playing){
-  if(!playing)return@LaunchedEffect
-  var last=withFrameNanos{it}
+ val webRef=remember{mutableStateOf<WebView?>(null)}
+ var ready by remember{mutableStateOf(false)}
+ AndroidView(factory={ctx->
+  WebView(ctx).apply{
+   setBackgroundColor(AndroidColor.TRANSPARENT)
+   setLayerType(View.LAYER_TYPE_HARDWARE,null)
+   clipChildren=false;clipToPadding=false // 出血区星不被裁
+   isClickable=false;isFocusable=false;isFocusableInTouchMode=false
+   isVerticalScrollBarEnabled=false;isHorizontalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER
+   setOnTouchListener{_,_->false}
+   settings.javaScriptEnabled=true
+   settings.allowFileAccess=true
+   settings.allowContentAccess=false
+   settings.allowFileAccessFromFileURLs=false
+   settings.allowUniversalAccessFromFileURLs=false
+   settings.domStorageEnabled=false
+   settings.useWideViewPort=true // meta viewport=device-width:布局视口=WebView CSS宽
+   settings.loadWithOverviewMode=false
+   setInitialScale(0)
+   webViewClient=object:WebViewClient(){
+    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
+     return !request.url.toString().startsWith("file:///android_asset/")}
+    override fun onPageFinished(view:WebView,url:String){
+     view.evaluateJavascript("if(window.viz){viz.resize();}",null);ready=true}}
+   val vizJs=ctx.assets.open("StarAudioVisualizer.js").bufferedReader().readText()
+   val html="""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:visible}
+.player-cover-wrap{position:absolute;left:0;bottom:0;width:100%;height:81.97%;overflow:visible}
+.viz-overlay{position:absolute;left:0;bottom:0;width:100%;height:122%;z-index:2;pointer-events:none;background:transparent}</style>
+</head><body><div class="player-cover-wrap"><canvas id="vizCanvas" class="viz-overlay"></canvas></div>
+<script>
+$vizJs
+</script>
+<script>
+var viz=new StarAudioVisualizer(document.getElementById('vizCanvas'),{
+ bleedTop:220,drawCardBg:false,drawFrame:false,allowPopOutCanvas:true,
+ popOutMinLevel:4,popOutDistLv4:70,popOutDistLv5:190,sensitivity:1.0});
+window.viz=viz;viz.start();
+window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
+</script></body></html>"""
+   loadDataWithBaseURL("file:///android_asset/",html,"text/html","utf-8",null)
+   webRef.value=this}},
+  modifier=modifier.zIndex(2f))
+ LaunchedEffect(ready,playing){
+  if(!ready)return@LaunchedEffect
+  val web=webRef.value?:return@LaunchedEffect
+  if(!playing){web.evaluateJavascript("if(window.viz)viz.pause();",null);return@LaunchedEffect}
+  web.evaluateJavascript("if(window.viz){viz.resize();viz.resume();}",null)
   while(true){
-   val now=withFrameNanos{it};val dt=((now-last)/1e9f).coerceIn(0.001f,0.05f);last=now
-   // 频谱:真实48段FFT;无数据(MediaPlayer兜底)三包络展开
-   val spec=DspState.spectrum48;val hasData=spec.max()>0.02f
-   val norm=FloatArray(48){i->
-    var raw=if(hasData)spec[i] else {val t=i/47f
-     if(t<0.5f)DspState.bassLevel+(DspState.midLevel-DspState.bassLevel)*t*2f
-     else DspState.midLevel+(DspState.highLevel-DspState.midLevel)*(t-0.5f)*2f}
-    raw=max(0f,(raw-0.10f)/0.90f)
-    raw*=if(i<=13)0.96f else if(i<=29)1.18f else 1.42f
-    var v=min(1f,raw).pow(1.65f);if(v<0.045f)v=0f;v}
-   for(i in 0 until 48){
-    val target=44f+norm[i]*(300f-44f)
-    val k=if(target>curH[i])0.78f else 0.18f
-    curH[i]=(curH[i]+(target-curH[i])*k).coerceIn(44f,300f)
-    if(barCd[i]>0)barCd[i]-=dt}
-   // 三频统计与触发(JS同公式)
-   val bands=arrayOf(0..13,14..29,30..47)
-   data class BI(val maxVal:Float,val maxIdx:Int,val avg:Float,val rise:Float,val climax:Float,val level:Int,val ultra:Boolean)
-   val infos=bands.mapIndexed{b,r->
-    var mv=0f;var mi=r.first;var sum=0f
-    for(i in r){sum+=norm[i];if(norm[i]>mv){mv=norm[i];mi=i}}
-    val avg=sum/(r.last-r.first+1)
-    val rise=max(0f,mv-bandPeakEma[b]);bandPeakEma[b]=bandPeakEma[b]*0.78f+mv*0.22f
-    val climax=(mv*0.62f+rise*1.6f+max(0f,mv-avg)*0.5f).coerceIn(0f,1f)
-    val score=climax*0.72f+mv*0.28f
-    var level=when{score>=0.86f&&(rise>0.055f||mv>0.86f)->5;score>=0.74f->4;score>=0.60f->3;score>=0.48f->2;else->1}
-    var ultra=false;if(b==2&&mi>=46){ultra=true;level=min(level,2)}
-    BI(mv,mi,avg,rise,climax,level,ultra)}
-   if(globalCd>0)globalCd-=dt;if(suppressComp>0)suppressComp-=dt
-   for(b in 0..2)if(bandCd[b]>0)bandCd[b]-=dt
-   fun rand(a:Float,b:Float)=a+kotlin.random.Random.nextFloat()*(b-a)
-   // LEVEL_CFG: size,rise,grav,compMin,compMax,life,sway,haloMul,rayMul,hold
-   val lvlCfg=arrayOf(
-    floatArrayOf(20f,26f,60f,95f,520f,0f,0f,1.7f,2.2f,8f,14f,1.45f,1.00f,0.30f),
-    floatArrayOf(29f,37f,130f,190f,500f,0f,1f,2.0f,2.6f,11f,18f,1.65f,1.06f,0.32f),
-    floatArrayOf(40f,50f,240f,330f,480f,1f,2f,2.3f,3.0f,14f,22f,1.85f,1.12f,0.34f),
-    floatArrayOf(54f,68f,430f,560f,470f,2f,2f,2.6f,3.4f,16f,26f,2.10f,1.20f,0.38f),
-    floatArrayOf(74f,92f,620f,780f,460f,3f,3f,3.0f,3.8f,18f,30f,2.40f,1.32f,0.42f))
-   fun colorOf(i:Int):Pair<Color,Color> = when{
-    i<=12->Color(0xFF39F3FF) to Color(0xFFB8FBFF)
-    i==13->Color(0xFF6FBFFF) to Color(0xFFD4F3FF)
-    i<=28->Color(0xFFB27CFF) to Color(0xFFE4CCFF)
-    i==29->Color(0xFFD86CFF) to Color(0xFFF1D4FF)
-    i<=45->Color(0xFFFF69D8) to Color(0xFFFFD0F4)
-    else->Color(0xFFFF86E8) to Color(0xFFFFE2F8)}
-   fun emit(i:Int,h:Float,level:Int,companion:Boolean,ultra:Boolean){
-    if(stars.size+pending.size>=46)return
-    val eff=if(companion)max(1,level-1) else level
-    val c=lvlCfg[eff-1];val step=844f/48f
-    val x=88f+i*step+step/2f+if(companion)(kotlin.random.Random.nextFloat()-0.5f)*34f else 0f
-    val originTopY=1145f-h // bleed220+基线925
-    var size=rand(c[0],c[1]);if(companion)size*=0.72f;if(ultra)size*=0.86f
-    var rise=rand(c[2],c[3])*(if(companion)0.86f else 1f)
-    if(eff>=4&&!companion){
-     val pop=if(eff>=5)190f else 70f
-     rise=max(rise,originTopY-(220f-pop))}
-    val actualRise=min(rise,max(80f,originTopY-10f))
-    val (col,bright)=colorOf(i)
-    stars.add(VizStar(x,originTopY,originTopY,size,eff,col,bright,
-     vx=(kotlin.random.Random.nextFloat()-0.5f)*(if(companion)40f else 16f+eff*5f),
-     vy=-sqrt(2f*c[4]*actualRise),gravUp=c[4],fallMaxLife=rand(c[7],c[8]),
-     fallVy=rand(22f,32f),terminalVy=rand(50f,68f)-eff*3f,
-     swayPhase=kotlin.random.Random.nextFloat()*6.283f,swayAmp=rand(c[9],c[10]),
-     swayFreq=rand(0.55f,1.0f),rot=(kotlin.random.Random.nextFloat()-0.5f)*0.18f,
-     spin=(kotlin.random.Random.nextFloat()-0.5f)*(0.10f+eff*0.018f),
-     haloMul=c[11],rayMul=c[12],holdRatio=c[13]))}
-   val cands=(0..2).filter{b->val inf=infos[b]
-    inf.maxVal>=0.42f&&inf.climax>=0.45f&&(inf.rise>0.032f||inf.maxVal>0.70f)&&barCd[inf.maxIdx]<=0&&bandCd[b]<=0}
-   if(cands.isNotEmpty()&&globalCd<=0){
-    val win=cands.sortedWith(compareByDescending<Int>{infos[it].level}.thenByDescending{it}
-     .thenByDescending{infos[it].climax*0.72f+infos[it].maxVal*0.28f}).first()
-    val inf=infos[win];emit(inf.maxIdx,curH[inf.maxIdx],inf.level,false,inf.ultra)
-    if(inf.level>=4)suppressComp=0.28f
-    val c=lvlCfg[inf.level-1]
-    var comp=c[5].toInt()+kotlin.random.Random.nextInt((c[6]-c[5]).toInt()+1)
-    if(inf.level==2&&kotlin.random.Random.nextFloat()>0.45f)comp=0
-    if(suppressComp>0.05f)comp=min(comp,1);comp=min(comp,2)
-    for(k in 1..comp)pending.add(floatArrayOf(k*rand(0.075f,0.13f),inf.maxIdx.toFloat(),
-     max(44f,curH[inf.maxIdx]*(0.88f-k*0.07f)),inf.level.toFloat(),if(inf.ultra)1f else 0f))
-    barCd[inf.maxIdx]=0.18f
-    bandCd[win]=when{inf.level>=5->0.38f;inf.level>=4->0.30f;inf.level>=3->0.24f;else->0.20f}
-    globalCd=when{inf.level>=5->0.20f;inf.level>=4->0.15f;else->0.085f}}
-   val pit=pending.iterator()
-   while(pit.hasNext()){val p=pit.next();p[0]-=dt
-    if(p[0]<=0){if(suppressComp<=0.02f)emit(p[1].toInt(),p[2],p[3].toInt(),true,p[4]>0.5f);pit.remove()}}
-   // 星运动:上升重力->顶点转花瓣飘落
-   val sit=stars.iterator()
-   while(sit.hasNext()){val st=sit.next()
-    if(st.phaseUp){
-     st.vy+=st.gravUp*dt;st.x+=st.vx*dt;st.y+=st.vy*dt
-     if(st.vy>=-12f||st.y<=10f){st.phaseUp=false;st.fallAge=0f;st.vy=st.fallVy;st.vx*=0.20f}
-    }else{
-     st.fallAge+=dt;val tf=st.fallAge/st.fallMaxLife
-     if(tf>=1f||st.y>1240f){sit.remove();continue}
-     val targetVy=st.terminalVy*(1f+tf*0.22f)
-     st.vy+=(targetVy-st.vy)*min(1f,dt*1.6f);st.vx*=0.92f.pow(dt*60f)
-     val sway=sin(st.swayPhase+st.fallAge*st.swayFreq*6.283f)*st.swayAmp
-     st.x+=(st.vx+sway*0.5f)*dt;st.y+=st.vy*dt;st.rot+=st.spin*dt}
-    st.trail.add(Offset(st.x,st.y))
-    val maxTrail=if(st.level>=4)7 else 5
-    while(st.trail.size>maxTrail)st.trail.removeAt(0)}
-   frame=now}}
- Canvas(modifier){
-  frame // 读帧号触发重绘
-  val sx=size.width/1000f;val sy=size.height/1220f
-  withTransform({scale(sx,sy,Offset.Zero)}){
-   // 48柱:渐变色带+双层柔光+实心+顶部高光(JS同画法)
-   val stops=listOf(0f to Color(0xFF39F3FF),0.25f to Color(0xFF4FA0FF),0.5f to Color(0xFF8E6BFF),
-    0.75f to Color(0xFFD95CFF),1f to Color(0xFFFF5CC0))
-   fun barColor(i:Int):Color{val t=i/47f
-    for(k in 0 until stops.size-1){val(a,ca)=stops[k];val(b,cb)=stops[k+1]
-     if(t in a..b){val u=(t-a)/(b-a)
-      return Color(ca.red+(cb.red-ca.red)*u,ca.green+(cb.green-ca.green)*u,ca.blue+(cb.blue-ca.blue)*u)}}
-    return stops.last().second}
-   val step=844f/48f
-   for(i in 0 until 48){
-    val h=curH[i];val x=88f+i*step+(step-8.6f)/2f;val y=1145f-h;val col=barColor(i)
-    drawRoundRect(col.copy(alpha=0.16f),Offset(x-3.5f,y-3.5f),androidx.compose.ui.geometry.Size(15.6f,h+7f),
-     androidx.compose.ui.geometry.CornerRadius(7.8f,7.8f))
-    drawRoundRect(col.copy(alpha=0.28f),Offset(x-1.5f,y-1.5f),androidx.compose.ui.geometry.Size(11.6f,h+3f),
-     androidx.compose.ui.geometry.CornerRadius(5.8f,5.8f))
-    drawRoundRect(col,Offset(x,y),androidx.compose.ui.geometry.Size(8.6f,h),
-     androidx.compose.ui.geometry.CornerRadius(4.3f,4.3f))
-    drawRoundRect(Color.White.copy(alpha=0.24f),Offset(x+1.5f,y+1f),
-     androidx.compose.ui.geometry.Size(5.6f,min(5f,h)),androidx.compose.ui.geometry.CornerRadius(2.5f,2.5f))}
-   // 星光:光晕径向渐变+十字芒(色散/斜副芒/主芒/白芒)+白芯,plus混合
-   for(st in stars){
-    var scale=1f;var alpha=0.98f;var dissolve=0f
-    if(!st.phaseUp){
-     val tf=st.fallAge/st.fallMaxLife
-     if(tf<st.holdRatio){scale=1f;alpha=0.97f;dissolve=0f}
-     else{val u=(tf-st.holdRatio)/(1f-st.holdRatio)
-      scale=1f-u.pow(1.25f)*0.92f;alpha=0.97f*(1f-u).pow(0.85f);dissolve=min(1f,u*1.12f)}
-     if(st.y>st.originTopY-36f)dissolve=max(dissolve,0.82f)}
-    if(alpha<=0.015f)continue
-    // 尾迹星尘
-    for(k in st.trail.indices){val tr=st.trail[k];val ratio=k.toFloat()/max(1,st.trail.size)
-     val dotR=max(1.2f,st.size*0.085f*scale*(0.45f+ratio*0.55f))
-     drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha=ratio*alpha*0.24f),
-      st.color.copy(alpha=ratio*alpha*0.16f),Color.Transparent),tr,dotR),dotR,tr,blendMode=BlendMode.Plus)}
-    val halfLen=st.size*0.52f*st.rayMul*scale;if(halfLen<0.6f)continue
-    val rayFactor=max(0f,1f-dissolve.pow(0.92f)*1.03f);val rayLen=halfLen*rayFactor
-    val haloR=halfLen*st.haloMul*(1f+dissolve*0.32f)
-    drawCircle(Brush.radialGradient(listOf(
-     st.color.copy(alpha=alpha*(0.55f+st.level*0.045f)*0.72f),
-     st.color.copy(alpha=alpha*(0.55f+st.level*0.045f)*0.30f),Color.Transparent),
-     Offset(st.x,st.y),haloR),haloR,Offset(st.x,st.y),blendMode=BlendMode.Plus)
-    fun cross(len:Float,root:Float,col:Color,a:Float,rot:Float,ox:Float=0f){
-     if(len<=1.2f||a<=0.01f)return
-     withTransform({translate(st.x+ox,st.y);rotate((st.rot+rot)*57.2958f,Offset.Zero)}){
-      for(k in 0..1){withTransform({rotate(k*90f,Offset.Zero)}){
-       val path=Path().apply{moveTo(0f,-len);lineTo(len*root,0f);lineTo(0f,len);lineTo(-len*root,0f);close()}
-       drawPath(path,col.copy(alpha=a),blendMode=BlendMode.Plus)}}}}
-    cross(rayLen*1.03f,0.078f,Color(0xFF66F0FF),alpha*0.26f,0.014f,-1.8f)
-    cross(rayLen*1.03f,0.078f,Color(0xFFFF6BEC),alpha*0.24f,-0.014f,1.8f)
-    cross(rayLen*0.40f,0.1875f,st.color,alpha*0.40f,0.785f)
-    cross(rayLen,0.088f,st.color,alpha*0.96f,0f)
-    cross(rayLen*0.78f,0.043f,Color.White,alpha*0.95f,0f)
-    val coreScale=1f-dissolve.pow(1.65f)*0.52f
-    val coreR=max(2.2f,halfLen*0.22f*coreScale*(1f+dissolve*0.34f))
-    drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha=alpha),
-     st.bright.copy(alpha=alpha*0.92f),st.color.copy(alpha=alpha*0.55f),Color.Transparent),
-     Offset(st.x,st.y),coreR),coreR,Offset(st.x,st.y),blendMode=BlendMode.Plus)}}}}
+   val spec=DspState.spectrum48
+   val hasData=spec.max()>0.02f
+   val arr=FloatArray(48){i->
+    if(hasData)spec[i].coerceIn(0f,1f) else {
+     val t=i/47f
+     val b=if(t<0.5f)DspState.bassLevel+(DspState.midLevel-DspState.bassLevel)*t*2f
+      else DspState.midLevel+(DspState.highLevel-DspState.midLevel)*(t-0.5f)*2f}
+     b.coerceIn(0f,1f)}}
+   val js=arr.joinToString(",","window.onNativeSpectrum&&window.onNativeSpectrum([","]);"){
+    String.format(java.util.Locale.US,"%.3f",it)}
+   web.evaluateJavascript(js,null)
+   delay(33)}}
+ LaunchedEffect(songKey,ready){
+  if(ready)webRef.value?.evaluateJavascript("if(window.viz)viz.clearStars();",null)}
+ DisposableEffect(Unit){onDispose{
+  webRef.value?.evaluateJavascript("if(window.viz)viz.destroy();",null)
+  webRef.value?.stopLoading();webRef.value?.loadUrl("about:blank")
+  webRef.value?.destroy();webRef.value=null}}}
 @Composable fun PlayPage(showToast:(String)->Unit,goHome:()->Unit){
  // 系统返回回主页不退出(弹窗打开时弹窗先处理返回)
  BackHandler{goHome()}
@@ -1536,13 +1424,13 @@ private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Floa
     fontSize=(W.value*0.033f).sp,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis)}
   // 胶囊行:宽高都按屏宽同源计算=素材原比例(青1456x434/粉2097x486,高同为0.0586W),
   // 旧版宽按W高按H,屏比不同就拉伸变形+字压图标(0.3.148);字号按定稿图比例,长标签自动缩小
-  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.200胶囊拉宽:青0.197->0.205W与粉协调
+  Box(Modifier.offset(x=W*0.097f,y=H*0.209f).size(W*0.205f,W*0.0586f),contentAlignment=Alignment.Center){ // 0.3.201胶囊拉宽:青0.197->0.205W与粉协调
    Image(painterResource(R.drawable.capsule_quality),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
   val fxLabel=Player.effect.label+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else ""
-  // 粉胶囊按字数自动收缩(0.3.200):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
+  // 粉胶囊按字数自动收缩(0.3.201):宽=左菱形区+文字实测宽+右音符区+内边距,3字短5字长,
   // 高/圆角/字号与左青胶囊一致紧凑饱满,不拉宽变形
   val fxMeasurer=rememberTextMeasurer();val fxDensity=LocalDensity.current
   val fxTextW=remember(fxLabel,W){with(fxDensity){fxMeasurer.measure(fxLabel,
@@ -1563,7 +1451,7 @@ private class VizStar(var x:Float,var y:Float,val originTopY:Float,val size:Floa
    modifier=Modifier.offset(x=W*0.76f,y=H*0.214f).width(W*0.17f))
   // 动态封面叠加素材封面框内:点封面切极光/星云/关,动画只在封面内
   Box(Modifier.offset(x=W*0.138f,y=H*0.259f).size(W*0.724f,H*0.313f)
-   .clip(RoundedCornerShape(16.dp)) // 0.3.200去双框:素材自带霓虹框,只留一圈,删代码border防封面上多一条线
+   .clip(RoundedCornerShape(16.dp)) // 0.3.201去双框:素材自带霓虹框,只留一圈,删代码border防封面上多一条线
    .clickable{
     playFx=when(playFx){"aurora"->"nebula";"nebula"->"off";else->"aurora"}
     ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)

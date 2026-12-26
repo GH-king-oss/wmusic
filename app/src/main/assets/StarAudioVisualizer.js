@@ -48,6 +48,8 @@
   const BAR_W = 8.6;
   const MAX_H = 300;
   const MIN_H = 44;
+  const IDLE_MIN_H = 66; // 无数据/静默时可见底座(修复文档)
+  const BOTTOM_SCRIM_ALPHA = 0.22;
   const INNER_TOP_IN_CARD = 62;
   const MIN_VERTEX_Y = 10;
 
@@ -274,6 +276,7 @@
 
       // 外部 48 段频段数据
       this.inputBands = new Float32Array(BARS);
+      this.lastDataAt = 0; this.hasData = false; this._resizeRetries = 0;
       this.analyser = null;
       this.freqBytes = null;
       this.binRanges = [];
@@ -314,14 +317,32 @@
       }
 
       this.resize();
+      if (typeof ResizeObserver !== 'undefined') {
+        this._ro = new ResizeObserver(() => this.resize());
+        this._ro.observe(this.canvas);
+        if (this.canvas.parentElement) this._ro.observe(this.canvas.parentElement);
+      }
+    }
+
+    getDebugInfo() {
+      const rect = this.canvas.getBoundingClientRect();
+      return { cssW: rect.width, cssH: rect.height, canvasW: this.canvas.width,
+        canvasH: this.canvas.height, running: this.running, hasData: this.hasData,
+        dataAgeMs: this.lastDataAt ? performance.now() - this.lastDataAt : -1,
+        stars: this.fallingStars.length, maxBarH: Math.max.apply(null, Array.from(this.curH)) };
     }
 
     // ---------- 尺寸自适应 ----------
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = this.canvas.getBoundingClientRect();
-      const cssW = rect.width || this.canvas.width || 1000;
-      const cssH = rect.height || this.canvas.height || this.logicH;
+      if ((!rect.width || !rect.height) && this._resizeRetries < 60) {
+        this._resizeRetries++;
+        setTimeout(() => this.resize(), 50); // 尺寸0重试:AndroidView未布局完时canvas为0
+        return;
+      }
+      const cssW = rect.width || 1000;
+      const cssH = rect.height || this.logicH;
 
       const w = Math.max(1, Math.round(cssW * dpr));
       const h = Math.max(1, Math.round(cssH * dpr));
@@ -345,6 +366,7 @@
         if (v > 1) v = v / 255;
         this.inputBands[i] = clamp(v, 0, 1);
       }
+      this.lastDataAt = performance.now(); this.hasData = true;
     }
 
     /**
@@ -668,7 +690,9 @@
       // ---------- 柱高更新 ----------
       for (let i = 0; i < BARS; i++) {
         this.prevH[i] = this.curH[i];
-        const targetH = MIN_H + this.normNow[i] * (MAX_H - MIN_H);
+        const fresh = this.hasData && (now - this.lastDataAt < 500);
+        const baseH = fresh ? MIN_H : IDLE_MIN_H;
+        const targetH = baseH + this.normNow[i] * (MAX_H - baseH);
         const k = targetH > this.curH[i] ? 0.78 : 0.18;
         this.curH[i] += (targetH - this.curH[i]) * k;
         this.curH[i] = clamp(this.curH[i], MIN_H, MAX_H);
@@ -791,6 +815,13 @@
         ctx.arc(500, this.baseY - 15, 480, Math.PI, 0);
         ctx.fill();
       }
+
+      // 底部衬底渐变(bottomScrimAlpha=0.22,柱在亮封面上也可见)
+      const scrim = ctx.createLinearGradient(0, this.baseY - 340, 0, this.baseY + 30);
+      scrim.addColorStop(0, 'rgba(5,3,18,0)');
+      scrim.addColorStop(1, 'rgba(5,3,18,' + BOTTOM_SCRIM_ALPHA + ')');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, this.baseY - 340, LOGIC_W, 370);
 
       // ---------- 画 48 柱 ----------
       for (let i = 0; i < BARS; i++) {
