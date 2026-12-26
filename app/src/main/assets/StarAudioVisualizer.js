@@ -816,11 +816,13 @@
       }
 
       // 底部衬底渐变(bottomScrimAlpha=0.22,柱在亮封面上也可见)
+      // 0.3.217铺满封面底:衬底延到卡片底边(cardTopOffset+CARD_H),柱底下不再露白带
+      const scrimBot = this.cardTopOffset + CARD_H;
       const scrim = ctx.createLinearGradient(0, this.baseY - 470, 0, this.baseY + 30);
       scrim.addColorStop(0, 'rgba(5,3,18,0)');
       scrim.addColorStop(1, 'rgba(5,3,18,' + BOTTOM_SCRIM_ALPHA + ')');
       ctx.fillStyle = scrim;
-      ctx.fillRect(0, this.baseY - 470, LOGIC_W, 500);
+      ctx.fillRect(0, this.baseY - 470, LOGIC_W, scrimBot - (this.baseY - 470));
 
       // ---------- 画 48 柱 ----------
       for (let i = 0; i < BARS; i++) {
