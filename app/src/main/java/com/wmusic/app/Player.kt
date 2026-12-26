@@ -136,11 +136,11 @@ object Player{
   playing=false;loading=true;pendingLabel=label;error=""}
  fun playList(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?=null,
   type:String=if(refill!=null)"radio" else "fixed",reasons:Map<String,String>=emptyMap(),
-  cats:Map<String,String>=emptyMap(),slots:Map<String,String>=emptyMap(),
+  catMap:Map<String,String>=emptyMap(),slots:Map<String,String>=emptyMap(),
   modeName:String="",category:String=""){
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
   init(c);refillProvider=refill;radio=refill!=null;radioMode=radio&&type=="radio";queueType=type
-  queueReasons=reasons;queueCats=cats;queueSlots=slots
+  queueReasons=reasons;queueCats=catMap;queueSlots=slots
   if(modeName.isNotEmpty())radioModeName=modeName;radioCategory=category;consecutiveFails=0;predeterminedShuffle=-1;shuffleHistory.clear();playedIdx.clear();playedOrder.clear();refillRetryJob?.cancel();nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear()
   if(radio){ // 一次只显示100首:首批不足100首先起播,后台补满100;超过100只取当前起100首
    val uniq=list.distinctBy{Reco.workKey(it)}

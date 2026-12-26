@@ -179,7 +179,7 @@ class MainActivity:ComponentActivity(){
      // 中央播放续上次队列/位置；电台队列恢复续拉上下文
      Player.playList(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
       refill=if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
-      type=savedType,reasons=Player.savedReasons(ctx),cats=Player.savedCats(ctx),
+      type=savedType,reasons=Player.savedReasons(ctx),catMap=Player.savedCats(ctx),
       modeName=savedMode,category=savedCat)
     }else{
      // 无历史才默认模式（尊重已选分类）
@@ -190,7 +190,7 @@ class MainActivity:ComponentActivity(){
        else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)}.getOrNull()}
       if(result!=null&&result.songs.isNotEmpty())
        Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
-        reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category=cat)
+        reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)
       else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}} }}
 }
 
@@ -524,7 +524,7 @@ object RadioEngine{
   tasks+={{MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
    .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}}
   // 搜索长尾：53分类子目录轮换
-  val cats=MusicCats
+  val catMap=MusicCats
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
    tasks+={{strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
@@ -640,7 +640,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("分类加载失败，检查网络")}
    else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),
-    type="radio",reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category=cat)}}
+    type="radio",reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)}}
  fun playMode(m:String){mode=m;Store.putStr(ctx,"home_mode",m)
   val cat=selectedCat
   if(cat.isNotEmpty()){playCategory(cat);return} // 已选分类时点模式=新模式+原分类
@@ -653,7 +653,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
     showToast("加载失败，检查网络")}
    else Player.playList(ctx,result.songs,0,refill=radioRefillFn(ctx,m,""),
-    type="radio",reasons=result.reasons,cats=result.categories,slots=result.slots,modeName=m,category="")}}
+    type="radio",reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category="")}}
  fun onCategoryClick(c:String){
   val sel=if(c=="DJ")"DJ/电音" else c
   if(selectedCat==sel){ // 再点已选分类取消回全库，当前歌不切断，下一批全库
