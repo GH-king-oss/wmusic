@@ -24,7 +24,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import java.io.File
 
 enum class Effect(val label:String){NONE("原声"),PANORAMA_51("全景环绕 5.1"),VOCAL("纯净人声"),BASS("超重低音"),HIFI("一键 HiFi"),LIVE("虚拟现场"),BLACK_DIAMOND("黑钻蝰蛇母带")}
-enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SAMSUNG("三星 Galaxy Buds"),AIRPODS("AirPods Pro")}
+enum class Headphone(val label:String){NONE("不勾选（外放）"),AKG("AKG K240 MKII"),SONY("Sony XM5"),AIRPODS("AirPods Pro")}
 enum class PlayMode(val label:String,val icon:String){
  LOOP("列表循环","↻"),SINGLE("单曲循环","↻¹"),SHUFFLE("随机播放","⇄")} // 模式只有3种:循环/单曲/随机,无顺序(0.3.126)
 
@@ -103,7 +103,8 @@ object Player{
 
  fun init(c:Context){appCtx=c.applicationContext;Net.preheat()
   effect=runCatching{Effect.valueOf(Store.getStr(c,"effect","NONE"))}.getOrDefault(Effect.NONE)
-  headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE").replace("SONY","SAMSUNG"))}.getOrDefault(Headphone.NONE)
+  // 旧存档SAMSUNG槽位迁移到SONY(Sony XM5),已选预设不丢
+  headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE").replace("SAMSUNG","SONY"))}.getOrDefault(Headphone.NONE)
   mode=runCatching{PlayMode.valueOf(Store.getStr(c,"playmode","LOOP"))}.getOrDefault(PlayMode.LOOP) // 旧版存的SEQUENCE已删,回退列表循环
   if(Store.getStr(c,"playmode","LOOP")=="SEQUENCE")Store.putStr(c,"playmode","LOOP")
   // 旧版黑钻占用effect槽位/原声+至臻存档:至臻不能与原声叠加,迁移为原声+至臻关
@@ -445,9 +446,12 @@ object Player{
    Effect.BLACK_DIAMOND->floatArrayOf(5f,2f,0f,4f,5f)}
   val hp=when(headphone){
    Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
-   Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)      // K240 MKII 低频补足
-   Headphone.SAMSUNG->floatArrayOf(-2f,-1f,1f,2f,2f) // Galaxy Buds 低频微收、人声高频微提(近似曲线,非官方数据)
-   Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}  // AirPods Pro 人声/高频
+   // 兜底系统EQ只有5段:取官方10段曲线(不含Preamp)在60/230/910/3.6k/14k的响应值近似,脚本实测
+   // 精确10段在Dsp.kt HeadphoneEq(ExoPlayer主链);AKG/XM5=oratory1990,
+   // AirPods Pro=Rtings HMS II.3 in-ear(见Dsp.kt注释)
+   Headphone.AKG->floatArrayOf(5.7f,-3.4f,-0.1f,4.5f,1.1f)
+   Headphone.SONY->floatArrayOf(-3.3f,-4.1f,1.7f,-0.9f,4.4f)
+   Headphone.AIRPODS->floatArrayOf(2.6f,-0.6f,1.6f,1.0f,-6.1f)}
   val mk=if(masterOn&&effect!=Effect.NONE)0.55f else 0f // 至臻只叠其它音效,原声不叠
   val master=floatArrayOf(5f,2f,0f,4f,5f)
   return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}

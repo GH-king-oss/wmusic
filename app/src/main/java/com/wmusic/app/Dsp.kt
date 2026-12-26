@@ -17,6 +17,9 @@ import kotlin.math.*
 object DspState{
  // 节拍电平(播放页粒子封面/频谱驱动):DSP链实测包络,0~1;MediaPlayer兜底无此数据保持0
  @Volatile var level=0f;@Volatile var bassLevel=0f;@Volatile var midLevel=0f;@Volatile var highLevel=0f
+ // 48段真实FFT频谱(0.3.194 StarAudioVisualizer):只读计量不改音频,40-16000Hz对数分频,值0~1
+ @Volatile var spectrum48:FloatArray=FloatArray(48)
+ @Volatile var spectrumSeq:Long=0
  @Volatile var effect:Effect=Effect.NONE
  @Volatile var headphone:Headphone=Headphone.NONE
  // 至臻母带叠加层:只能与其它音效叠加,原声下不能开/不生效(0.3.148);不再占用effect槽位
@@ -31,14 +34,10 @@ object DspState{
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
-  val hp=when(headphone){
-   Headphone.NONE->floatArrayOf(0f,0f,0f,0f,0f)
-   Headphone.AKG->floatArrayOf(6f,3f,0f,-2f,3f)
-   Headphone.SAMSUNG->floatArrayOf(-2f,-1f,1f,2f,2f)
-   Headphone.AIRPODS->floatArrayOf(2f,0f,3f,3f,2f)}
+  // 耳机曲线已改为独立10段PEQ级联(HeadphoneEq,官方参数原样),不再进5段粗调,防双重叠加
   val master=floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f) // 至臻母带EQ增量
   val mk=if(masterOn&&effect!=Effect.NONE)0.55f else 0f // 只叠其它音效半量,原声不叠
-  return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}
+  return FloatArray(5){(base[it]+master[it]*mk).coerceIn(-12f,12f)}}
  // center, side, rear, rearDelayMs, reflect, bassAdd, airAdd, makeup, hallWet(殿堂混响)
  fun params():FloatArray{
   val eff=effect // 至臻不能单独/原声叠加,只在下方参数靠拢里叠其它音效
@@ -57,7 +56,8 @@ object DspState{
     p[i]=if(i==22||i==23)min(p[i],bd[i]) else p[i]+(bd[i]-p[i])*0.45f}
    p[7]*=0.92f}
   // 耳机曲线与音效EQ叠加时自动留余量:最大增益超5dB部分按一半补偿,防限幅器重压破音
-  val excess=max(0f,(gainsDb().maxOrNull()?:0f)-5f)
+  // 耳机10段含官方Preamp后全频峰值≈0dB(AKG+0.02/XM5+0.04/AirPods-0.04,脚本实测),净峰值计入
+  val excess=max(0f,(gainsDb().maxOrNull()?:0f)+HeadphoneEq.netPeakDb(headphone)-5f)
   if(excess>0f)p[7]*=10f.pow(-excess*0.5f/20f)
   return p}
  // 10段PEQ性格曲线(31.25/62.5/125/250/500/1k/2k/4k/8k/16kHz,Q=1.2):借鉴Breeze曲线辨识度思路自研,
@@ -75,6 +75,48 @@ object DspState{
   val bd10=floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)
   return FloatArray(10){base10[it]+bd10[it]*0.55f}}
  val bypass get()=effect==Effect.NONE&&headphone==Headphone.NONE // 原声至臻不生效,直通
+}
+
+/**
+ * 三副耳机官方/公开校正曲线:10段参数EQ(AutoEq ParametricEQ.txt原样,分毫不差,勿改数值)。
+ * 每段:类型(0=PK峰值/1=LSC低搁架/2=HSC高搁架),Fc Hz,Gain dB,Q;另含官方Preamp dB。
+ * AKG/XM5用oratory1990参数;AirPods Pro在AutoEq results/oratory1990下无任何
+ * 代次条目,用户2026-12-26确认改用Rtings参数(椒盐同源),替换原crinacle 711版。
+ * AKG K240 MKII:oratory1990测量
+ *  https://github.com/jaakkopasanen/AutoEq/blob/master/results/oratory1990/over-ear/AKG%20K240%20MKII/AKG%20K240%20MKII%20ParametricEQ.txt
+ * Sony WH-1000XM5:oratory1990测量
+ *  https://github.com/jaakkopasanen/AutoEq/blob/master/results/oratory1990/over-ear/Sony%20WH-1000XM5/Sony%20WH-1000XM5%20ParametricEQ.txt
+ * Apple AirPods Pro:Rtings测量(HMS II.3 in-ear;与Bruel & Kjaer 5128 in-ear下的
+ *  Apple AirPods Pro2为不同条目,本表非Pro2)
+ *  https://github.com/jaakkopasanen/AutoEq/blob/master/results/Rtings/HMS%20II.3%20in-ear/Apple%20AirPods%20Pro/Apple%20AirPods%20Pro%20ParametricEQ.txt
+ * 含Preamp全频响应峰值≈0dB(脚本实测+0.02/+0.04/-0.04),不额外推限幅器。
+ */
+object HeadphoneEq{
+ // [type,fc,gain,q] x10
+ private val AKG=arrayOf(
+  doubleArrayOf(1.0,105.0,6.2,0.70),doubleArrayOf(0.0,180.0,-4.0,0.56),
+  doubleArrayOf(0.0,4180.0,5.6,3.17),doubleArrayOf(0.0,1605.0,4.7,3.06),
+  doubleArrayOf(0.0,56.0,1.5,1.88),doubleArrayOf(2.0,10000.0,1.2,0.70),
+  doubleArrayOf(0.0,2807.0,-2.7,3.81),doubleArrayOf(0.0,6678.0,-2.4,6.00),
+  doubleArrayOf(0.0,3488.0,2.5,6.00),doubleArrayOf(0.0,558.0,1.5,6.00))
+ private val XM5=arrayOf(
+  doubleArrayOf(1.0,105.0,-3.2,0.70),doubleArrayOf(0.0,2448.0,6.9,2.46),
+  doubleArrayOf(0.0,173.0,-5.6,0.96),doubleArrayOf(0.0,3028.0,-5.4,2.03),
+  doubleArrayOf(0.0,1327.0,3.3,0.58),doubleArrayOf(2.0,10000.0,4.9,0.70),
+  doubleArrayOf(0.0,6110.0,-2.3,5.81),doubleArrayOf(0.0,875.0,-1.2,4.07),
+  doubleArrayOf(0.0,1197.0,1.0,3.28),doubleArrayOf(0.0,63.0,0.4,2.13))
+ private val AIRPODS=arrayOf(
+  doubleArrayOf(1.0,105.0,3.2,0.70),doubleArrayOf(0.0,436.0,-2.6,0.90),
+  doubleArrayOf(0.0,4595.0,2.6,2.54),doubleArrayOf(0.0,918.0,2.4,2.14),
+  doubleArrayOf(0.0,142.0,0.7,1.41),doubleArrayOf(2.0,10000.0,-7.0,0.70),
+  doubleArrayOf(0.0,48.0,-0.4,1.62),doubleArrayOf(0.0,2445.0,0.8,2.39),
+  doubleArrayOf(0.0,1548.0,-0.5,3.19),doubleArrayOf(0.0,5376.0,0.8,6.00))
+ fun filters(h:Headphone):Array<DoubleArray>?=when(h){
+  Headphone.NONE->null;Headphone.AKG->AKG;Headphone.SONY->XM5;Headphone.AIRPODS->AIRPODS}
+ fun preampDb(h:Headphone):Float=when(h){
+  Headphone.NONE->0f;Headphone.AKG->-6.2f;Headphone.SONY->-6.2f;Headphone.AIRPODS->-3.2f}
+ fun netPeakDb(h:Headphone):Float=when(h){ // 含Preamp全频峰值(脚本实测,向上取整到0.1留余量)
+  Headphone.NONE->0f;else->0.1f}
 }
 
 /**
@@ -207,6 +249,47 @@ class SurroundProcessor:BaseAudioProcessor(){
    val out=c[0]*y+c[1]*s[0]+c[2]*s[1]-c[3]*s[2]-c[4]*s[3]
    s[1]=s[0];s[0]=y;s[3]=s[2];s[2]=out;y=out}
   return y}
+ // 耳机官方10段PEQ级联(HeadphoneEq):切耳机时增益/Preamp逐缓冲平滑(约20ms)防爆音,Fc/Q/类型随目标表
+ private var hpCoeff=Array(10){doubleArrayOf(1.0,0.0,0.0,0.0,0.0)}
+ private var hpState=Array(2){Array(10){DoubleArray(4)}}
+ private var hpSmoothGains:FloatArray?=null;private var hpSmoothPreamp=0f;private var hpKey=""
+ private var hpLastTable:Array<DoubleArray>?=null // 关耳机时沿用上一张表衰减增益,防曲线瞬间切断
+ var hpSettled=true;private set
+ private fun shelfCoeff(f:Double,g:Float,q:Double,low:Boolean):DoubleArray{
+  val ff=min(f,sampleRate*0.45);val a=10.0.pow(g/40.0);val w=2*PI*ff/sampleRate
+  val alpha=sin(w)/(2*q);val cw=cos(w);val sq=2*sqrt(a)*alpha
+  val b0:Double;val b1:Double;val b2:Double;val a0:Double;val a1:Double;val a2:Double
+  if(low){b0=a*((a+1)-(a-1)*cw+sq);b1=2*a*((a-1)-(a+1)*cw);b2=a*((a+1)-(a-1)*cw-sq)
+   a0=(a+1)+(a-1)*cw+sq;a1=-2*((a-1)+(a+1)*cw);a2=(a+1)+(a-1)*cw-sq}
+  else{b0=a*((a+1)+(a-1)*cw+sq);b1=-2*a*((a-1)+(a+1)*cw);b2=a*((a+1)+(a-1)*cw-sq)
+   a0=(a+1)-(a-1)*cw+sq;a1=2*((a-1)-(a+1)*cw);a2=(a+1)-(a-1)*cw-sq}
+  return doubleArrayOf(b0/a0,b1/a0,b2/a0,a1/a0,a2/a0)}
+ /** 每缓冲调用:推进平滑并在变化时重算系数;返回当前Preamp线性增益 */
+ private fun updateHpCoeff():Float{
+  val h=DspState.headphone;val table=HeadphoneEq.filters(h);if(table!=null)hpLastTable=table
+  val targetG=FloatArray(10){table?.get(it)?.get(2)?.toFloat()?:0f}
+  val targetPre=HeadphoneEq.preampDb(h)
+  var sg=hpSmoothGains;if(sg==null){sg=targetG.copyOf();hpSmoothGains=sg;hpSmoothPreamp=targetPre}
+  for(i in 0 until 10){sg[i]+=(targetG[i]-sg[i])*0.2f;if(abs(targetG[i]-sg[i])<0.01f)sg[i]=targetG[i]}
+  hpSmoothPreamp+=(targetPre-hpSmoothPreamp)*0.2f
+  if(abs(targetPre-hpSmoothPreamp)<0.01f)hpSmoothPreamp=targetPre
+  hpSettled=sg.indices.all{abs(targetG[it]-sg[it])<0.02f}&&abs(targetPre-hpSmoothPreamp)<0.02f
+  val key="$sampleRate|$h|"+sg.joinToString(","){"%.2f".format(it)}
+  if(key!=hpKey){hpKey=key
+   for(i in 0 until 10){
+    val f=(table?:hpLastTable)?.get(i)
+    hpCoeff[i]=when{
+     f==null||sg[i]==0f->doubleArrayOf(1.0,0.0,0.0,0.0,0.0)
+     f[0]==1.0->shelfCoeff(f[1],sg[i],f[3],true)
+     f[0]==2.0->shelfCoeff(f[1],sg[i],f[3],false)
+     else->peakingCoeff(f[1],sg[i],f[3])}}}
+  return 10f.pow(hpSmoothPreamp/20f)}
+ private fun hpEq(ch:Int,x:Double):Double{
+  var y=x;val st=hpState[ch]
+  for(i in 0 until 10){val c=hpCoeff[i];val s=st[i]
+   val out=c[0]*y+c[1]*s[0]+c[2]*s[1]-c[3]*s[2]-c[4]*s[3]
+   s[1]=s[0];s[0]=y;s[3]=s[2];s[2]=out;y=out}
+  return y}
  // 殿堂混响：Schroeder 4 并联反馈梳状(低通阻尼) + 2 串联全通，左右延迟错开去相关
  private val combMsL=floatArrayOf(29.7f,31.1f,34.5f,36.9f);private val combMsR=floatArrayOf(30.3f,32.9f,35.3f,37.7f)
  private var combL=Array(4){FloatArray(0)};private var combR=Array(4){FloatArray(0)}
@@ -264,6 +347,41 @@ class SurroundProcessor:BaseAudioProcessor(){
   hrirC=resample(hrirContra);hrirI=resample(hrirIpsi);hrirRing=FloatArray(n);hrirPos=0}
 
  private var lvlCount=0
+ // 48段FFT计量:2048点Hann窗,每1024采样算一次(约43Hz/bin@44.1k),只读不改音频
+ private val fftBuf=FloatArray(2048);private var fftPos=0;private var fftCount=0
+ private val fftRe=FloatArray(2048);private val fftIm=FloatArray(2048)
+ private fun feedSpectrum(mono:Float){
+  fftBuf[fftPos]=mono;fftPos=(fftPos+1)%2048
+  if(++fftCount<1024)return;fftCount=0
+  for(i in 0 until 2048){val v=fftBuf[(fftPos+i)%2048]
+   val win=0.5f-0.5f*cos(2*PI*i/2047).toFloat();fftRe[i]=v*win;fftIm[i]=0f}
+  // 迭代FFT
+  var j=0;for(i in 1 until 2048){var bit=1024;while(j and bit!=0){j=j xor bit;bit=bit shr 1};j=j or bit
+   if(i<j){var t=fftRe[i];fftRe[i]=fftRe[j];fftRe[j]=t;t=fftIm[i];fftIm[i]=fftIm[j];fftIm[j]=t}}
+  var len=2;while(len<=2048){val ang=-2*PI/len;val wr=cos(ang).toFloat();val wi=sin(ang).toFloat()
+   var i=0;while(i<2048){var cwr=1f;var cwi=0f
+    for(k in 0 until len/2){val ur=fftRe[i+k];val ui=fftIm[i+k]
+     val vr=fftRe[i+k+len/2]*cwr-fftIm[i+k+len/2]*cwi;val vi=fftRe[i+k+len/2]*cwi+fftIm[i+k+len/2]*cwr
+     fftRe[i+k]=ur+vr;fftIm[i+k]=ui+vi;fftRe[i+k+len/2]=ur-vr;fftIm[i+k+len/2]=ui-vi
+     val nwr=cwr*wr-cwi*wi;cwi=cwr*wi+cwi*wr;cwr=nwr}
+    i+=len};len=len shl 1}
+  val out=FloatArray(48);val binHz=sampleRate/2048.0
+  for(b in 0 until 48){
+   val f0=40.0*Math.pow(400.0,b/48.0);val f1=40.0*Math.pow(400.0,(b+1)/48.0)
+   val b0=max(1,(f0/binHz).toInt());val b1=min(1023,max(b0,(f1/binHz).toInt()))
+   var mx=0f;var sum=0f;var cnt=0
+   for(k in b0..b1){val mag=sqrt(fftRe[k]*fftRe[k]+fftIm[k]*fftIm[k])*4f/2048f
+    if(mag>mx)mx=mag;sum+=mag;cnt++}
+   val mean=if(cnt>0)sum/cnt else 0f
+   // 低频窄带均值,高频宽带均值*0.72+峰值*0.28保留镲片(文档8.5)
+   val amp=if(b<20)mean else mean*0.72f+mx*0.28f
+   // dB映射-65~-5到0~1(文档三)
+   val db=20*log10(amp+1e-6f)
+   out[b]=((db+65f)/60f).coerceIn(0f,1f)}
+  DspState.spectrum48=out;DspState.spectrumSeq++}
+ // 封面A4分频计量(只读不改音频):低120Hz下/中250-2500人声带/高6kHz上,原声直通与音效链同一口径
+ private var meterBassEnv=0f;private var meterMidEnv=0f;private var meterHighEnv=0f
+ private var bpLp120=0f;private var bpLp2500=0f;private var bpLp6000=0f;private var bpHpLp=0f;private var meterHpLp=0f
  private var limGain=1f;private var hpLpL=0f;private var hpLpR=0f
  private var smoothParams:FloatArray?=null;private var smoothGains:FloatArray?=null
  private val tpHistL=FloatArray(8);private val tpHistR=FloatArray(8) // 真峰值4x sinc插值历史
@@ -302,13 +420,27 @@ class SurroundProcessor:BaseAudioProcessor(){
   for(i in sg10.indices){sg10[i]+=(targetG10[i]-sg10[i])*0.2f;if(abs(targetG10[i]-sg10[i])<0.01f)sg10[i]=targetG10[i]}
   // 切音效/耳机时参数与EQ增益平滑过渡(约20ms),防爆音;全关且已过渡完才直通
   for(i in sg.indices){sg[i]+=(targetG[i]-sg[i])*0.2f;if(abs(targetG[i]-sg[i])<0.01f)sg[i]=targetG[i]}
-  val settled=sp.indices.all{it==3||abs(targetP[it]-sp[it])<0.002f}&&sg.indices.all{abs(targetG[it]-sg[it])<0.02f}
-  if(DspState.bypass&&settled){ // 直通也测电平供粒子/频谱(只读duplicate不消费输入)
+  val hpPreampLin=updateHpCoeff() // 耳机10段平滑推进(直通判断前也要推进,关耳机过渡完才直通)
+  val settled=sp.indices.all{it==3||abs(targetP[it]-sp[it])<0.002f}&&sg.indices.all{abs(targetG[it]-sg[it])<0.02f}&&hpSettled
+  if(DspState.bypass&&settled){ // 直通也测分频电平供封面A4(只读duplicate不消费输入,音频原样透传)
+   // 旧版高中低共用同一RMS,柱子整排同起同落不跟频段;改一阶分频:低<120/中250-2500/高>6000
    val dup=input.duplicate().order(ByteOrder.nativeOrder());var sum=0.0;var cnt=0
-   while(dup.remaining()>=2){val v=dup.short/32768f;sum+=v*v;cnt++}
+   fun mlp(fc:Double)=(1-exp(-2*PI*fc/sampleRate)).toFloat()
+   val m120=mlp(120.0);val m2500=mlp(2500.0);val m6000=mlp(6000.0);val mEnv=mlp(30.0)
+   while(dup.remaining()>=2*channels){
+    var m=dup.short/32768f;if(channels==2)m=(m+dup.short/32768f)*0.5f
+    sum+=m*m;cnt++;feedSpectrum(m)
+    bpLp120+=m120*(m-bpLp120);bpLp2500+=m2500*(m-bpLp2500);bpLp6000+=m6000*(m-bpLp6000)
+    val hp=m-bpLp6000;bpHpLp+=m6000*(hp-bpHpLp) // 二阶高通:人声1k不漏进高音带冒星(仿真验证)
+    meterBassEnv+=mEnv*(abs(bpLp120)-meterBassEnv)
+    meterMidEnv+=mEnv*(abs(bpLp2500)-meterMidEnv) // 中频原始包络,发布时减低频包络防鼓点串中
+    meterHighEnv+=mEnv*(abs(hp-bpHpLp)-meterHighEnv)}
    val rms=if(cnt>0)sqrt(sum/cnt).toFloat() else 0f
-   DspState.level=(rms*2.6f).coerceIn(0f,1f);DspState.bassLevel=DspState.level
-   DspState.midLevel=DspState.level;DspState.highLevel=DspState.level
+   DspState.bassLevel=(meterBassEnv*4.2f).coerceIn(0f,1f)
+   DspState.midLevel=(max(0f,meterMidEnv-0.9f*meterBassEnv)*5.0f).coerceIn(0f,1f)
+   DspState.highLevel=(meterHighEnv*9.0f).coerceIn(0f,1f)
+   DspState.level=max((rms*2.6f).coerceIn(0f,1f),
+    max(DspState.bassLevel,max(DspState.midLevel,DspState.highLevel)))
    out.put(input);out.flip();return}
   updateCoeff(sg);updateCoeff10(sg10,sp[22],sp[23])
   val p=sp;p[3]=targetP[3] // 延迟量直接切,增益平滑防爆音
@@ -326,6 +458,7 @@ class SurroundProcessor:BaseAudioProcessor(){
   val aSub=lp(70.0);val aTransFast=(1-exp(-2*PI*80/sampleRate)).toFloat();val aTransSlow=(1-exp(-2*PI*8/sampleRate)).toFloat()
   val decorDL=(sampleRate*0.0031f).toInt().coerceAtLeast(1);val decorDR=(sampleRate*0.0043f).toInt().coerceAtLeast(1)
   val aHp=lp(22.0);val aMidLp=lp(2500.0);val aBassEnv=lp(8.0);val aDe8=lp(8000.0);val aDe45=lp(4500.0);val aDeEnv=lp(60.0) // 0.3.121采样率正确系数(旧硬编码只对44.1kHz准,48kHz频点漂移)
+  val aMeter=lp(30.0) // 封面A4计量包络
   input.order(ByteOrder.nativeOrder())
   while(input.remaining()>=2*channels){
    for(i in p.indices)if(i!=3)p[i]+=(targetP[i]-p[i])*0.002f
@@ -333,7 +466,7 @@ class SurroundProcessor:BaseAudioProcessor(){
    var l=input.short/32768f
    var r=if(channels==2)input.short/32768f else l
    hpLpL+=aHp*(l-hpLpL);hpLpR+=aHp*(r-hpLpR);l-=hpLpL;r-=hpLpR // 22Hz高通去次声,低频推高不浪费余量
-   val mid=(l+r)*0.5f;val side=(l-r)*0.5f
+   val mid=(l+r)*0.5f;val side=(l-r)*0.5f;feedSpectrum(mid)
    // 后环绕：Side 低通延迟（Haas），左右反相去相关
    sideLp+=aSide*(side-sideLp)
    val rearSig=ringSide[(ringPos-rearDelay+ringSide.size)%ringSide.size]
@@ -371,6 +504,10 @@ class SurroundProcessor:BaseAudioProcessor(){
    val hpMid=mid-midLp;transFastEnv+=aTransFast*(abs(hpMid)-transFastEnv);transSlowEnv+=aTransSlow*(abs(hpMid)-transSlowEnv)
    subLp+=aSub*(mid-subLp);val subSig=subGain*bassDyn*subLp
    val airRes=mid-midAirLp;val extra=vocalFocus*(presLp36-presLp700)+exciter*0.5f*(tanh(1.25f*(prevAirRes+(mid-midAirLp)))+tanh(2.5f*(mid-midAirLp)))+punch*max(0f,bassFastEnv-bassEnv)*sign(bassLp)+transient*min(1.2f,max(0f,transFastEnv-transSlowEnv)/(transSlowEnv+0.02f))*hpMid;prevAirRes=airRes
+   // 封面A4计量(只读):中=2500Hz下原始包络(发布减低频),高=7kHz二阶高通,与直通口径一致
+   meterMidEnv+=aMeter*(abs(midLp)-meterMidEnv)
+   meterHpLp+=aAir*(airRes-meterHpLp)
+   meterHighEnv+=aMeter*(abs(airRes-meterHpLp)-meterHighEnv)
    // 后环绕去相关全通(左右3.1/4.3ms不同延迟):包围保留,单声道/外放损失实测全景-1.45→-1.19dB/现场-1.29→-1.16dB
    var rearL=rearSig;var rearR=-rearSig
    if(decor>0f&&decorXL.isNotEmpty()){
@@ -392,7 +529,9 @@ class SurroundProcessor:BaseAudioProcessor(){
    outL+=airAdd*(outL-airLpL);outR+=airAdd*(outR-airLpR)
    if(hallWet>0f){outL+=hallWet*hall(0,outL,hallFb);outR+=hallWet*hall(1,outR,hallFb)}
    if(irWet>0f){val cl=convL;val cr=convR;if(cl!=null&&cr!=null){outL+=irWet*cl.process(outL);outR+=irWet*cr.process(outR)}}
-   outL=(eq10(0,eq(0,outL.toDouble()))*makeup).toFloat();outR=(eq10(1,eq(1,outR.toDouble()))*makeup).toFloat()
+   // 耳机官方10段PEQ+官方Preamp:在音效EQ之后、去齿/动态/限幅之前(线性级联,曲线本身精确)
+   outL=(hpEq(0,eq10(0,eq(0,outL.toDouble())))*makeup*hpPreampLin).toFloat()
+   outR=(hpEq(1,eq10(1,eq(1,outR.toDouble())))*makeup*hpPreampLin).toFloat()
    if(deess>0f){ // 动态去齿音:4.5-8kHz带通,立体声联动包络(取大)保声像不漂移
     deLp8L+=aDe8*(outL-deLp8L);deLp45L+=aDe45*(outL-deLp45L);val bandL=deLp8L-deLp45L
     deLp8R+=aDe8*(outR-deLp8R);deLp45R+=aDe45*(outR-deLp45R);val bandR=deLp8R-deLp45R
@@ -417,10 +556,10 @@ class SurroundProcessor:BaseAudioProcessor(){
    val coef=if(target<limGain)0.044f else 0.00028f;limGain+=coef*(target-limGain)
    val dl=laBuf[laPos*2];val dr=laBuf[laPos*2+1];laBuf[laPos*2]=outL;laBuf[laPos*2+1]=outR;laPos=(laPos+1)%96
    outL=softClip(dl*limGain);outR=softClip(dr*limGain)
-   if(++lvlCount>=512){lvlCount=0 // 约86Hz发布节拍包络:低=bassFastEnv 中=临场包络 高=瞬态包络
-    DspState.bassLevel=(bassFastEnv*3.2f).coerceIn(0f,1f)
-    DspState.midLevel=(transSlowEnv*2.8f).coerceIn(0f,1f)
-    DspState.highLevel=(transFastEnv*3.4f).coerceIn(0f,1f)
+   if(++lvlCount>=512){lvlCount=0 // 约86Hz发布分频包络:低=bassFastEnv(120Hz下) 中=人声带 高=空气带
+    DspState.bassLevel=(bassFastEnv*4.2f).coerceIn(0f,1f)
+    DspState.midLevel=(max(0f,meterMidEnv-0.9f*bassFastEnv)*5.0f).coerceIn(0f,1f)
+    DspState.highLevel=(meterHighEnv*9.0f).coerceIn(0f,1f)
     DspState.level=max(DspState.bassLevel,max(DspState.midLevel,DspState.highLevel))}
    out.putShort((outL*32767f).toInt().coerceIn(-32768,32767).toShort())
    if(channels==2)out.putShort((outR*32767f).toInt().coerceIn(-32768,32767).toShort())
@@ -431,7 +570,9 @@ class SurroundProcessor:BaseAudioProcessor(){
   combL.forEach{it.fill(0f)};combR.forEach{it.fill(0f)};apL.forEach{it.fill(0f)};apR.forEach{it.fill(0f)}
   combLpL.fill(0f);combLpR.fill(0f)
   convL?.reset();convR?.reset();hrirRing.fill(0f);hrirPos=0
-  limGain=1f;laBuf.fill(0f);laPos=0;tpHistL.fill(0f);tpHistR.fill(0f);smoothParams=DspState.params();smoothGains=DspState.gainsDb();smoothGains10=DspState.gains10Db();coeff10Key="";eqState10=Array(2){Array(10){DoubleArray(4)}};clarityState=Array(2){Array(2){DoubleArray(4)}};hpLpL=0f;hpLpR=0f;sideLp=0f;bassLp=0f;airLpL=0f;airLpR=0f;reflLpL=0f;reflLpR=0f;sideLowLp=0f;midEnv=0f;sideEnv=0f;harmHpLp=0f;harmLp=0f;presLp36=0f;presLp700=0f;midAirLp=0f;bassFastEnv=0f;subLp=0f;transFastEnv=0f;transSlowEnv=0f;prevBassLp=0f;prevAirRes=0f;decorXL.fill(0f);decorYL.fill(0f);decorXR.fill(0f);decorYR.fill(0f);decorPos=0;mudLp400L=0f;mudLp200L=0f;mudEnvL=0f;mudLp400R=0f;mudLp200R=0f;mudEnvR=0f;mbLowLpL=0f;mbHighLpL=0f;mbLowLpR=0f;mbHighLpR=0f;mbEnvLowL=0f;mbEnvMidL=0f;mbEnvHighL=0f;mbEnvLowR=0f;mbEnvMidR=0f;mbEnvHighR=0f
+  limGain=1f;laBuf.fill(0f);laPos=0;tpHistL.fill(0f);tpHistR.fill(0f);smoothParams=DspState.params();smoothGains=DspState.gainsDb();smoothGains10=DspState.gains10Db();coeff10Key="";hpKey="";hpSmoothGains=null;hpState=Array(2){Array(10){DoubleArray(4)}};eqState10=Array(2){Array(10){DoubleArray(4)}};clarityState=Array(2){Array(2){DoubleArray(4)}};hpLpL=0f;hpLpR=0f;sideLp=0f;bassLp=0f;airLpL=0f;airLpR=0f;reflLpL=0f;reflLpR=0f;sideLowLp=0f;midEnv=0f;sideEnv=0f;harmHpLp=0f;harmLp=0f;presLp36=0f;presLp700=0f;midAirLp=0f;bassFastEnv=0f;subLp=0f;transFastEnv=0f;transSlowEnv=0f;prevBassLp=0f;prevAirRes=0f;decorXL.fill(0f);decorYL.fill(0f);decorXR.fill(0f);decorYR.fill(0f);decorPos=0;mudLp400L=0f;mudLp200L=0f;mudEnvL=0f;mudLp400R=0f;mudLp200R=0f;mudEnvR=0f;mbLowLpL=0f;mbHighLpL=0f;mbLowLpR=0f;mbHighLpR=0f;mbEnvLowL=0f;mbEnvMidL=0f;mbEnvHighL=0f;mbEnvLowR=0f;mbEnvMidR=0f;mbEnvHighR=0f
+  fftBuf.fill(0f);fftPos=0;fftCount=0;DspState.spectrum48=FloatArray(48)
+  meterBassEnv=0f;meterMidEnv=0f;meterHighEnv=0f;bpLp120=0f;bpLp2500=0f;bpLp6000=0f;bpHpLp=0f;meterHpLp=0f
   eqState=Array(2){Array(5){DoubleArray(4)}}}
  override fun onReset(){onFlush();coeffKey=""}
 }

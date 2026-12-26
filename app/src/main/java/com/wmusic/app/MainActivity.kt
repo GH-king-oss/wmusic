@@ -6,6 +6,11 @@ import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.widget.Toast
+import android.graphics.Color as AndroidColor
+import android.view.View
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.*
 import kotlin.math.*
 
@@ -1150,8 +1156,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.171"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.171\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.196"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.196\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1283,6 +1289,72 @@ fun parseLyric(raw:String):List<LyricLine>{
    style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
   drawPath(wavePath(phase,1f),grad,alpha=0.95f,
    style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
+// 封面StarAudioVisualizer:用户原版JS(assets/StarAudioVisualizer.js)原样嵌入透明WebView,不自画不改参数;
+// 宽=封面宽高=封面高122%(bleedTop220),底对齐封面底,星Lv4/5弹出框顶;WebView不拦截触摸
+@Composable fun CoverA4(playing:Boolean,songKey:String,modifier:Modifier=Modifier){
+ val webRef=remember{mutableStateOf<WebView?>(null)}
+ var ready by remember{mutableStateOf(false)}
+ AndroidView(factory={ctx->
+  WebView(ctx).apply{
+   setBackgroundColor(AndroidColor.TRANSPARENT)
+   setLayerType(View.LAYER_TYPE_HARDWARE,null)
+   isClickable=false;isFocusable=false;isFocusableInTouchMode=false
+   isVerticalScrollBarEnabled=false;isHorizontalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER // 无多余框/滚动条
+   setOnTouchListener{_,_->false}
+   settings.javaScriptEnabled=true
+   settings.allowFileAccess=true
+   settings.allowContentAccess=false
+   settings.allowFileAccessFromFileURLs=false
+   settings.allowUniversalAccessFromFileURLs=false
+   settings.domStorageEnabled=false
+   settings.mediaPlaybackRequiresUserGesture=true
+   webViewClient=object:WebViewClient(){
+    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
+     // 只允许assets内页面,禁止网络/任意文件跳转
+     return !request.url.toString().startsWith("file:///android_asset/")}
+    override fun onPageFinished(view:WebView,url:String){ready=true}}
+   val html="""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:visible}
+.player-cover-wrap{position:relative;width:100%;height:100%;overflow:visible}
+.viz-overlay{position:absolute;left:0;bottom:0;width:100%;height:100%;/*=封面高122%,WebView已含bleedTop*/pointer-events:none;background:transparent}</style>
+</head><body><div class="player-cover-wrap"><canvas id="vizCanvas" class="viz-overlay"></canvas></div>
+<script src="StarAudioVisualizer.js"></script>
+<script>
+var viz=new StarAudioVisualizer(document.getElementById('vizCanvas'),{
+ bleedTop:220,drawCardBg:false,drawFrame:false,allowPopOutCanvas:true,
+ popOutMinLevel:4,popOutDistLv4:70,popOutDistLv5:190,sensitivity:1.0});
+viz.start();
+window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
+</script></body></html>"""
+   loadDataWithBaseURL("file:///android_asset/",html,"text/html","utf-8",null)
+   webRef.value=this}},
+  modifier=modifier)
+ // 频谱喂入:真实48段FFT每33ms节流evaluateJavascript;无FFT(MediaPlayer兜底)三包络展开
+ LaunchedEffect(ready,playing){
+  if(!ready)return@LaunchedEffect
+  val web=webRef.value?:return@LaunchedEffect
+  if(!playing){web.evaluateJavascript("if(window.viz)viz.pause();",null);return@LaunchedEffect}
+  web.evaluateJavascript("if(window.viz)viz.resume();",null)
+  while(true){
+   val spec=DspState.spectrum48
+   val hasData=spec.max()>0.02f
+   val arr=FloatArray(48){i->
+    if(hasData)spec[i].coerceIn(0f,1f) else {
+     val t=i/47f
+     val b=if(t<0.5f)DspState.bassLevel+(DspState.midLevel-DspState.bassLevel)*t*2f
+      else DspState.midLevel+(DspState.highLevel-DspState.midLevel)*(t-0.5f)*2f
+     b.coerceIn(0f,1f)}}
+   val js=arr.joinToString(",","window.onNativeSpectrum&&window.onNativeSpectrum([","]);"){
+    String.format(java.util.Locale.US,"%.3f",it)}
+   web.evaluateJavascript(js,null)
+   delay(33)}}
+ LaunchedEffect(songKey,ready){
+  if(ready)webRef.value?.evaluateJavascript("if(window.viz)viz.clearStars();",null)}
+ DisposableEffect(Unit){onDispose{
+  webRef.value?.evaluateJavascript("if(window.viz)viz.destroy();",null)
+  webRef.value?.stopLoading();webRef.value?.loadUrl("about:blank")
+  webRef.value?.destroy();webRef.value=null}}}
 @Composable fun PlayPage(showToast:(String)->Unit,goHome:()->Unit){
  // 系统返回回主页不退出(弹窗打开时弹窗先处理返回)
  BackHandler{goHome()}
@@ -1382,17 +1454,18 @@ fun parseLyric(raw:String):List<LyricLine>{
      fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
      modifier=Modifier.align(Alignment.TopStart).padding(10.dp)
       .background(Color.Black.copy(.55f),RoundedCornerShape(10.dp)).padding(horizontal=8.dp,vertical=3.dp))
-   var specT by remember{mutableFloatStateOf(0f)}
-   LaunchedEffect(Player.playing){while(true){specT+=0.12f;delay(50)}}
-   Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=12.dp,vertical=7.dp),
-    horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.Bottom){
-    (0 until 64).forEach{i->
-     val band=when{i<22->DspState.bassLevel;i<44->DspState.midLevel;else->DspState.highLevel}
-     val wob=0.55f+0.45f*abs(sin(specT*2.2f+i*0.85f))
-     val hh=if(Player.playing)(5f+band*34f*wob).coerceIn(5f,40f) else 6f
-     Box(Modifier.width(2.dp).height(hh.dp).background(lerp(Cyan,Pink,i/63f).copy(.75f),RoundedCornerShape(2.dp)))}}
    Image(painterResource(R.drawable.badge360),null,
     Modifier.align(Alignment.TopEnd).padding(8.dp).size(W*0.078f,W*0.059f),contentScale=ContentScale.Fit)}
+  // StarAudioVisualizer适配:等比缩放(画布1000x1220不拉伸,星不变形),以原柱位置对齐:
+  // JS柱跨度88~932映射原柱左12dp~右封面宽-4dp,JS基线1145(220+925)映射封面底-3dp;
+  // 封面非正方形(宽高比约1.07)旧版同宽同高122%会横向拉伸6.7%,故WebView按逻辑比例放大居中偏移,星向上出血弹出框顶
+  val coverW=W*0.724f;val coverH=H*0.313f
+  val vizS=(coverW.value-16f)/844f // dp/逻辑px
+  CoverA4(Player.playing&&playFx!="off",song?.key?:"",
+   Modifier.offset(x=W*0.138f+12.dp-(88f*vizS).dp,
+    y=H*0.259f+coverH-3.dp-(1145f*vizS).dp)
+   .size((1000f*vizS).dp,(1220f*vizS).dp)
+   .alpha(if(playFx=="off")0f else 1f)) // 动画关=JS柱星一并隐藏暂停,极光/星云与JS共存(同原柱)
   // 中间波浪条动态叠加(素材静态线位置y约0.518H,盖住静态线随播放律动)
   WaveBar(Player.playing,Modifier.offset(x=0.dp,y=H*0.600f).size(W,H*0.032f))
   // 动态歌词叠加素材歌词区:5行立体渐远非等距+歌词线(发丝淡青粉,长=当前句x1.24,左亮点换句闪亮)
@@ -1548,7 +1621,7 @@ fun parseLyric(raw:String):List<LyricLine>{
        Divider(color=Color.White.copy(.06f))}}}}}
  }
  if(showFx){
-  // 音效管理定稿图1000502397整图面板+透明点击区:全景主卡/精选2x2/耳机AKG三星苹果/当前效果/立即应用
+  // 音效管理定稿图1000502397整图面板+透明点击区:全景主卡/精选2x2/耳机AKG/Sony XM5/苹果/当前效果/立即应用
   // 选中态叠加金框+勾选圆;非定稿默认态(全景+AKG)才补丁重绘当前效果行,避免字体错位
   androidx.compose.ui.window.Dialog(onDismissRequest={showFx=false},
    properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
@@ -1557,6 +1630,14 @@ fun parseLyric(raw:String):List<LyricLine>{
     .clickable{}){
     val W=maxWidth;val H=maxHeight
     Image(painterResource(R.drawable.fx_panel),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+    // 第二副耳机改名Sony XM5:盖住定稿图原第二副三行字,同位置同色系重写,卡片/图标/点击区不动
+    Box(Modifier.offset(x=W*0.365f,y=H*0.788f).size(W*0.270f,H*0.055f).background(Color(0xFF0B0B0D)))
+    Text("Sony",color=Color(0xFFE8D9B0),fontSize=(W.value*0.052f).sp,fontWeight=FontWeight.Bold,
+     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*0.365f,y=H*0.789f).width(W*0.270f))
+    Text("Sony XM5",color=Color(0xFFCBB98A),fontSize=(W.value*0.030f).sp,
+     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*0.365f,y=H*0.817f).width(W*0.270f))
+    Text("SONY",color=Color(0xFF9A8A68),fontSize=(W.value*0.021f).sp,
+     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*0.365f,y=H*0.833f).width(W*0.270f))
     // 未选主卡压暗+盖住定稿勾选圆(圆心.918/.184,径50x45px实测),补丁只大一圈再放同径空心环,不突兀
     if(Player.effect!=Effect.PANORAMA_51){
      Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
@@ -1573,14 +1654,14 @@ fun parseLyric(raw:String):List<LyricLine>{
        .border(2.dp,Gold,RoundedCornerShape(16.dp)))
       SelectBadge(true,Modifier.offset(x=W*(c.first-0.017f),y=H*(c.second-0.008f)),
        bw=W*0.034f,bh=H*0.015f)}}
-    // AKG未选压暗+盖勾(选中圆径约40x30px,圆心.192/.844);三星/苹果选中金环正盖空心圆(径30x30px,圆心实测)
+    // AKG未选压暗+盖勾(选中圆径约40x30px,圆心.192/.844);Sony XM5/苹果选中金环正盖空心圆(径30x30px,圆心实测)
     if(Player.headphone!=Headphone.AKG){
      Box(Modifier.offset(x=W*0.045f,y=H*0.679f).size(W*0.292f,H*0.181f)
       .clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(.38f)).border(2.dp,Color.Black.copy(.45f),RoundedCornerShape(16.dp)))
      Box(Modifier.offset(x=W*0.169f,y=H*0.835f).size(W*0.046f,H*0.018f).clip(CircleShape)
       .background(Color(0xFF14100A)))
      SelectBadge(false,Modifier.offset(x=W*0.176f,y=H*0.836f),bw=W*0.032f,bh=H*0.016f)}
-    listOf(Triple(Headphone.SAMSUNG,0.353f,0.497f),Triple(Headphone.AIRPODS,0.662f,0.804f)).forEach{(h,fx,cx)->
+    listOf(Triple(Headphone.SONY,0.353f,0.497f),Triple(Headphone.AIRPODS,0.662f,0.804f)).forEach{(h,fx,cx)->
      if(Player.headphone==h){
       Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f)
        .border(2.dp,Gold,RoundedCornerShape(16.dp)))
@@ -1593,7 +1674,7 @@ fun parseLyric(raw:String):List<LyricLine>{
       modifier=Modifier.offset(x=W*0.120f,y=H*0.884f))}
     if(Player.headphone!=Headphone.AKG){
      Box(Modifier.offset(x=W*0.720f,y=H*0.883f).size(W*0.240f,H*0.022f).background(Color(0xFF0A0805)))
-     Text(when(Player.headphone){Headphone.SAMSUNG->"已为三星优化";Headphone.AIRPODS->"已为苹果优化";else->"外放未优化"},
+     Text(when(Player.headphone){Headphone.SONY->"已为 Sony XM5 优化";Headphone.AIRPODS->"已为苹果优化";else->"外放未优化"},
       color=Color(0xFFCBB98A),fontSize=(W.value*0.028f).sp,textAlign=TextAlign.End,
       modifier=Modifier.offset(x=W*0.720f,y=H*0.886f).width(W*0.235f))}
     // 透明点击区:关闭/主卡/更多模式(=原声)/精选/耳机说明(=外放)/耳机三卡/立即应用
@@ -1607,7 +1688,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      Box(Modifier.offset(x=W*fx,y=H*fy).size(W*0.449f,H*0.116f).clickable{Player.applyEffect(e)})}
     Box(Modifier.offset(x=W*0.72f,y=H*0.645f).size(W*0.24f,H*0.030f)
      .clickable{Player.applyHeadphone(Headphone.NONE);showToast("外放，不勾选耳机")})
-    listOf(Headphone.AKG to 0.045f,Headphone.SAMSUNG to 0.353f,Headphone.AIRPODS to 0.662f).forEach{(h,fx)->
+    listOf(Headphone.AKG to 0.045f,Headphone.SONY to 0.353f,Headphone.AIRPODS to 0.662f).forEach{(h,fx)->
      Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f).clickable{Player.applyHeadphone(h)})}
     Box(Modifier.offset(x=W*0.245f,y=H*0.918f).size(W*0.510f,H*0.038f).clickable{showFx=false})
    }}}
