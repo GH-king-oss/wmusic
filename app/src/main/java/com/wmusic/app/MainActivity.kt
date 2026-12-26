@@ -1157,8 +1157,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.206"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.206\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.207"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.207\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1463,16 +1463,12 @@ fun parseLyric(raw:String):List<LyricLine>{
     "nebula"->NebulaCover(coverUrl,Player.playing)
     "off"->CoverImage(coverUrl)
     else->AuroraCover(coverUrl,Player.playing)}
-   if(song!=null)Text(song.name,color=Color.White.copy(.92f),fontSize=(W.value*0.038f).sp,
-    fontWeight=FontWeight.Bold,fontFamily=LyricFont,maxLines=1,overflow=TextOverflow.Ellipsis,
-    modifier=Modifier.align(Alignment.TopStart).padding(start=14.dp,top=10.dp,end=64.dp))
    if(Player.loading||Player.error.isNotEmpty())
     Text(if(Player.loading)"加载中…" else Player.error,color=if(Player.loading)Gold else Color(0xFFFF7A7A),
      fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
      modifier=Modifier.align(Alignment.TopStart).padding(10.dp)
       .background(Color.Black.copy(.55f),RoundedCornerShape(10.dp)).padding(horizontal=8.dp,vertical=3.dp))
-   Image(painterResource(R.drawable.badge360),null,
-    Modifier.align(Alignment.TopEnd).padding(8.dp).size(W*0.078f,W*0.059f),contentScale=ContentScale.Fit)}
+   }
   // StarAudioVisualizer适配:等比缩放(画布1000x1220不拉伸,星不变形),以原柱位置对齐:
   // JS柱跨度88~932映射原柱左12dp~右封面宽-4dp,JS基线1145(220+925)映射封面底-3dp;
   // 封面非正方形(宽高比约1.07)旧版同宽同高122%会横向拉伸6.7%,故WebView按逻辑比例放大居中偏移,星向上出血弹出框顶(原生Canvas)
