@@ -53,6 +53,22 @@ window.onerror=function(m,s,l){try{VizBridge.onDebug('JSERR '+m+' @'+l)}catch(e)
   window.onNativePause = function () { viz.pause(); };
   window.onNativeResume = function () { viz.resume(); };
   window.onNativeReset = function () { viz.reset(); };
+  // cssH=0修复:强制按视口修正canvas CSS尺寸(100vh小WebView为0时用宽x1.22兜底)
+  function forceResize() {
+    var c = document.getElementById('vizCanvas');
+    var w = window.innerWidth || document.documentElement.clientWidth || c.clientWidth;
+    var h = window.innerHeight || document.documentElement.clientHeight || c.clientHeight;
+    if (w > 0 && (!h || h < w * 0.5)) h = Math.round(w * 1.22);
+    if (w > 0 && h > 0) {
+      c.style.width = w + 'px';
+      c.style.height = h + 'px';
+      viz.resize();
+    }
+  }
+  forceResize();
+  setTimeout(forceResize, 100);
+  setTimeout(forceResize, 300);
+  window.addEventListener('resize', forceResize);
   if (window.VizBridge && VizBridge.onReady) VizBridge.onReady();
   // 调试回传保留:每秒报getDebugInfo到原生角标/日志
   setInterval(function(){try{VizBridge.onDebug(JSON.stringify(viz.getDebugInfo()))}catch(e){}},1000);
