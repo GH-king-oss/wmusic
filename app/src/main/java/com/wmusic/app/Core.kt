@@ -494,34 +494,24 @@ object Store{
  fun setDownloadUri(c:Context,s:Song,v:String)=putStrSync(c,"dl_uri_"+s.key,v)
  fun clearDownloadUri(c:Context,s:Song){prefs(c).edit().remove("dl_uri_"+s.key).apply()}
  // ---- 下载目录:SAF文件夹授权(用户定版,不走MediaStore/不直写主目录) ----
- // 根因(0.3.237真机反馈):安卓11+系统禁止用SAF授权手机首目录本身(及Download本身、SD卡根),
- // 选择器停在首目录时"使用此文件夹"不可用,用户只能手动新建文件夹再选,自动创建永远走不到。
- // 修法:选择器默认定位到可授权的Music文件夹,用户点"使用此文件夹"授权后App自动在里面建/复用Wmusic;
- // 改选任一普通父目录同样自动建;选的正好是Wmusic就直接用它,不套娃。授权持久化,重启/升级后仍有效。
- fun downloadDirInitialUri():Uri=DocumentsContract.buildDocumentUriUsingTree(
-  DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents","primary:Music"),"primary:Music")
+ // 选择器初始定位手机首目录(primary:),用户授权首目录(或任一父目录)后App自动在里面建/复用Wmusic子文件夹;
+ // 选的正好是Wmusic就直接用它,不套娃。授权持久化,重启/升级后仍有效。
+ fun downloadDirInitialUri():Uri=DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents","primary:")
  fun hasDownloadDir(c:Context):Boolean{val v=downloadDirUri(c);if(v.isEmpty())return false
   val u=runCatching{Uri.parse(v)}.getOrNull()?:return false
   return c.contentResolver.persistedUriPermissions.any{it.uri==u&&it.isReadPermission&&it.isWritePermission}}
- // 返回null=授权成功;否则返回可直接提示用户的中文失败原因(旧版只回Boolean,失败原因全被吞)
- fun saveDownloadDir(c:Context,uri:Uri):String?{
+ fun saveDownloadDir(c:Context,uri:Uri):Boolean{
   val flags=Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-  try{c.contentResolver.takePersistableUriPermission(uri,flags)}
-  catch(e:SecurityException){return "授权失败：系统未给出长期读写权限。首目录和 Download 本身不能授权，请选 Music 或其他普通文件夹"}
-  catch(e:Throwable){return "授权失败（${e.javaClass.simpleName}），请重新选择 Music 或其他普通文件夹"}
-  if(c.contentResolver.persistedUriPermissions.none{it.uri==uri&&it.isReadPermission&&it.isWritePermission})
-   return "授权失败：只拿到只读权限，无法自动建 Wmusic。请选 Music 或其他普通文件夹重新授权"
-  // 不释放旧授权:换父目录后旧Wmusic里已下载歌曲的uri仍可播放,持久授权上限512个,留着无害
-  setDownloadDirUri(c,uri.toString());prefs(c).edit().remove("dl_dir_target").apply();return null}
+  if(!runCatching{c.contentResolver.takePersistableUriPermission(uri,flags);true}.getOrDefault(false))return false
+  val old=downloadDirUri(c)
+  if(old.isNotEmpty()&&old!=uri.toString())runCatching{c.contentResolver.releasePersistableUriPermission(Uri.parse(old),flags)}
+  setDownloadDirUri(c,uri.toString());prefs(c).edit().remove("dl_dir_target").apply();return true}
  fun downloadDirLabel(c:Context):String{
-  if(!hasDownloadDir(c))return "未授权 · 点选 Music 文件夹，自动建 Wmusic"
+  if(!hasDownloadDir(c))return "未授权 · 点选首目录，自动建 Wmusic 文件夹"
   val path=Uri.decode(downloadDirUri(c)).substringAfterLast(':').trim('/')
   return "下载到："+(if(path.isEmpty())"首目录/Wmusic" else if(path.endsWith("Wmusic",true))path else "$path/Wmusic")}
  private fun docName(c:Context,uri:Uri):String=runCatching{
   c.contentResolver.query(uri,arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),null,null,null)?.use{cur->
-   if(cur.moveToFirst())cur.getString(0)?:"" else ""}?:""}.getOrDefault("")
- private fun docMime(c:Context,uri:Uri):String=runCatching{
-  c.contentResolver.query(uri,arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE),null,null,null)?.use{cur->
    if(cur.moveToFirst())cur.getString(0)?:"" else ""}?:""}.getOrDefault("")
  // 子项列表:(documentId,显示名,mime)
  fun childDocs(c:Context,tree:Uri,parentId:String):List<Triple<String,String,String>>{
@@ -538,22 +528,13 @@ object Store{
   if(docName(c,root).equals("Wmusic",true))return root
   val cached=getStr(c,"dl_dir_target")
   if(cached.isNotEmpty()){val u=DocumentsContract.buildDocumentUriUsingTree(tree,cached)
-   if(docName(c,u).equals("Wmusic",true)&&docMime(c,u)==DocumentsContract.Document.MIME_TYPE_DIR)return u}
+   if(docName(c,u).equals("Wmusic",true))return u}
   childDocs(c,tree,rootId).firstOrNull{it.second.equals("Wmusic",true)&&it.third==DocumentsContract.Document.MIME_TYPE_DIR}
    ?.let{putStrSync(c,"dl_dir_target",it.first);return DocumentsContract.buildDocumentUriUsingTree(tree,it.first)}
-  // 自动创建:异常不再被吞,转成明确中文原因抛给界面提示
-  val created=try{DocumentsContract.createDocument(c.contentResolver,root,DocumentsContract.Document.MIME_TYPE_DIR,"Wmusic")}
-   catch(e:SecurityException){throw IllegalStateException("没有在所选文件夹里建文件夹的权限，请重新授权 Music 或其他普通文件夹（首目录、Download 本身不能授权）")}
-   catch(e:Throwable){throw IllegalStateException("无法在所选文件夹里创建 Wmusic（${e.javaClass.simpleName}），请换一个文件夹重试")}
+  val created=DocumentsContract.createDocument(c.contentResolver,root,DocumentsContract.Document.MIME_TYPE_DIR,"Wmusic")
    ?:throw IllegalStateException("无法在所选文件夹里创建 Wmusic，请换一个文件夹重试")
-  if(!docName(c,created).equals("Wmusic",true)){
-   // 建出来被改名(如"Wmusic (1)"):说明已有同名项但刚才子项查询没查到,复查一次
-   val exist=childDocs(c,tree,rootId).firstOrNull{it.second.equals("Wmusic",true)&&it.third==DocumentsContract.Document.MIME_TYPE_DIR}
-   runCatching{DocumentsContract.deleteDocument(c.contentResolver,created)} // 删掉刚建的改名空文件夹,不留垃圾
-   if(exist!=null){putStrSync(c,"dl_dir_target",exist.first);return DocumentsContract.buildDocumentUriUsingTree(tree,exist.first)}
-   throw IllegalStateException("所选文件夹里已有名为 Wmusic 的文件，无法创建 Wmusic 文件夹，请改选其他文件夹")}
-  if(docMime(c,created)!=DocumentsContract.Document.MIME_TYPE_DIR)
-   throw IllegalStateException("创建 Wmusic 文件夹失败，请换一个文件夹重试")
+  if(!docName(c,created).equals("Wmusic",true))
+   throw IllegalStateException("所选文件夹里已有同名文件，无法创建 Wmusic 文件夹")
   putStrSync(c,"dl_dir_target",DocumentsContract.getDocumentId(created));return created}
  fun downloadBaseName(s:Song)=(s.name+" - "+s.singer).replace(Regex("[\\/:*?\"<>|]"),"_")
  fun downloadFileName(s:Song,ext:String)=downloadBaseName(s)+"."+ext
