@@ -137,11 +137,11 @@ object Brain{
     d.execSQL("UPDATE song_stat SET work_key=?,variant_key=?,singer_norm=? WHERE key=?",
      arrayOf(Reco.workKey(song),Reco.variantKey(song),Reco.singerNorm(song.singer),cur.getString(0)))}}}}
  fun recoEnabled(c:Context)=Store.getStr(c,"reco_v2","1")!="0"
- fun exploreLevel(c:Context)=Store.getStr(c,"explore_level","平衡").takeIf{it in listOf("保守","平衡","大胆")} ?:"平衡"
+ fun exploreLevel(c:Context)="平衡" // 探索强度属第二阶段，第一阶段固定平衡
  fun setExploreLevel(c:Context,v:String)=Store.putStr(c,"explore_level",v)
  fun pauseLearning(c:Context)=Store.getStr(c,"pause_learning","0")=="1"
  fun setPauseLearning(c:Context,v:Boolean)=Store.putStr(c,"pause_learning",if(v)"1" else "0")
- fun timeLearning(c:Context)=Store.getStr(c,"time_learning","0")=="1"
+ fun timeLearning(c:Context)=false // 时段学习属第三阶段，第一阶段关闭
  fun setTimeLearning(c:Context,v:Boolean)=Store.putStr(c,"time_learning",if(v)"1" else "0")
  fun learningOff(c:Context)=pauseLearning(c)||sessionNoRecord
  @Synchronized fun nextSeed(c:Context,key:String):Long{
@@ -288,9 +288,10 @@ object Brain{
   val prefs=if(timeLearning(c))timePrefs(c) else emptyMap()
   val bucket=timeBucket(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
   val preferred=prefs[bucket].orEmpty()
-  return Reco.decide(cands,mode,cat,exploreLevel(c),memoryMap(c),sa,ca,lessS,lessC,
+  val decided=Reco.decide(cands,mode,cat,exploreLevel(c),memoryMap(c),sa,ca,lessS,lessC,
    timeBonus={cand->if(cat.isEmpty()&&cand.category in preferred)4.0 else 0.0},
-   seed=seed,target=target)}
+   seed=seed,target=target)
+  return decided}
  data class MemorySummary(val totalListenMs:Long,val todayListenMs:Long,val heardSongs:Int,
   val topSingers:List<Pair<String,Double>>,val topCats:List<Pair<String,Double>>,
   val recent:List<Song>,val disliked:List<Song>,val timePrefs:Map<String,List<String>>)
@@ -354,7 +355,7 @@ object Brain{
    .thenBy{it.index}).map{it.value}}
  // ---- AI大脑备份/还原（收藏+记忆+分类习惯+歌单+听过）----
  @Synchronized fun export(c:Context):String{
-  val root=JSONObject();root.put("app","wmusic-brain");root.put("version",2)
+  val root=JSONObject();root.put("app","wmusic-brain");root.put("version",1)
   root.put("exportedAt",System.currentTimeMillis())
   val d=db(c)
   fun dump(table:String,cols:List<String>):JSONArray{val a=JSONArray()
@@ -363,24 +364,12 @@ object Brain{
      o.put(col,when(cur.getType(i)){1->cur.getLong(i);else->cur.getString(i)?:""})};a.put(o)}}
    return a}
   root.put("fav",dump("fav",listOf("key","json","ts")))
-  root.put("song_stat",dump("song_stat",listOf("key","json","plays","completes","skips","last","work_key","variant_key","singer_norm","early_skips","early_level","last_early_skip","early_guard_until","dislike_until","late_guard_until","exposures","last_exposure","last_complete","listen_ms")))
+  root.put("song_stat",dump("song_stat",listOf("key","json","plays","completes","skips","last")))
   root.put("cat_stat",dump("cat_stat",listOf("name","count","pinned","pin_ts","last")))
   val pl=JSONArray();Store.playlists(c).forEach{p->val sa=JSONArray();p.songs.forEach{sa.put(it.toJson())}
    pl.put(JSONObject().put("name",p.name).put("songs",sa))}
   root.put("playlists",pl)
   val heard=JSONArray();Store.heard(c).forEach{heard.put(it.toJson())};root.put("heard",heard)
-  root.put("singer_aff",dump("singer_aff",listOf("singer_norm","score","completes","early_skips","last")))
-  root.put("cat_aff",dump("cat_aff",listOf("name","score","completes","early_skips","last")))
-  root.put("user_block",dump("user_block",listOf("kind","target","until","created")))
-  root.put("reco_delete_mark",dump("reco_delete_mark",listOf("kind","target","created")))
-  root.put("play_event",dump("play_event",listOf("work_key","song_key","event","position_ms","duration_ms","listen_ratio","mode","category","slot","channel","queue_pos","ts")))
-  val settings=JSONObject()
-  listOf("home_mode","home_cat","explore_level","pause_learning","time_learning","reco_v2","quality").forEach{
-   settings.put(it,Store.getStr(c,it,""))}
-  settings.put("session_no_record",if(sessionNoRecord)"1" else "0")
-  val today=java.text.SimpleDateFormat("yyyyMMdd").format(java.util.Date())
-  settings.put("listen_today",Store.getStr(c,"listen_today_$today","0"))
-  root.put("settings",settings)
   root.put("quality",Store.getStr(c,"quality","320k"))
   return root.toString()}
  @Synchronized fun import(c:Context,text:String):String{
@@ -399,7 +388,7 @@ object Brain{
    // v1旧备份只有前6列：逐行按现有字段装，缺字段用默认，不硬塞
    val ss=root.optJSONArray("song_stat")
    if(ss!=null){require(ss.length()<=20000){"备份数据异常（条数过多）"};d.execSQL("DELETE FROM song_stat")
-    val cols=listOf("key","json","plays","completes","skips","last","work_key","variant_key","singer_norm","early_skips","early_level","last_early_skip","early_guard_until","dislike_until","late_guard_until","exposures","last_exposure","last_complete","listen_ms")
+    val cols=listOf("key","json","plays","completes","skips","last")
     for(i in 0 until ss.length()){val o=ss.optJSONObject(i)?:continue
      d.execSQL("INSERT OR REPLACE INTO song_stat(${cols.joinToString(",")}) VALUES(${cols.joinToString(","){"?"}})",
       cols.map{o.opt(it)?.toString()?:"0"}.toTypedArray())}}
@@ -434,7 +423,7 @@ object Brain{
   return "AI大脑已还原：收藏${favList.size}首 · 记忆${stats(c).size}首 · 歌单${Store.playlists(c).size}个"}
  // ---- 收藏单独备份/还原（与AI大脑全量备份分开，入口在收藏页+我的页）----
  @Synchronized fun exportFavorites(c:Context):String{
-  val root=JSONObject();root.put("app","wmusic-favorites");root.put("version",2)
+  val root=JSONObject();root.put("app","wmusic-favorites");root.put("version",1)
   root.put("exportedAt",System.currentTimeMillis())
   val a=JSONArray();fav(c).forEach{a.put(it.toJson())};root.put("fav",a)
   return root.toString()}

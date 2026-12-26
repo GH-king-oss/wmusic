@@ -1134,9 +1134,6 @@ object RadioEngine{
 @Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,showToast:(String)->Unit){
  val ctx=LocalContext.current
  var quality by remember{mutableStateOf(Store.getStr(ctx,"quality","320k"))}
- var showMemory by remember{mutableStateOf(false)}
- var explore by remember{mutableStateOf(Brain.exploreLevel(ctx))}
- if(showMemory){MemoryPage(showToast){showMemory=false};return}
  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){
   item{
    Row(Modifier.padding(start=14.dp,end=14.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1161,24 +1158,6 @@ object RadioEngine{
       Text(t,color=Color(0xFFB9A8FF),fontSize=12.sp)}}}
    Spacer(Modifier.height(14.dp))}
   item{MineRow("音源导入管理","在线 / 本地"){openSources()}}
-  item{MineRow("听歌记忆","累计听歌 · 查看删除 · 暂停学习"){showMemory=true}}
-  item{Column(Modifier.padding(horizontal=14.dp,vertical=5.dp).fillMaxWidth()
-    .background(Color(0xCC171233),RoundedCornerShape(20.dp))
-    .border(1.dp,Color.White.copy(.12f),RoundedCornerShape(20.dp)).padding(horizontal=16.dp,vertical=14.dp)){
-   Row(verticalAlignment=Alignment.CenterVertically){
-    Box(Modifier.size(42.dp).clip(CircleShape)
-     .background(Brush.radialGradient(listOf(Pink.copy(.5f),Cyan.copy(.25f))),CircleShape)
-     .border(1.dp,Pink.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
-     Text("◎",color=Color.White,fontSize=18.sp)}
-    Spacer(Modifier.width(14.dp))
-    Text("探索强度",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-     listOf("保守","平衡","大胆").forEach{level->val sel=explore==level
-      Box(Modifier.clip(RoundedCornerShape(50))
-       .background(if(sel)Brush.linearGradient(listOf(Pink,Cyan)) else Brush.linearGradient(listOf(Color(0xFF241A4D),Color(0xFF241A4D))))
-       .clickable{explore=level;Brain.setExploreLevel(ctx,level);showToast("探索强度：$level")}
-       .padding(horizontal=12.dp,vertical=7.dp)){
-       Text(level,color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Bold)}}}}}}
   item{MineRow("我的歌单","自建歌单"){openPlaylists()}}
   item{Column(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp)){
    Text("播放设置 · 音质",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(10.dp))
@@ -1203,7 +1182,7 @@ object RadioEngine{
    var brainInfo by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope()
    LaunchedEffect(Unit){brainInfo=withContext(Dispatchers.IO){
-    "收藏 ${Brain.fav(ctx).size} 首 · 听歌记忆 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}}
+    "收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}}
    fun readBackup(uri:Uri):String=ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use{r->
     val sb=StringBuilder();val buf=CharArray(16384)
     while(true){val n=r.read(buf);if(n<0)break;sb.append(buf,0,n)
@@ -1273,7 +1252,7 @@ object RadioEngine{
   verticalAlignment=Alignment.CenterVertically){
   Box(Modifier.size(42.dp).clip(CircleShape).background(Brush.radialGradient(listOf(Pink.copy(.5f),Cyan.copy(.25f))),CircleShape)
    .border(1.dp,Pink.copy(.6f),CircleShape),contentAlignment=Alignment.Center){
-   Text(when(t){"音源导入管理"->"▣";"我的歌单"->"♪";"听歌记忆"->"◷";"探索强度"->"◎";"下载设置"->"↓";"皮肤切换"->"🎨";else->"ⓘ"},color=Color.White,fontSize=18.sp)}
+   Text(when(t){"音源导入管理"->"▣";"我的歌单"->"♪";"下载设置"->"↓";"皮肤切换"->"🎨";else->"ⓘ"},color=Color.White,fontSize=18.sp)}
   Spacer(Modifier.width(14.dp))
   Column(Modifier.weight(1f)){Text(t,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
    Text(s,color=Color(0xFFB9A8FF),fontSize=13.sp)}
@@ -1794,10 +1773,7 @@ fun parseLyric(raw:String):List<LyricLine>{
         Column(Modifier.weight(1f)){
          Text(s.name,color=if(cur)Pink else Color.White,fontSize=17.sp,
           fontWeight=if(cur)FontWeight.Bold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
-         if(Player.queueType=="radio"){
-          Row{Text(s.singer,color=Color(0xFFE8E8F0),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-           Text(" · "+(Player.queueReasons[s.key]?:"风格接近"),color=Color(0xFF7FA8B8),fontSize=13.sp,maxLines=1)}}
-         else Text("${s.singer} · ${srcLabel(s.source)}",color=Color.LightGray,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+         Text("${s.singer} · ${srcLabel(s.source)}",color=Color.LightGray,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
         Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "",color=Color.Gray,fontSize=13.sp)}
        Divider(color=Color.White.copy(.06f))}}}}}
   if(queueMenuIndex in Player.queue.indices){
