@@ -46,7 +46,7 @@
   const TOTAL_W = 844;
   const STEP = TOTAL_W / BARS;
   const BAR_W = 8.6;
-  const MAX_H = 300;
+  const MAX_H = 420; // 0.3.210用户:高度不够往上扩高300->420,星originTopY/popOut自动适配
   const MIN_H = 44;
   const IDLE_MIN_H = 66; // 无数据/静默时可见底座(修复文档)
   const BOTTOM_SCRIM_ALPHA = 0.22;
@@ -816,11 +816,11 @@
       }
 
       // 底部衬底渐变(bottomScrimAlpha=0.22,柱在亮封面上也可见)
-      const scrim = ctx.createLinearGradient(0, this.baseY - 340, 0, this.baseY + 30);
+      const scrim = ctx.createLinearGradient(0, this.baseY - 470, 0, this.baseY + 30);
       scrim.addColorStop(0, 'rgba(5,3,18,0)');
       scrim.addColorStop(1, 'rgba(5,3,18,' + BOTTOM_SCRIM_ALPHA + ')');
       ctx.fillStyle = scrim;
-      ctx.fillRect(0, this.baseY - 340, LOGIC_W, 370);
+      ctx.fillRect(0, this.baseY - 470, LOGIC_W, 500);
 
       // ---------- 画 48 柱 ----------
       for (let i = 0; i < BARS; i++) {

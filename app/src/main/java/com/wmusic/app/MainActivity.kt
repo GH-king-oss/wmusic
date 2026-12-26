@@ -1157,8 +1157,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.209"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.209\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.210"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.210\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1290,12 +1290,11 @@ fun parseLyric(raw:String):List<LyricLine>{
    style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
   drawPath(wavePath(phase,1f),grad,alpha=0.95f,
    style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
-// 封面音柱:Compose+WebView JS(0.3.206 viewport-fit=cover+canvas fixed 100vw/100vh+调试回传)assets/viz.html loadUrl file:///android_asset/viz.html
+// 封面音柱:Compose+WebView JS(0.3.206 viewport-fit=cover+canvas fixed 100vw/100vh)assets/viz.html loadUrl file:///android_asset/viz.html
 // canvas height100%,容器aspect1000/1220封面底对齐;Spectrum旁路PCM FFT48(spectrum48)30ms桥喂入,maxStars28
 @Composable fun CoverA4(playing:Boolean,songKey:String,modifier:Modifier=Modifier){
  val webRef=remember{mutableStateOf<WebView?>(null)}
  var ready by remember{mutableStateOf(false)}
- var dbg by remember{mutableStateOf("viz等待JS…")}
  val dbgCtx=LocalContext.current
  Box(modifier){
  AndroidView(factory={ctx->
@@ -1318,25 +1317,19 @@ fun parseLyric(raw:String):List<LyricLine>{
    setInitialScale(100)
    addJavascriptInterface(object{
     @android.webkit.JavascriptInterface fun onReady(){ready=true}
-    @android.webkit.JavascriptInterface fun onDebug(info:String){
-     dbg=info;Stage.log(dbgCtx,"viz $info")}
    },"VizBridge")
    webChromeClient=object:android.webkit.WebChromeClient(){
     override fun onConsoleMessage(m:android.webkit.ConsoleMessage):Boolean{
-     dbg="console:"+m.message();Stage.log(dbgCtx,"viz console ${m.message()}");return true}}
+     Stage.log(dbgCtx,"viz console ${m.message()}");return true}}
    webViewClient=object:WebViewClient(){
     override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
      return !request.url.toString().startsWith("file:///android_asset/")}
     override fun onReceivedError(view:WebView,req:WebResourceRequest,err:android.webkit.WebResourceError){
-     dbg="loadErr:"+err.description;Stage.log(dbgCtx,"viz loadErr ${err.description} ${req.url}")}
+     Stage.log(dbgCtx,"viz loadErr ${err.description} ${req.url}")}
     override fun onPageFinished(view:WebView,url:String){ready=true;Stage.log(dbgCtx,"viz pageFinished $url")}}
    loadUrl("file:///android_asset/viz.html")
    webRef.value=this}},
   modifier=Modifier.fillMaxSize().zIndex(2f))
- // 极小调试角标(0.3.206):canvas尺寸/hasData/bandsMax/running,修好后移除
- Text(dbg,color=Color(0xFF7CFFB2),fontSize=8.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
-  modifier=Modifier.align(Alignment.TopStart).padding(top=64.dp,start=2.dp)
-   .background(Color.Black.copy(.55f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp,vertical=2.dp))
  }
  // 桥attach时机:页面ready后才喂数,30ms evaluateJavascript onNativeSpectrum
  LaunchedEffect(ready,playing){

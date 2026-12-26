@@ -28,9 +28,6 @@
 </head>
 <body>
 <canvas id="vizCanvas"></canvas>
-<script>
-window.onerror=function(m,s,l){try{VizBridge.onDebug('JSERR '+m+' @'+l)}catch(e){}};
-</script>
 <script src="StarAudioVisualizer.js"></script>
 <script>
   var viz = new StarAudioVisualizer('#vizCanvas', {
@@ -70,9 +67,6 @@ window.onerror=function(m,s,l){try{VizBridge.onDebug('JSERR '+m+' @'+l)}catch(e)
   setTimeout(forceResize, 300);
   window.addEventListener('resize', forceResize);
   if (window.VizBridge && VizBridge.onReady) VizBridge.onReady();
-  // 调试回传保留:每秒报getDebugInfo到原生角标/日志
-  setInterval(function(){try{VizBridge.onDebug(JSON.stringify(viz.getDebugInfo()))}catch(e){}},1000);
-  try{VizBridge.onDebug(JSON.stringify(viz.getDebugInfo()))}catch(e){}
 </script>
 </body>
 </html>
