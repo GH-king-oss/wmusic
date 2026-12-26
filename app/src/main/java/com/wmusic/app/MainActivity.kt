@@ -178,9 +178,8 @@ class MainActivity:ComponentActivity(){
     if(saved.isNotEmpty()){
      // 中央播放续上次队列/位置；电台队列恢复续拉上下文
      Player.playList(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
-      refill=if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
-      type=savedType,reasons=Player.savedReasons(ctx),catMap=Player.savedCats(ctx),
-      modeName=savedMode,category=savedCat)
+      if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
+      savedType,Player.savedReasons(ctx),Player.savedCats(ctx),emptyMap(),savedMode,savedCat)
     }else{
      // 无历史才默认模式（尊重已选分类）
      val m=Store.getStr(ctx,"home_mode","默认");val cat=Store.getStr(ctx,"home_cat","")
