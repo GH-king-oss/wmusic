@@ -1157,8 +1157,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.204"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.204\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.206"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.206\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1290,11 +1290,14 @@ fun parseLyric(raw:String):List<LyricLine>{
    style=androidx.compose.ui.graphics.drawscope.Stroke(7f,cap=StrokeCap.Round))
   drawPath(wavePath(phase,1f),grad,alpha=0.95f,
    style=androidx.compose.ui.graphics.drawscope.Stroke(2.4f,cap=StrokeCap.Round))}}
-// 封面音柱:Compose+WebView JS(0.3.204新方案)assets/viz.html loadUrl file:///android_asset/viz.html
+// 封面音柱:Compose+WebView JS(0.3.206 viewport-fit=cover+canvas fixed 100vw/100vh+调试回传)assets/viz.html loadUrl file:///android_asset/viz.html
 // canvas height100%,容器aspect1000/1220封面底对齐;Spectrum旁路PCM FFT48(spectrum48)30ms桥喂入,maxStars28
 @Composable fun CoverA4(playing:Boolean,songKey:String,modifier:Modifier=Modifier){
  val webRef=remember{mutableStateOf<WebView?>(null)}
  var ready by remember{mutableStateOf(false)}
+ var dbg by remember{mutableStateOf("viz等待JS…")}
+ val dbgCtx=LocalContext.current
+ Box(modifier){
  AndroidView(factory={ctx->
   WebView(ctx).apply{
    setBackgroundColor(AndroidColor.TRANSPARENT)
@@ -1310,19 +1313,31 @@ fun parseLyric(raw:String):List<LyricLine>{
    settings.allowFileAccessFromFileURLs=true // viz.html同目录加载StarAudioVisualizer.js
    settings.allowUniversalAccessFromFileURLs=false
    settings.domStorageEnabled=false
-   settings.useWideViewPort=false
+   settings.useWideViewPort=true
    settings.loadWithOverviewMode=false
    setInitialScale(100)
    addJavascriptInterface(object{
     @android.webkit.JavascriptInterface fun onReady(){ready=true}
+    @android.webkit.JavascriptInterface fun onDebug(info:String){
+     dbg=info;Stage.log(dbgCtx,"viz $info")}
    },"VizBridge")
+   webChromeClient=object:android.webkit.WebChromeClient(){
+    override fun onConsoleMessage(m:android.webkit.ConsoleMessage):Boolean{
+     dbg="console:"+m.message();Stage.log(dbgCtx,"viz console ${m.message()}");return true}}
    webViewClient=object:WebViewClient(){
     override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
      return !request.url.toString().startsWith("file:///android_asset/")}
-    override fun onPageFinished(view:WebView,url:String){ready=true}}
+    override fun onReceivedError(view:WebView,req:WebResourceRequest,err:android.webkit.WebResourceError){
+     dbg="loadErr:"+err.description;Stage.log(dbgCtx,"viz loadErr ${err.description} ${req.url}")}
+    override fun onPageFinished(view:WebView,url:String){ready=true;Stage.log(dbgCtx,"viz pageFinished $url")}}
    loadUrl("file:///android_asset/viz.html")
    webRef.value=this}},
-  modifier=modifier.zIndex(2f))
+  modifier=Modifier.fillMaxSize().zIndex(2f))
+ // 极小调试角标(0.3.206):canvas尺寸/hasData/bandsMax/running,修好后移除
+ Text(dbg,color=Color(0xFF7CFFB2),fontSize=8.sp,maxLines=2,overflow=TextOverflow.Ellipsis,
+  modifier=Modifier.align(Alignment.TopStart).padding(top=64.dp,start=2.dp)
+   .background(Color.Black.copy(.55f),RoundedCornerShape(4.dp)).padding(horizontal=4.dp,vertical=2.dp))
+ }
  // 桥attach时机:页面ready后才喂数,30ms evaluateJavascript onNativeSpectrum
  LaunchedEffect(ready,playing){
   if(!ready)return@LaunchedEffect
@@ -1462,11 +1477,12 @@ fun parseLyric(raw:String):List<LyricLine>{
   // JS柱跨度88~932映射原柱左12dp~右封面宽-4dp,JS基线1145(220+925)映射封面底-3dp;
   // 封面非正方形(宽高比约1.07)旧版同宽同高122%会横向拉伸6.7%,故WebView按逻辑比例放大居中偏移,星向上出血弹出框顶(原生Canvas)
   val coverW=W*0.717f;val coverH=H*0.315f
-  val vizS=(coverW.value-16f)/844f // dp/逻辑px
+  // 0.3.206用户修复:WebView高严格=封面宽x1.22((1000+bleedTop220)/1000),宽=封面宽,
+  // 底对齐封面底,JS逻辑1000x1220与视口同比例,baseY(220+925)落在封面内不被裁
   CoverA4(Player.playing&&playFx!="off",song?.key?:"",
-   Modifier.offset(x=W*0.141f+12.dp-(88f*vizS).dp,
-    y=H*0.257f+coverH-3.dp-(1145f*vizS).dp)
-   .size((1000f*vizS).dp,(1220f*vizS).dp)
+   Modifier.offset(x=W*0.141f,
+    y=H*0.257f+coverH-coverW*1.22f)
+   .size(coverW,coverW*1.22f)
    .alpha(if(playFx=="off")0f else 1f)) // 动画关=JS柱星一并隐藏暂停,极光/星云与JS共存(同原柱)
   // 中间波浪条动态叠加(素材静态线位置y约0.518H,盖住静态线随播放律动)
   WaveBar(Player.playing,Modifier.offset(x=0.dp,y=H*0.600f).size(W,H*0.032f))
