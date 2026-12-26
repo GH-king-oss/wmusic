@@ -1156,8 +1156,8 @@ fun prefetchCoverMemory(song:Song){
      val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
    val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.196"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.196\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.197"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.197\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1308,23 +1308,28 @@ fun parseLyric(raw:String):List<LyricLine>{
    settings.allowUniversalAccessFromFileURLs=false
    settings.domStorageEnabled=false
    settings.mediaPlaybackRequiresUserGesture=true
+   settings.useWideViewPort=false // 0.3.197柱图不显示根因:meta viewport=device-width使布局视口=整屏宽高,canvas按整屏尺寸绘制,柱基线落到WebView可见区外被裁
+   settings.loadWithOverviewMode=false
+   setInitialScale(100)
    webViewClient=object:WebViewClient(){
     override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
      // 只允许assets内页面,禁止网络/任意文件跳转
      return !request.url.toString().startsWith("file:///android_asset/")}
-    override fun onPageFinished(view:WebView,url:String){ready=true}}
+    override fun onPageFinished(view:WebView,url:String){view.evaluateJavascript("if(window.viz)viz.resize();",null);ready=true}}
+   val vizJs=ctx.assets.open("StarAudioVisualizer.js").bufferedReader().readText() // 原版JS内联注入,免file子资源被allowFileAccessFromFileURLs拦截
    val html="""<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>html,body{margin:0;padding:0;width:100%;height:100%;background:transparent;overflow:visible}
 .player-cover-wrap{position:relative;width:100%;height:100%;overflow:visible}
 .viz-overlay{position:absolute;left:0;bottom:0;width:100%;height:100%;/*=封面高122%,WebView已含bleedTop*/pointer-events:none;background:transparent}</style>
 </head><body><div class="player-cover-wrap"><canvas id="vizCanvas" class="viz-overlay"></canvas></div>
-<script src="StarAudioVisualizer.js"></script>
+<script>
+$vizJs
+</script>
 <script>
 var viz=new StarAudioVisualizer(document.getElementById('vizCanvas'),{
  bleedTop:220,drawCardBg:false,drawFrame:false,allowPopOutCanvas:true,
  popOutMinLevel:4,popOutDistLv4:70,popOutDistLv5:190,sensitivity:1.0});
-viz.start();
+viz.start();window.viz=viz;viz.resize();window.addEventListener("load",function(){viz.resize();});setTimeout(function(){viz.resize();},80);setTimeout(function(){viz.resize();},350);
 window.onNativeSpectrum=function(bands48){viz.updateBands(bands48);};
 </script></body></html>"""
    loadDataWithBaseURL("file:///android_asset/",html,"text/html","utf-8",null)
