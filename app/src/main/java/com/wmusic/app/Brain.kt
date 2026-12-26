@@ -267,7 +267,7 @@ object Brain{
    while(cur.moveToNext()){val decay=Math.pow(0.5,(now-cur.getLong(2)).toDouble()/(75.0*24*3600*1000))
     cat[cur.getString(0)]=cur.getDouble(1)*decay}}}
   runCatching{db(c).rawQuery("SELECT name,count FROM cat_stat",null).use{cur->
-   while(cur.moveToNext())cat[cur.getString(0)]=(cat[cur.getString(0)]?:0.0)+minOf(6,cur.getInt(1))*0.5}}}
+   while(cur.moveToNext()){cat[cur.getString(0)]=(cat[cur.getString(0)]?:0.0)+minOf(6,cur.getInt(1))*0.5};Unit}}
   return singer to cat}
  @Synchronized fun blocks(c:Context):Pair<Set<String>,Set<String>>{
   val a=mutableSetOf<String>();val b=mutableSetOf<String>();val now=System.currentTimeMillis()
