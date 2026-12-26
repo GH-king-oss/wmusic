@@ -329,20 +329,19 @@
       return { cssW: rect.width, cssH: rect.height, canvasW: this.canvas.width,
         canvasH: this.canvas.height, running: this.running, hasData: this.hasData,
         dataAgeMs: this.lastDataAt ? performance.now() - this.lastDataAt : -1,
-        stars: this.fallingStars.length, maxBarH: Math.max.apply(null, Array.from(this.curH)) };
+        stars: this.fallingStars.length, bandsMax: Math.max.apply(null, Array.from(this.inputBands)), maxBarH: Math.max.apply(null, Array.from(this.curH)) };
     }
 
     // ---------- 尺寸自适应 ----------
     resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const rect = this.canvas.getBoundingClientRect();
-      if ((!rect.width || !rect.height) && this._resizeRetries < 60) {
-        this._resizeRetries++;
-        setTimeout(() => this.resize(), 50); // 尺寸0重试:AndroidView未布局完时canvas为0
-        return;
-      }
-      const cssW = rect.width || 1000;
-      const cssH = rect.height || this.logicH;
+      // 0.3.208 cssH=0根因修复:100vh小WebView高度为0,显式按宽x逻辑比例兜底
+      const cssW = rect.width || window.innerWidth || (this.canvas.parentElement && this.canvas.parentElement.clientWidth) || 1000;
+      let cssH = rect.height || window.innerHeight || (this.canvas.parentElement && this.canvas.parentElement.clientHeight) || 0;
+      if (!cssH || cssH < cssW * 0.5) cssH = cssW * this.logicH / LOGIC_W;
+      this.canvas.style.width = cssW + 'px';
+      this.canvas.style.height = cssH + 'px';
 
       const w = Math.max(1, Math.round(cssW * dpr));
       const h = Math.max(1, Math.round(cssH * dpr));
