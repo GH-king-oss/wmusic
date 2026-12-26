@@ -194,6 +194,7 @@ class MainActivity:ComponentActivity(){
       else{Player.loading=false;Player.pendingLabel="";showToast("加载失败，检查网络")}}}} }}
 }
 
+}
 @Composable fun NavGlyph(t:Tab,color:Color,filled:Boolean){
  Canvas(Modifier.size(27.dp)){
   val w=size.width;val h=size.height;val sw=w*0.085f
@@ -1906,4 +1907,3 @@ fun parseLyric(raw:String):List<LyricLine>{
      Store.setPlaylists(ctx,lists);showAdd=false;showToast("已加入 ${pl.name}")}.padding(vertical=12.dp))}}},
    confirmButton={OutlinedButton(onClick={showAdd=false}){Text("取消")}})
  }
-}
