@@ -755,21 +755,15 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    // 三模式整套图(0.3.269):选中=金色高亮卡,未选中=深色普通卡,整卡换图不再压暗/补丁;默认背景已点缀
-    listOf(Triple("默认",0.0278f,0.3159f) to (R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
-     Triple("熟悉",0.3571f,0.3040f) to (R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
-     Triple("新鲜",0.6738f,0.3024f) to (R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(t,imgs)->val(m,fx,fw)=t
-     Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*fw,H*0.3903f)
+    // 三模式整套图(0.3.273):原图三卡已撤下(home_top只留背景),三卡等宽等高占原位置整卡换图;
+    // 高亮图自带「当前」+勾选盘同位置烘入,不再代码叠加
+    listOf(Triple("默认",0.0278f,R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
+     Triple("熟悉",0.3476f,R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
+     Triple("新鲜",0.6675f,R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(m,fx,imgs)->
+     Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*0.3056f,H*0.3903f)
       .clip(RoundedCornerShape(11.dp))
       .clickable{playMode(m)}){
       Image(painterResource(if(mode==m)imgs.first else imgs.second),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-      if(mode==m&&m!="默认"){ // 熟悉/新鲜高亮卡自带空心圆:叠「当前」+奶油勾选盘与默认高亮卡一致
-        Text("当前",color=Color(0xFF3A2A00),fontSize=9.sp,fontWeight=FontWeight.Bold,
-         modifier=Modifier.align(Alignment.TopStart).padding(start=7.dp,top=6.dp)
-          .background(Brush.horizontalGradient(listOf(Color(0xFFFFE9B0),Color(0xFFF3D488))),RoundedCornerShape(50))
-          .padding(horizontal=6.dp,vertical=1.5.dp))
-        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*0.012f,top=H*0.020f),
-         bw=W*0.050f,bh=H*0.066f,cream=true)}
      }}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
