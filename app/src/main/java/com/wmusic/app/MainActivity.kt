@@ -1552,11 +1552,10 @@ fun parseLyric(raw:String):List<LyricLine>{
  BackHandler{goHome()}
  val ctx=LocalContext.current
  val song=Player.current
- var showFx by remember{mutableStateOf(false)} // 0.3.259恢复0.3.236添加按钮前结构:独立布尔状态
+ var showFx by remember{mutableStateOf(false)} // 0.3.260恢复添加反馈前原样:独立布尔状态,右上角加入歌单,不加反馈
  var showQueue by remember{mutableStateOf(false)}
  var showDlGuide by remember{mutableStateOf(false)}
  var showAdd by remember{mutableStateOf(false)}
- var showFeedback by remember{mutableStateOf(false)} // 最小添加:右上角原点击区改开反馈深紫弹窗
  // 动画切换开关:极光/星云/关(不要粒子),默认极光,记住选择;旧粒子选择迁移为极光
  var playFx by remember{mutableStateOf(
   (ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
@@ -1624,7 +1623,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
   Box(Modifier.offset(x=W*0.825f,y=H*0.002f).size(W*0.08f,H*0.055f)
-   .clickable{if(song!=null)showFeedback=true else showToast("先选一首歌")})
+   .clickable{if(song!=null)showAdd=true else showToast("先选一首歌")})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -1925,26 +1924,6 @@ fun parseLyric(raw:String):List<LyricLine>{
      Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
       .clickable{queueMenuIndex=-1}.padding(horizontal=22.dp,vertical=8.dp)){
       Text("取消",color=Cyan,fontSize=15.sp)}}}}
- if(showFeedback&&song!=null){
-  androidx.compose.ui.window.Dialog(onDismissRequest={showFeedback=false}){
-   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-    .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
-    Text("反馈",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
-    Spacer(Modifier.height(14.dp))
-    listOf("dislike" to "不喜欢这首歌","less_singer" to "减少这个歌手","less_style" to "减少这种风格").forEach{(kind,label)->
-     Text(label,color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
-       showFeedback=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
-        Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
-        undoText=undo;undoLabel="已记录：$label"}}.padding(horizontal=16.dp,vertical=15.dp))
-     Spacer(Modifier.height(10.dp))}
-    Text("加入歌单",color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
-     .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
-      showFeedback=false;showAdd=true}.padding(horizontal=16.dp,vertical=15.dp))
-    Spacer(Modifier.height(16.dp))
-    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
-     .clickable{showFeedback=false}.padding(horizontal=22.dp,vertical=8.dp)){
-     Text("取消",color=Cyan,fontSize=15.sp)}}}}
  if(undoLabel.isNotEmpty()){
   androidx.compose.ui.window.Dialog(onDismissRequest={undoLabel="";undoText="";removedSong=null}){
    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
