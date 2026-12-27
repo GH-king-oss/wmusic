@@ -125,6 +125,11 @@ object Player{
   else{masterOn=Store.getStr(c,"masterOn","0")=="1"&&effect!=Effect.NONE
    if(effect==Effect.NONE)Store.putStr(c,"masterOn","0")}
   bassLimit=Store.getStr(c,"bass_limit","0")=="1";Brain.sessionNoRecord=false
+  if(queue.isEmpty()){val (saved,idx,type)=savedQueue(c)
+   if(saved.isNotEmpty()){queue=saved;index=idx.coerceIn(0,saved.size-1);queueType=type
+    radioModeName=Store.getStr(c,"saved_mode","默认");radioCategory=Store.getStr(c,"saved_cat","")
+    queueReasons=savedReasons(c);queueCats=savedCats(c)
+    position=Store.getStr(c,"saved_pos","0").toLongOrNull()?:0}} // 杀进程重开恢复队列/当前歌/进度/模式分类,不自动播
   DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;DspState.bassLimit=bassLimit;LxEngine.prewarm(c)}
  private fun ctx()=appCtx!!
 
@@ -149,7 +154,7 @@ object Player{
  fun playListSimple(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
  fun persistQueue(){val c=appCtx?:return;runCatching{
   val a=org.json.JSONArray();queue.take(100).forEach{a.put(it.toJson())}
-  Store.putStr(c,"saved_queue",a.toString());Store.putStr(c,"saved_index",index.toString());Store.putStr(c,"saved_pos",position.toString())
+  Store.putStrSync(c,"saved_queue",a.toString());Store.putStr(c,"saved_index",index.toString());Store.putStr(c,"saved_pos",position.toString())
   Store.putStr(c,"saved_type",queueType);Store.putStr(c,"saved_mode",radioModeName)
   Store.putStr(c,"saved_cat",radioCategory)
   Store.putStr(c,"saved_reasons",org.json.JSONObject(queueReasons).toString())
@@ -434,7 +439,7 @@ object Player{
    else{position=maxOf(0,mp?.currentPosition?:0).toLong();duration=maxOf(0,mp?.duration?:0).toLong()
     playing=mp?.isPlaying==true}}}}}}
  fun toggle(){try{toggleInner()}catch(e:Throwable){error="操作失败：${e.message}"}}
- private fun toggleInner(){val e=exo
+ private fun toggleInner(){if(exo==null&&mp==null&&current!=null){resumePosMs=position;playCurrent();return};val e=exo
   if(e!=null){if(e.isPlaying){e.pause();playing=false}else{e.play();playing=true}}
   else{val p=mp?:return;if(p.isPlaying){p.pause();playing=false}else{p.start();playing=true}}
   appCtx?.let{PlaybackService.refresh(it)}}
