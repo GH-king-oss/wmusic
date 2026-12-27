@@ -24,7 +24,7 @@ for rnd in range(1,4):
     checks.append('tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD' in src)
     checks.append('tab=Tab.HOME;mineReturn=false' in src)
     checks.append('if(t!=Tab.PLAY)on(t)' in src)
-    checks.append('versionName = "0.3.267"' in open('app/build.gradle.kts').read())
+    checks.append('versionName = "0.3.268"' in open('app/build.gradle.kts').read())
     print(f"round{rnd}: {sum(checks)}/{len(checks)}")
     assert all(checks)
 print("ALL PASS")
