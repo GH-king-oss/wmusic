@@ -281,9 +281,11 @@ object RadioEngine{
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
  // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
  // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
- Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).statusBarsPadding().imePadding()){
+ // 主页不加statusBarsPadding:home_top背景图延伸到状态栏后面(状态栏透明显示背景图,不再一整条深色);
+ // 其它页保留statusBarsPadding,布局不变
+ Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).imePadding()){
   StarfieldBg()
-  Box(Modifier.fillMaxSize()){
+  Box(Modifier.fillMaxSize().then(if(overlay==Overlay.NONE&&tab==Tab.HOME)Modifier else Modifier.statusBarsPadding())){
    when{
     overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
