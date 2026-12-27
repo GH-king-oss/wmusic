@@ -505,7 +505,7 @@ object RadioEngine{
   val start=(batch*4).toInt()
   val picked=List(minOf(5,ordered.size)){ordered[(start+it)%ordered.size]}
   val page=(batch/2+1).toInt().coerceIn(1,20)
-  val tasks:List<()->List<Reco.Candidate>>=picked.mapIndexed{idx,sub->{{
+  val tasks:List<(() -> List<Reco.Candidate>)>=picked.mapIndexed{idx,sub->{{
    val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
    strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}}+
