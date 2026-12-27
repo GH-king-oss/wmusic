@@ -509,35 +509,35 @@ object RadioEngine{
    val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
    strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}}+
-   if(cat=="抖音")listOf({{MusicApi.chart("2250011882",3500).take(40)
-    .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}}) else emptyList()
+   if(cat=="抖音")listOf({MusicApi.chart("2250011882",3500).take(40)
+    .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}) else emptyList()
   val raw=parallel(tasks,if(batch<=1)5500 else 9000,220)
   return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
   val tasks=mutableListOf<()->List<Reco.Candidate>>()
   // 榜单轮换
-  List(4){chartIds[((batch*4+it)%chartIds.size).toInt()]}.forEach{id->tasks+={{
-   MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}}
+  List(4){chartIds[((batch*4+it)%chartIds.size).toInt()]}.forEach{id->tasks+={
+   MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
   // 新歌
-  tasks+={{MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}}
-  tasks+={{MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
-   .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}}
+  tasks+={MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
+  tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
+   .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
   // 搜索长尾：53分类子目录轮换
   val cats=MusicCats
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
-   tasks+={{strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
+   tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
      (batch/3+1).toInt().coerceIn(1,20),timeoutMs=8000,minResults=18).take(30))
-    .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}}
+    .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
   // 常听歌手其他歌
   val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
-  topSingers.forEach{name->tasks+={{MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=8000,minResults=18)
-   .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}}
+  topSingers.forEach{name->tasks+={MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=8000,minResults=18)
+   .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}
   // 分类探索：低亲和分类抽1个
   val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
-  tasks+={{strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
+  tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
     1,timeoutMs=8000,minResults=18).take(30))
-   .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}}}
+   .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
   val raw=parallel(tasks,if(batch<=1)6000 else 9000,260).toMutableList()
   if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
