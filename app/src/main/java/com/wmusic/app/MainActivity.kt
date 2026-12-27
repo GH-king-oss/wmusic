@@ -851,7 +851,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    if(songs.isNotEmpty())Text("  共${songs.size}首",color=Gold,fontSize=12.sp)}
   if(loading)Text("加载中…",color=Cyan,modifier=Modifier.padding(20.dp))
   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){itemsIndexed(songs){i,s->
-   Row(Modifier.fillMaxWidth().clickable{Player.playListV2(ctx,songs,i,type="chart");goPlay()}
+   Row(Modifier.fillMaxWidth().clickable{Player.playListSimple(ctx,songs,i,"chart");goPlay()}
     .padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.width(40.dp),horizontalAlignment=Alignment.CenterHorizontally){
      if(i==0)Text("👑",fontSize=13.sp)
@@ -937,7 +937,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    Spacer(Modifier.height(18.dp))
   if(searched){
    Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}
-   results.forEachIndexed{i,s->SongRow(s){Player.playListV2(ctx,results,i);goPlay()}}
+   results.forEachIndexed{i,s->SongRow(s){Player.playListSimple(ctx,results,i);goPlay()}}
   }
   Spacer(Modifier.height(152.dp)) // 末项可滚出浮动导航上方
  }}
@@ -1022,7 +1022,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
      songs=songs.filter{it.key!=s.key}
      if(isDownload){Store.deleteDownload(ctx,s);Store.setDownloads(ctx,songs)}else Store.setFav(ctx,songs)
      showToast("已移除")}.padding(start=10.dp))}){
-   Player.playListV2(ctx,shown,shown.indexOf(s));goPlay()}}}
+   Player.playListSimple(ctx,shown,shown.indexOf(s));goPlay()}}}
  }
 }
 
@@ -1041,7 +1041,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(pl.songs){s->SongRow(s,trailing={
      Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
       pl.songs.removeAll{it.key==s.key};Store.setPlaylists(ctx,lists);lists=Store.playlists(ctx)}.padding(start=10.dp))}){
-    Player.playListV2(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
+    Player.playListSimple(ctx,pl.songs,pl.songs.indexOf(s));goPlay()}}}}
   return}
  Column{
   Row(Modifier.padding(start=16.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
