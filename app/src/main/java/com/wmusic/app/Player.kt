@@ -35,6 +35,7 @@ object Player{
  var playing by mutableStateOf(false)
  var loading by mutableStateOf(false)
  var position by mutableLongStateOf(0L)
+ var resumePosMs=0L // 杀进程重开中央播放续播进度
  var duration by mutableLongStateOf(0L)
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
@@ -148,7 +149,7 @@ object Player{
  fun playListSimple(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
  fun persistQueue(){val c=appCtx?:return;runCatching{
   val a=org.json.JSONArray();queue.take(100).forEach{a.put(it.toJson())}
-  Store.putStr(c,"saved_queue",a.toString());Store.putStr(c,"saved_index",index.toString())
+  Store.putStr(c,"saved_queue",a.toString());Store.putStr(c,"saved_index",index.toString());Store.putStr(c,"saved_pos",position.toString())
   Store.putStr(c,"saved_type",queueType);Store.putStr(c,"saved_mode",radioModeName)
   Store.putStr(c,"saved_cat",radioCategory)
   Store.putStr(c,"saved_reasons",org.json.JSONObject(queueReasons).toString())
@@ -396,7 +397,7 @@ object Player{
   else player.setMediaItem(MediaItem.fromUri(
    if(url.startsWith("content://")||url.startsWith("file://"))android.net.Uri.parse(url)
    else android.net.Uri.fromFile(File(url))))
-  player.prepare();player.playWhenReady=true;startTicker()}
+  player.prepare();if(resumePosMs>3000){player.seekTo(resumePosMs);position=resumePosMs};resumePosMs=0;player.playWhenReady=true;startTicker()}
  private fun releasePlayer(){
   val old=mp;mp=null
   if(old!=null)runCatching{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null)}
@@ -412,7 +413,7 @@ object Player{
   else player.setDataSource(url)
   player.setOnPreparedListener{
    if(gen!=playGen.get())return@setOnPreparedListener
-   try{loading=false;consecutiveFails=0;ensureRefill();duration=maxOf(0,it.duration).toLong();it.start();playing=true
+   try{loading=false;consecutiveFails=0;ensureRefill();duration=maxOf(0,it.duration).toLong();if(resumePosMs>3000){it.seekTo(resumePosMs.toInt());position=resumePosMs};resumePosMs=0;it.start();playing=true
     Stage.log(ctx(),"prepared playing dur=$duration");applyFx()}catch(e:Throwable){error="起播失败：${e.message}"}
    // 前台服务只在真正起播后启动一次，避免未起播先 startForegroundService 被系统杀（无日志闪退）
    runCatching{PlaybackService.start(ctx())}}
@@ -425,7 +426,7 @@ object Player{
   val nowT=System.currentTimeMillis()
   if(playing&&lastTickAt>0){val delta=(nowT-lastTickAt).coerceIn(0,1500);currentListenedMs+=delta;listenFlushMs+=delta
    if(listenFlushMs>=5000){val s0=current;val ms=listenFlushMs;listenFlushMs=0
-    if(s0!=null)appCtx?.let{c->launch{Brain.addListen(c,s0,ms)}}}}
+    if(s0!=null)appCtx?.let{c->Store.putStr(c,"saved_pos",position.toString());launch{Brain.addListen(c,s0,ms)}}}}
   lastTickAt=nowT
   withContext(Dispatchers.Main){runCatching{
    val e=exo

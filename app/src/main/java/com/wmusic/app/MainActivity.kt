@@ -143,6 +143,110 @@ class MainActivity:ComponentActivity(){
   android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
    if(Build.VERSION.SDK_INT>=33)runCatching{requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),1)}},1500)}}
 
+@Composable fun StarfieldBg(){
+ Canvas(Modifier.fillMaxSize()){for(i in 0 until 220){
+  val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
+  drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
+
+@Composable fun SearchGlyph(){Canvas(Modifier.size(21.dp)){
+ val w=size.width;val h=size.height;val sw=w*0.09f
+ drawCircle(Color.White,w*0.33f,Offset(w*0.42f,h*0.42f),
+  style=androidx.compose.ui.graphics.drawscope.Stroke(sw))
+ drawLine(Color.White,Offset(w*0.66f,h*0.66f),Offset(w*0.90f,h*0.90f),sw*1.15f,StrokeCap.Round)}}
+@Composable fun MicGlyph(){Canvas(Modifier.size(21.dp)){
+ val w=size.width;val h=size.height;val sw=w*0.09f
+ val stroke=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round)
+ // 定稿麦克风：白色描边胶囊 + U 形托架 + 竖杆底座
+ drawRoundRect(Color.White,Offset(w*0.36f,h*0.06f),androidx.compose.ui.geometry.Size(w*0.28f,h*0.50f),
+  androidx.compose.ui.geometry.CornerRadius(w*0.14f,w*0.14f),style=stroke)
+ drawArc(Color.White,15f,150f,false,Offset(w*0.20f,h*0.28f),
+  androidx.compose.ui.geometry.Size(w*0.60f,h*0.52f),style=stroke)
+ drawLine(Color.White,Offset(w*0.50f,h*0.80f),Offset(w*0.50f,h*0.92f),sw,StrokeCap.Round)
+ drawLine(Color.White,Offset(w*0.34f,h*0.94f),Offset(w*0.66f,h*0.94f),sw,StrokeCap.Round)}}
+
+/** 三模式候选五路：榜单轮换/新歌/搜索长尾/常听歌手/分类探索；种子持久化，严格守类不串类。 */
+object RadioEngine{
+ private val chartIds=listOf("3778678","19723756","3779629","2884035","991319590","10520166","5059642708","71384707","5059661515","5059633707","2250011882","3001835560")
+ fun strictCatFilter(cat:String,list:List<Song>):List<Song>{
+  val djOk=cat in setOf("DJ/电音","抖音","动感健身","快乐时光","短视频二创形态")
+  val kidOk=cat=="儿歌亲子";val operaOk=cat=="戏曲/传统曲艺"
+  val talkOk=cat in setOf("深夜电台","播客/有声内容","搞笑/神曲/恶搞","助眠","冥想/瑜伽/正念","胎教/孕产")
+  val base=list.filter{song->val t=song.name+" "+song.singer+" "+song.album
+   (djOk||!Regex("(?i)DJ|Remix|串烧|夜店|酒吧").containsMatchIn(t))&&
+   (kidOk||cat=="胎教/孕产"||!Regex("儿歌|宝宝|摇篮曲|胎教").containsMatchIn(t))&&
+   (operaOk||!Regex("京剧|豫剧|越剧|黄梅戏|评剧|秦腔").containsMatchIn(t))&&
+   (talkOk||!Regex("相声|小品|评书|有声书|故事会|电台节目|脱口秀").containsMatchIn(t))}
+  val pos:((Song)->Boolean)?=when(cat){
+   "欧美"->{x->Regex("[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
+   "K-Pop/韩流"->{x->Regex("[\\uAC00-\\uD7A3]|[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
+   "日系/日语"->{x->Regex("[\\u3040-\\u30FF]|[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
+   "儿歌亲子"->{x->Regex("儿歌|宝宝|儿童|亲子|动画|童谣|摇篮|早教").containsMatchIn(x.name+x.album)}
+   "白噪音/环境音"->{x->Regex("雨|海浪|溪|森林|篝火|白噪音|环境|风扇|空调|城市|自然").containsMatchIn(x.name+x.album)}
+   "ASMR/音效素材"->{x->Regex("(?i)ASMR|助眠|触发|敲击|耳语|音效").containsMatchIn(x.name+x.album)}
+   "胎教/孕产"->{x->Regex("胎教|宝宝|婴儿|孕|莫扎特|安抚|自然").containsMatchIn(x.name+x.album)}
+   "播客/有声内容"->{x->Regex("播客|有声|相声|评书|广播剧|谈话|故事").containsMatchIn(x.name+x.album)}
+   else->null}
+  if(pos!=null){val hit=base.filter(pos);if(hit.size>=8)return hit}
+  return base}
+ private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int):List<Reco.Candidate>{
+  if(tasks.isEmpty())return emptyList()
+  val ex=java.util.concurrent.Executors.newFixedThreadPool(minOf(8,tasks.size))
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Reco.Candidate>>(ex)
+  try{val futs=tasks.map{t->cs.submit(java.util.concurrent.Callable<List<Reco.Candidate>>{runCatching{t()}.getOrDefault(emptyList())})}
+   val deadline=System.currentTimeMillis()+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0
+   while(done<futs.size&&raw.distinctBy{Reco.workKey(it.song)}.size<need){
+    val left=deadline-System.currentTimeMillis();if(left<=0)break
+    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
+   futs.forEach{it.cancel(true)};return raw}
+  finally{ex.shutdownNow()}}
+ fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String):Reco.Result{
+  val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
+  val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
+  fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
+  val start=(batch*4).toInt()
+  val picked=List(minOf(5,ordered.size)){ordered[(start+it)%ordered.size]}
+  val page=(batch/2+1).toInt().coerceIn(1,20)
+  val tasks=mutableListOf<() -> List<Reco.Candidate>>()
+  picked.forEachIndexed{idx,sub->tasks.add{
+   val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
+   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
+    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
+  if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
+   .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
+  val raw=parallel(tasks,if(batch<=1)5500 else 9000,220)
+  return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
+ fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
+  val tasks=mutableListOf<()->List<Reco.Candidate>>()
+  // 榜单轮换
+  List(4){chartIds[((batch*4+it)%chartIds.size).toInt()]}.forEach{id->tasks+={
+   MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
+  // 新歌
+  tasks+={MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
+  tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
+   .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
+  // 搜索长尾：53分类子目录轮换
+  val cats=MusicCats
+  List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
+   val sub=mc.subs[(batch%mc.subs.size).toInt()]
+   tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
+     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=8000,minResults=18).take(30))
+    .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
+  // 常听歌手其他歌
+  val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
+  topSingers.forEach{name->tasks+={MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=8000,minResults=18)
+   .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}
+  // 分类探索：低亲和分类抽1个
+  val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
+  tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
+    1,timeoutMs=8000,minResults=18).take(30))
+   .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
+  val raw=parallel(tasks,if(batch<=1)6000 else 9000,260).toMutableList()
+  if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
+   .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
+  return Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode())}
+}
+
 @Composable fun App(){
  val ctx=LocalContext.current
  var tab by remember{mutableStateOf(Tab.HOME)}
@@ -180,7 +284,7 @@ class MainActivity:ComponentActivity(){
     val savedCat=Store.getStr(ctx,"saved_cat",Store.getStr(ctx,"home_cat",""))
     if(saved.isNotEmpty()){
      // 中央播放续上次队列/位置；电台队列恢复续拉上下文
-     Player.playListV2(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
+     Player.resumePosMs=Store.getStr(ctx,"saved_pos","0").toLongOrNull()?:0;Player.playListV2(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
       if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
       savedType,Player.savedReasons(ctx),Player.savedCats(ctx),emptyMap(),savedMode,savedCat)
     }else{
@@ -472,109 +576,6 @@ fun prefetchCoverMemory(song:Song){
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
   else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
-@Composable fun StarfieldBg(){
- Canvas(Modifier.fillMaxSize()){for(i in 0 until 220){
-  val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
-  drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
-
-@Composable fun SearchGlyph(){Canvas(Modifier.size(21.dp)){
- val w=size.width;val h=size.height;val sw=w*0.09f
- drawCircle(Color.White,w*0.33f,Offset(w*0.42f,h*0.42f),
-  style=androidx.compose.ui.graphics.drawscope.Stroke(sw))
- drawLine(Color.White,Offset(w*0.66f,h*0.66f),Offset(w*0.90f,h*0.90f),sw*1.15f,StrokeCap.Round)}}
-@Composable fun MicGlyph(){Canvas(Modifier.size(21.dp)){
- val w=size.width;val h=size.height;val sw=w*0.09f
- val stroke=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round)
- // 定稿麦克风：白色描边胶囊 + U 形托架 + 竖杆底座
- drawRoundRect(Color.White,Offset(w*0.36f,h*0.06f),androidx.compose.ui.geometry.Size(w*0.28f,h*0.50f),
-  androidx.compose.ui.geometry.CornerRadius(w*0.14f,w*0.14f),style=stroke)
- drawArc(Color.White,15f,150f,false,Offset(w*0.20f,h*0.28f),
-  androidx.compose.ui.geometry.Size(w*0.60f,h*0.52f),style=stroke)
- drawLine(Color.White,Offset(w*0.50f,h*0.80f),Offset(w*0.50f,h*0.92f),sw,StrokeCap.Round)
- drawLine(Color.White,Offset(w*0.34f,h*0.94f),Offset(w*0.66f,h*0.94f),sw,StrokeCap.Round)}}
-
-/** 三模式候选五路：榜单轮换/新歌/搜索长尾/常听歌手/分类探索；种子持久化，严格守类不串类。 */
-object RadioEngine{
- private val chartIds=listOf("3778678","19723756","3779629","2884035","991319590","10520166","5059642708","71384707","5059661515","5059633707","2250011882","3001835560")
- fun strictCatFilter(cat:String,list:List<Song>):List<Song>{
-  val djOk=cat in setOf("DJ/电音","抖音","动感健身","快乐时光","短视频二创形态")
-  val kidOk=cat=="儿歌亲子";val operaOk=cat=="戏曲/传统曲艺"
-  val talkOk=cat in setOf("深夜电台","播客/有声内容","搞笑/神曲/恶搞","助眠","冥想/瑜伽/正念","胎教/孕产")
-  val base=list.filter{song->val t=song.name+" "+song.singer+" "+song.album
-   (djOk||!Regex("(?i)DJ|Remix|串烧|夜店|酒吧").containsMatchIn(t))&&
-   (kidOk||cat=="胎教/孕产"||!Regex("儿歌|宝宝|摇篮曲|胎教").containsMatchIn(t))&&
-   (operaOk||!Regex("京剧|豫剧|越剧|黄梅戏|评剧|秦腔").containsMatchIn(t))&&
-   (talkOk||!Regex("相声|小品|评书|有声书|故事会|电台节目|脱口秀").containsMatchIn(t))}
-  val pos:((Song)->Boolean)?=when(cat){
-   "欧美"->{x->Regex("[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
-   "K-Pop/韩流"->{x->Regex("[\\uAC00-\\uD7A3]|[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
-   "日系/日语"->{x->Regex("[\\u3040-\\u30FF]|[A-Za-z]{3,}").containsMatchIn(x.name+" "+x.singer)}
-   "儿歌亲子"->{x->Regex("儿歌|宝宝|儿童|亲子|动画|童谣|摇篮|早教").containsMatchIn(x.name+x.album)}
-   "白噪音/环境音"->{x->Regex("雨|海浪|溪|森林|篝火|白噪音|环境|风扇|空调|城市|自然").containsMatchIn(x.name+x.album)}
-   "ASMR/音效素材"->{x->Regex("(?i)ASMR|助眠|触发|敲击|耳语|音效").containsMatchIn(x.name+x.album)}
-   "胎教/孕产"->{x->Regex("胎教|宝宝|婴儿|孕|莫扎特|安抚|自然").containsMatchIn(x.name+x.album)}
-   "播客/有声内容"->{x->Regex("播客|有声|相声|评书|广播剧|谈话|故事").containsMatchIn(x.name+x.album)}
-   else->null}
-  if(pos!=null){val hit=base.filter(pos);if(hit.size>=8)return hit}
-  return base}
- private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int):List<Reco.Candidate>{
-  if(tasks.isEmpty())return emptyList()
-  val ex=java.util.concurrent.Executors.newFixedThreadPool(minOf(8,tasks.size))
-  val cs=java.util.concurrent.ExecutorCompletionService<List<Reco.Candidate>>(ex)
-  try{val futs=tasks.map{t->cs.submit(java.util.concurrent.Callable<List<Reco.Candidate>>{runCatching{t()}.getOrDefault(emptyList())})}
-   val deadline=System.currentTimeMillis()+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0
-   while(done<futs.size&&raw.distinctBy{Reco.workKey(it.song)}.size<need){
-    val left=deadline-System.currentTimeMillis();if(left<=0)break
-    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
-    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
-   futs.forEach{it.cancel(true)};return raw}
-  finally{ex.shutdownNow()}}
- fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String):Reco.Result{
-  val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
-  val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
-  fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
-  val start=(batch*4).toInt()
-  val picked=List(minOf(5,ordered.size)){ordered[(start+it)%ordered.size]}
-  val page=(batch/2+1).toInt().coerceIn(1,20)
-  val tasks=mutableListOf<() -> List<Reco.Candidate>>()
-  picked.forEachIndexed{idx,sub->tasks.add{
-   val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
-   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
-    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
-  if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
-   .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
-  val raw=parallel(tasks,if(batch<=1)5500 else 9000,220)
-  return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
- fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
-  val tasks=mutableListOf<()->List<Reco.Candidate>>()
-  // 榜单轮换
-  List(4){chartIds[((batch*4+it)%chartIds.size).toInt()]}.forEach{id->tasks+={
-   MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
-  // 新歌
-  tasks+={MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
-  tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
-   .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
-  // 搜索长尾：53分类子目录轮换
-  val cats=MusicCats
-  List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
-   val sub=mc.subs[(batch%mc.subs.size).toInt()]
-   tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
-     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=8000,minResults=18).take(30))
-    .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
-  // 常听歌手其他歌
-  val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
-  topSingers.forEach{name->tasks+={MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=8000,minResults=18)
-   .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}
-  // 分类探索：低亲和分类抽1个
-  val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
-  tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
-    1,timeoutMs=8000,minResults=18).take(30))
-   .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
-  val raw=parallel(tasks,if(batch<=1)6000 else 9000,260).toMutableList()
-  if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
-   .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
-  return Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode())}
-}
 fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.Result{
  val app=ctx.applicationContext
  return {val seed=Brain.nextSeed(app,if(cat.isEmpty())"mode_$mode" else "cat_$cat")
@@ -1303,8 +1304,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.246"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.246\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.247"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.247\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
