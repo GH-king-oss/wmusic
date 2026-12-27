@@ -301,8 +301,11 @@ object RadioEngine{
   if(Player.error.isNotEmpty()&&tab!=Tab.PLAY)Text(Player.error,color=Color(0xFFFF7A7A),fontSize=14.sp,
    modifier=Modifier.align(Alignment.BottomStart).padding(start=20.dp,end=20.dp,bottom=132.dp))
   val scope=rememberCoroutineScope()
-  // 播放页面不显示底部导航,其他页保留
-  if(!(overlay==Overlay.NONE&&tab==Tab.PLAY))
+  // 搜索页键盘打开时隐藏底部导航:根布局imePadding会把导航顶到键盘上方压住输入框/搜索历史
+  val imeBottom=WindowInsets.ime.getBottom(LocalDensity.current)
+  val searchKeyboardOpen=overlay==Overlay.SEARCH&&imeBottom>0
+  // 播放页面不显示底部导航,其他页保留;搜索键盘打开时也不显示,关键盘自动恢复
+  if(!(overlay==Overlay.NONE&&tab==Tab.PLAY)&&!searchKeyboardOpen)
   Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;mineReturn=false;tab=t
    // 点中央播放进播放页自动播放:有当前歌暂停中直接续播(以前自动播,旧版只切页不播)
    if(t==Tab.PLAY&&Player.current!=null&&!Player.playing&&!Player.loading)Player.toggle()
@@ -990,7 +993,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     verticalAlignment=Alignment.CenterVertically){
     Text("🔍",fontSize=20.sp)
     TextField(value=query,onValueChange={query=it},modifier=Modifier.weight(1f).focusRequester(focus),
-     placeholder={Text("搜索歌曲、歌手、专辑",color=Color.Gray)},singleLine=true,
+     placeholder={Text("搜索歌曲、歌手、专辑",color=Color.Gray,maxLines=1,overflow=TextOverflow.Ellipsis)},singleLine=true,
      colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,
       focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
     Text("🎤",fontSize=20.sp,modifier=Modifier.clip(CircleShape).background(Pink.copy(.85f),CircleShape).padding(8.dp).clickable{
