@@ -135,8 +135,6 @@ object Player{
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
  fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?,type:String,reasons:Map<String,String>,catMap:Map<String,String>,slots:Map<String,String>,modeName:String,category:String){
- fun playListSimple(c:Context,list:List<Song>,start:Int){playListV2(c,list,start,null,"fixed",emptyMap(),emptyMap(),emptyMap(),"","")}
- fun playListSimple(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
   init(c);refillProvider=refill;radio=refill!=null;radioMode=radio&&type=="radio";queueType=type
   queueReasons=reasons;queueCats=catMap;queueSlots=slots
@@ -146,6 +144,8 @@ object Player{
    val st=start.coerceIn(0,uniq.size-1);queue=uniq.drop(st).take(radioBatchSize);index=0;radioRemember(queue)
   }else{queue=list;index=start.coerceIn(0,list.size-1)}
   persistQueue();playCurrent();ensureRefill()}
+ fun playListSimple(c:Context,list:List<Song>,start:Int){playListV2(c,list,start,null,"fixed",emptyMap(),emptyMap(),emptyMap(),"","")}
+ fun playListSimple(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
  fun persistQueue(){val c=appCtx?:return;runCatching{
   val a=org.json.JSONArray();queue.take(100).forEach{a.put(it.toJson())}
   Store.putStr(c,"saved_queue",a.toString());Store.putStr(c,"saved_index",index.toString())
