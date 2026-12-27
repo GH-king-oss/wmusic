@@ -1830,21 +1830,21 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
-  Box(Modifier.offset(x=W*0.010f,y=H*0.875f).size(W*0.165f,H*0.115f).zIndex(10f).clickable{showFx=true}) // 音效点击区扩大置顶,防点不中/被遮挡
-  Box(Modifier.offset(x=W*0.155f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
+  Box(Modifier.offset(x=W*0.000f,y=H*0.875f).size(W*0.151f,H*0.115f).zIndex(10f).clickable{showFx=true}) // 六键中点划界互不重叠:音效0-.151
+  Box(Modifier.offset(x=W*0.151f,y=H*0.875f).size(W*0.121f,H*0.115f).zIndex(6f) // 模式.151-.272
    .clickable{showToast(Player.cycleMode().label)})
-  Box(Modifier.offset(x=W*0.280f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
+  Box(Modifier.offset(x=W*0.272f,y=H*0.875f).size(W*0.145f,H*0.115f).zIndex(6f) // 下载.272-.417
    .clickable{when{song==null->showToast("先选一首歌")
      Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
      else->showDlGuide=true}})
-  Box(Modifier.offset(x=W*0.435f,y=H*0.890f).size(W*0.13f,H*0.095f).zIndex(6f)
+  Box(Modifier.offset(x=W*0.417f,y=H*0.875f).size(W*0.172f,H*0.115f).zIndex(6f) // 播放.417-.589
    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
-  Box(Modifier.offset(x=W*0.620f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{
+  Box(Modifier.offset(x=W*0.589f,y=H*0.875f).size(W*0.157f,H*0.115f).zIndex(6f).clickable{ // 收藏.589-.746
    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
     showToast(if(target)"已收藏" else "已取消收藏")}}})
-  Box(Modifier.offset(x=W*0.760f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{showQueue=true})
+  Box(Modifier.offset(x=W*0.746f,y=H*0.875f).size(W*0.254f,H*0.115f).zIndex(6f).clickable{showQueue=true}) // 队列.746-1.0
  }
  val queueScope=rememberCoroutineScope()
  if(showQueue){

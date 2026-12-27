@@ -33,7 +33,7 @@ for rnd in range(1,4):
  checks={
   "中央播放暂停续播":"Player.current!=null&&!Player.playing&&!Player.loading)Player.toggle()" in main,
   "无歌走上次队列/电台":"Player.savedQueue(ctx)" in main,
-  "音效点击区扩大置顶":"size(W*0.165f,H*0.115f).zIndex(10f).clickable{showFx=true}" in main,
+  "音效点击区中点划界":"size(W*0.151f,H*0.115f).zIndex(10f).clickable{showFx=true}" in main,
   "音效面板预解码":"AsyncResImage(R.drawable.fx_panel" in main and "R.drawable.fx_panel)" in main,
   "括号平衡":main.count('{')==main.count('}'),
  }
@@ -41,3 +41,16 @@ for rnd in range(1,4):
  print(f"补充第{rnd}轮 {len(checks)-len(bad)}/{len(checks)} 过",bad)
  assert not bad
 print("补充三遍全过")
+# 六键点击区坐标模拟:全宽1001点逐点只命中一键,图标中心命中本键
+keys=[("音效",0.000,0.151,0.092),("模式",0.151,0.272,0.210),("下载",0.272,0.417,0.334),
+ ("播放",0.417,0.589,0.500),("收藏",0.589,0.746,0.678),("队列",0.746,1.000,0.813)]
+for rnd in range(1,4):
+ overlap=0; uncovered=0
+ for i in range(1001):
+  x=i/1000; hits=[k for k in keys if k[1]<=x<k[2] or (x==1.0 and k[2]==1.0)]
+  if len(hits)>1:overlap+=1
+  if len(hits)==0:uncovered+=1
+ center_ok=all([x for x in keys if x[1]<=k[3]<x[2]][0][0]==k[0] for k in keys)
+ print(f"六键第{rnd}轮 重叠点{overlap} 未覆盖{uncovered} 中心命中{center_ok}")
+ assert overlap==0 and uncovered==0 and center_ok
+print("六键三遍全过")
