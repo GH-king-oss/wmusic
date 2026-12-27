@@ -261,7 +261,7 @@ object NavSound{
     .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
     .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
    .setBufferSizeInBytes(buf.size*2).setTransferMode(android.media.AudioTrack.MODE_STATIC).build()
-  if(at.state!=android.media.AudioTrack.STATE_INITIALIZED){at.release();return}
+  if(at.state!=android.media.AudioTrack.STATE_INITIALIZED){at.release();error("nav sound init")}
   val done=java.util.concurrent.atomic.AtomicBoolean(false)
   fun finish(){if(done.compareAndSet(false,true))runCatching{at.stop();at.release()}}
   at.setNotificationMarkerPosition(frames)
