@@ -421,7 +421,7 @@ object NavSound{
 // 底栏帧预解码缓存(0.3.243性能优化,视觉/节奏照旧):16帧后台一次解码并缩到屏宽缓存,循环只换图不重复解码1600宽原图
 object NavFrameCache{
  private val map:LinkedHashMap<Int,ImageBitmap>=object:LinkedHashMap<Int,ImageBitmap>(96,0.75f,true){
-  override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>80 // 五态80帧全缓存,不互相淘汰}
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>80} // 五态80帧全缓存,不互相淘汰
  @Synchronized fun get(ctx:android.content.Context,res:Int,targetW:Int):ImageBitmap{
   map[res]?.let{return it}
   // 磁盘缓存:首次解码缩放后存App缓存目录,以后打开直接读缓存不重复解码原图;文件名带versionCode,版本变化自动失效
@@ -437,7 +437,6 @@ object NavFrameCache{
    runCatching{file.outputStream().use{scaled.compress(Bitmap.CompressFormat.PNG,100,it)}}
    scaled}
   val ib=bmp.asImageBitmap();map[res]=ib;return ib}}
-}
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
  // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
