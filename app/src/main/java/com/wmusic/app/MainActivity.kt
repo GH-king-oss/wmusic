@@ -1747,7 +1747,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      Column(Modifier.weight(1f)){
       Text("播放队列",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
       if(Player.queueType=="radio")
-       Text("无限续播 · 播完自动换新一批",color=Cyan,fontSize=13.sp)}
+       Text("无限续播 · 播完自动换新一批",color=Cyan,fontSize=12.sp,maxLines=1,softWrap=false)}
      if(Player.queueType=="radio"){
       Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Cyan,RoundedCornerShape(50))
        .clickable(enabled=!Player.changingBatch){
@@ -1781,40 +1781,73 @@ fun parseLyric(raw:String):List<LyricLine>{
        Divider(color=Color.White.copy(.06f))}}}}}
   if(queueMenuIndex in Player.queue.indices){
    val target=Player.queue[queueMenuIndex];val targetIndex=queueMenuIndex
-   AlertDialog(onDismissRequest={queueMenuIndex=-1},title={Text(target.name,maxLines=1,overflow=TextOverflow.Ellipsis)},
-    text={Column{
-     Text("不喜欢这首歌",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-      queueMenuIndex=-1;queueScope.launch{val undo=withContext(Dispatchers.IO){
+   androidx.compose.ui.window.Dialog(onDismissRequest={queueMenuIndex=-1}){
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+     .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+     Text(target.name,color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Spacer(Modifier.height(4.dp))
+     Text(target.singer,color=Color(0xFFB9C4E8),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+     Spacer(Modifier.height(16.dp))
+     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f))
+      .clickable{queueMenuIndex=-1;queueScope.launch{val undo=withContext(Dispatchers.IO){
        Brain.feedback(ctx,target,"dislike",Player.queueCats[target.key]?:Player.radioCategory)}
-       undoText=undo;undoLabel="已记录不喜欢，60天内少推"}}.padding(vertical=14.dp))
-     Text("从本批移除",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-      queueMenuIndex=-1
-      if(targetIndex==Player.index)showToast("正在播放，不能移除")
-      else{removedSong=Player.removeFromQueue(targetIndex);removedIndex=targetIndex
-       undoText="";undoLabel="已从本批移除"}}.padding(vertical=14.dp))}},
-    confirmButton={OutlinedButton(onClick={queueMenuIndex=-1}){Text("取消")}})}}
+       undoText=undo;undoLabel="已记录不喜欢，60天内少推"}}.padding(horizontal=16.dp,vertical=15.dp),
+      verticalAlignment=Alignment.CenterVertically){
+      Text("♡",color=Pink,fontSize=20.sp,modifier=Modifier.width(34.dp))
+      Column{Text("不喜欢这首歌",color=Color.White,fontSize=17.sp)
+       Text("60天内少推这类",color=Color(0xFF9AA7D6),fontSize=12.sp)}}
+     Spacer(Modifier.height(10.dp))
+     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f))
+      .clickable{queueMenuIndex=-1
+       if(targetIndex==Player.index)showToast("正在播放，不能移除")
+       else{removedSong=Player.removeFromQueue(targetIndex);removedIndex=targetIndex
+        undoText="";undoLabel="已从本批移除"}}.padding(horizontal=16.dp,vertical=15.dp),
+      verticalAlignment=Alignment.CenterVertically){
+      Text("✕",color=Cyan,fontSize=18.sp,modifier=Modifier.width(34.dp))
+      Column{Text("从本批移除",color=Color.White,fontSize=17.sp)
+       Text("只移出这一批，不影响以后",color=Color(0xFF9AA7D6),fontSize=12.sp)}}
+     Spacer(Modifier.height(16.dp))
+     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
+      .clickable{queueMenuIndex=-1}.padding(horizontal=22.dp,vertical=8.dp)){
+      Text("取消",color=Cyan,fontSize=15.sp)}}}}
  if(showFeedbackMenu&&song!=null){
-  AlertDialog(onDismissRequest={showFeedbackMenu=false},title={Text("反馈",fontWeight=FontWeight.Bold)},
-   text={Column{
+  androidx.compose.ui.window.Dialog(onDismissRequest={showFeedbackMenu=false}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+    Text("反馈",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(14.dp))
     listOf("dislike" to "不喜欢这首歌","less_singer" to "减少这个歌手","less_style" to "减少这种风格").forEach{(kind,label)->
-     Text(label,fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-      showFeedbackMenu=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
-       Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
-       undoText=undo;undoLabel="已记录：$label"}}.padding(vertical=14.dp))}
-    Text("加入歌单",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-     showFeedbackMenu=false;showAdd=true}.padding(vertical=14.dp))}},
-   confirmButton={OutlinedButton(onClick={showFeedbackMenu=false}){Text("取消")}})}
+     Text(label,color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
+       showFeedbackMenu=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
+        Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
+        undoText=undo;undoLabel="已记录：$label"}}.padding(horizontal=16.dp,vertical=15.dp))
+     Spacer(Modifier.height(10.dp))}
+    Text("加入歌单",color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
+     .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
+      showFeedbackMenu=false;showAdd=true}.padding(horizontal=16.dp,vertical=15.dp))
+    Spacer(Modifier.height(16.dp))
+    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
+     .clickable{showFeedbackMenu=false}.padding(horizontal=22.dp,vertical=8.dp)){
+     Text("取消",color=Cyan,fontSize=15.sp)}}}}
  if(undoLabel.isNotEmpty()){
-  AlertDialog(onDismissRequest={undoLabel="";undoText="";removedSong=null},
-   title={Text(undoLabel)},
-   confirmButton={TextButton(onClick={
-     val u=undoText;val rs=removedSong;val ri=removedIndex
-     undoLabel="";undoText="";removedSong=null
-     queueScope.launch{withContext(Dispatchers.IO){
-      if(u.isNotEmpty())Brain.undoFeedback(ctx,u)}}
-     if(rs!=null)Player.restoreToQueue(rs,ri)
-     showToast("已撤销")}){Text("撤销")}},
-   dismissButton={OutlinedButton(onClick={undoLabel="";undoText="";removedSong=null}){Text("知道了")}})}
+  androidx.compose.ui.window.Dialog(onDismissRequest={undoLabel="";undoText="";removedSong=null}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+    Text(undoLabel,color=Color.White,fontSize=17.sp)
+    Spacer(Modifier.height(18.dp))
+    Row(Modifier.align(Alignment.End)){
+     Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+      .clickable{undoLabel="";undoText="";removedSong=null}.padding(horizontal=20.dp,vertical=8.dp)){
+      Text("知道了",color=Color.LightGray,fontSize=15.sp)}
+     Spacer(Modifier.width(10.dp))
+     Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+      .clickable{val u=undoText;val rs=removedSong;val ri=removedIndex
+       undoLabel="";undoText="";removedSong=null
+       queueScope.launch{withContext(Dispatchers.IO){if(u.isNotEmpty())Brain.undoFeedback(ctx,u)}}
+       if(rs!=null)Player.restoreToQueue(rs,ri);showToast("已撤销")}
+      .padding(horizontal=22.dp,vertical=8.dp)){
+      Text("撤销",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}
  if(showFx){
   // 音效管理定稿图1000502397整图面板+透明点击区:全景主卡/精选2x2/耳机AKG/Sony XM5/苹果/当前效果/立即应用
   // 选中态叠加金框+勾选圆;非定稿默认态(全景+AKG)才补丁重绘当前效果行,避免字体错位
