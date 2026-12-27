@@ -188,18 +188,36 @@ object RadioEngine{
    else->null}
   if(pos!=null){val hit=base.filter(pos);if(hit.size>=8)return hit}
   return base}
- private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int):List<Reco.Candidate>{
+ // 选歌秒出(0.3.277,照搜索流式优化):旧版need=220/260候选根本凑不满(分类5路x30=150上限),
+ // 且种子每次递增几乎永远走9000ms慢档=每次为你选歌等满预算。改够量即播:首批回来够fastNeed
+ // 且已等满fastMs立即起播,不等最慢一路;不足100首由Player后台补满(fillCurrentBatch)续拉。
+ private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int,fastNeed:Int=36,fastMs:Long=1000):List<Reco.Candidate>{
   if(tasks.isEmpty())return emptyList()
   val ex=java.util.concurrent.Executors.newFixedThreadPool(minOf(8,tasks.size))
   val cs=java.util.concurrent.ExecutorCompletionService<List<Reco.Candidate>>(ex)
   try{val futs=tasks.map{t->cs.submit(java.util.concurrent.Callable<List<Reco.Candidate>>{runCatching{t()}.getOrDefault(emptyList())})}
-   val deadline=System.currentTimeMillis()+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0
-   while(done<futs.size&&raw.distinctBy{Reco.workKey(it.song)}.size<need){
+   val t0=System.currentTimeMillis();val deadline=t0+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0
+   while(done<futs.size){
+    val distinct=raw.distinctBy{Reco.workKey(it.song)}.size
+    if(distinct>=need)break
+    if(done>=1&&distinct>=fastNeed&&System.currentTimeMillis()-t0>=fastMs)break
     val left=deadline-System.currentTimeMillis();if(left<=0)break
-    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
+    val f=runCatching{cs.poll(minOf(left,200L),java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:continue
     done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
    futs.forEach{it.cancel(true)};return raw}
   finally{ex.shutdownNow()}}
+ // 选歌预热(0.3.277):启动后后台备齐榜单+主页4分类首路搜索进10分钟缓存,点模式/分类命中缓存秒出,
+ // 照搜索缓存思路;只预热不选歌不起播,不改队列/模式/分类状态
+ private val prewarmed=java.util.concurrent.atomic.AtomicBoolean(false)
+ fun prewarm(){
+  if(!prewarmed.compareAndSet(false,true))return
+  val tasks=mutableListOf<()->Unit>()
+  chartIds.take(5).forEach{id->tasks+={runCatching{MusicApi.chart(id,4000)}}}
+  listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台").forEach{cat->
+   MusicCats.firstOrNull{it.name==cat}?.subs?.firstOrNull()?.let{sub->tasks+={
+    runCatching{MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),1,timeoutMs=5000,minResults=18)}}}}
+  val ex=java.util.concurrent.Executors.newFixedThreadPool(6){r->Thread(r,"radio-prewarm").apply{isDaemon=true}}
+  tasks.forEach{t->ex.submit{runCatching{t()}}};ex.shutdown()}
  fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String):Reco.Result{
   val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
@@ -210,11 +228,11 @@ object RadioEngine{
   val tasks=mutableListOf<() -> List<Reco.Candidate>>()
   picked.forEachIndexed{idx,sub->tasks.add{
    val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
-   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
+   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=5000,minResults=18).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
   if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
    .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
-  val raw=parallel(tasks,if(batch<=1)5500 else 9000,220)
+  val raw=parallel(tasks,4500,90,fastNeed=36,fastMs=1000)
   return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
   val tasks=mutableListOf<()->List<Reco.Candidate>>()
@@ -223,25 +241,25 @@ object RadioEngine{
    MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
   // 新歌
   tasks+={MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
-  tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=8000,minResults=24)
+  tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=5000,minResults=24)
    .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
   // 搜索长尾：53分类子目录轮换
   val cats=MusicCats
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
    tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
-     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=8000,minResults=18).take(30))
+     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=5000,minResults=18).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
   // 常听歌手其他歌
   val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
-  topSingers.forEach{name->tasks+={MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=8000,minResults=18)
+  topSingers.forEach{name->tasks+={MusicApi.search(name,(batch%3+1).toInt(),timeoutMs=5000,minResults=18)
    .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}
   // 分类探索：低亲和分类抽1个
   val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
   tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
-    1,timeoutMs=8000,minResults=18).take(30))
+    1,timeoutMs=5000,minResults=18).take(30))
    .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
-  val raw=parallel(tasks,if(batch<=1)6000 else 9000,260).toMutableList()
+  val raw=parallel(tasks,5000,120,fastNeed=48,fastMs=1000).toMutableList()
   if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
   return Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode())}
@@ -256,6 +274,7 @@ object RadioEngine{
  // 五页预加载(0.3.254):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
+  launch{delay(2500);runCatching{RadioEngine.prewarm()}} // 首帧后预热选歌缓存,不抢启动
   listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
  BackHandler(enabled=overlay!=Overlay.NONE||tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.HOME;mineReturn=false}} // 我的/收藏/下载系统返回秒显示主页不退出App;二级页返回上一页(音源/歌单回我的,搜索/榜单回主页)
