@@ -1848,7 +1848,8 @@ fun parseLyric(raw:String):List<LyricLine>{
      val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
      Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
      showToast(if(target)"已收藏" else "已取消收藏")}}})
-   Box(Modifier.weight(0.157f).fillMaxHeight().clickable{playDialog="queue"})   Spacer(Modifier.weight(0.097f))}
+   Box(Modifier.weight(0.157f).fillMaxHeight().clickable{playDialog="queue"})
+   Box(Modifier.weight(0.097f).fillMaxHeight())}
  }
  val queueScope=rememberCoroutineScope()
  if(playDialog=="queue"){
