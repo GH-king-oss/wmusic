@@ -466,7 +466,8 @@ object ResImageCache{
  // 柔和抠透:暗紫雾背景透明、胶囊玻璃半透不挡画面,星尘/光轨/图标原色保留不增亮不过曝(旧版增亮致高光死白/星尘块状);
  // 1600x733高清(宽于真机屏),Alpha平滑量化控体积,80帧共约12.7MB。
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
- // 点击先播目标态原帧动画+星光音,16帧播满1200ms后跳转(原帧数原时长,最后一帧完整显示),动画中忽略重复点击;播放页不显示底栏(调用方控制)
+ // 点击先播目标态原帧动画+星光音后跳转,动画中忽略重复点击;播放页不显示底栏(调用方控制)
+ // 2026-12-27定稿时长:主页16帧原速75ms=1.2秒满帧;下载/收藏/我的16帧压缩1秒(62.5ms/帧);播放11帧原速75ms=0.825秒
  var pending by remember{mutableStateOf<Tab?>(null)}
  var burst by remember{mutableIntStateOf(0)}
  var frame by remember{mutableIntStateOf(0)}
@@ -492,10 +493,16 @@ object ResImageCache{
    listOf("home","download","play","fav","mine").forEach{st->(0..15).forEach{i->
     val id=ctx.resources.getIdentifier("nav_${st}_$i","drawable",ctx.packageName)
     if(id!=0)runCatching{NavFrameCache.get(ctx,id,w)};delay(40)}}}}
+ // 定稿帧数/总时长:主页16帧1200ms,下载/收藏/我的16帧1000ms,播放11帧825ms
+ val frameCount=if(shown==Tab.PLAY)11 else 16
+ val totalMs=when(shown){Tab.HOME->1200L;Tab.PLAY->825L;else->1000L}
  LaunchedEffect(shown,burst){frame=0
-  while(true){delay(75);frame=(frame+1)%16}} // 动画照旧:16帧75ms无限循环(用户定版不改),性能靠预解码缓存
+  while(true){ // 1秒压缩态62/63ms交替,16帧合计正好1000ms;其余原速75ms
+   delay(if(totalMs==1000L){if(frame%2==0)62L else 63L}else 75L)
+   frame=(frame+1)%frameCount}}
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
-  scope.launch{delay(1200);on(t);pending=null}}} // 16帧x75ms播满整轮再跳转,最后一帧不掉
+  val waitMs=when(t){Tab.HOME->1200L;Tab.PLAY->825L;else->1000L}
+  scope.launch{delay(waitMs);on(t);pending=null}}} // 播满定稿时长再跳转
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
