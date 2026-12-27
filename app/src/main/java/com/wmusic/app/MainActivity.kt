@@ -153,7 +153,7 @@ class MainActivity:ComponentActivity(){
  // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
  // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
  Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF12082E),Bg))).statusBarsPadding().imePadding()){
-  Starfield()
+  StarfieldBg()
   Box(Modifier.fillMaxSize()){
    when{
     overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
@@ -315,8 +315,8 @@ object NavSound{
 
 // 底栏帧预解码缓存(0.3.243性能优化,视觉/节奏照旧):16帧后台一次解码并缩到屏宽缓存,循环只换图不重复解码1600宽原图
 object NavFrameCache{
- private val map=object:LinkedHashMap<Int,ImageBitmap>(20,0.75f,true){
-  override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>16}
+ private val map=object:LinkedHashMap<Int,ImageBitmap>(96,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>80 // 五态80帧全缓存,不互相淘汰}
  @Synchronized fun get(ctx:android.content.Context,res:Int,targetW:Int):ImageBitmap{
   map[res]?.let{return it}
   val full=BitmapFactory.decodeResource(ctx.resources,res)
@@ -352,6 +352,11 @@ object NavFrameCache{
  var bitmaps by remember{mutableStateOf<Pair<Tab,List<ImageBitmap>>?>(null)}
  LaunchedEffect(shown){val w=ctx.resources.displayMetrics.widthPixels
   bitmaps=shown to withContext(Dispatchers.IO){frames.map{NavFrameCache.get(ctx,it,w)}}}
+ LaunchedEffect(Unit){val w=ctx.resources.displayMetrics.widthPixels
+  withContext(Dispatchers.IO){ // 启动后后台预缓存五态80帧,点我的不再现解码卡顿
+   listOf("home","download","play","fav","mine").forEach{st->(0..15).forEach{i->
+    val id=ctx.resources.getIdentifier("nav_${st}_$i","drawable",ctx.packageName)
+    if(id!=0)runCatching{NavFrameCache.get(ctx,id,w)}}}}}
  LaunchedEffect(shown,burst){frame=0
   while(true){delay(75);frame=(frame+1)%16}} // 动画照旧:16帧75ms无限循环(用户定版不改),性能靠预解码缓存
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
@@ -466,7 +471,7 @@ fun prefetchCoverMemory(song:Song){
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
   else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
-@Composable fun Starfield(){
+@Composable fun StarfieldBg(){
  Canvas(Modifier.fillMaxSize()){for(i in 0 until 220){
   val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
   drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
@@ -922,7 +927,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   val t=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
   if(!t.isNullOrBlank())doSearch(t)}
- Box{Starfield()
+ Box{StarfieldBg()
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
   // 热门搜索最顶部，与搜索框拉开距离
   Row(Modifier.padding(start=20.dp,end=20.dp,top=16.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1190,7 +1195,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    Row(Modifier.padding(horizontal=14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
     .background(Color(0xCC171233)).border(1.dp,Color.White.copy(.15f),RoundedCornerShape(18.dp)).padding(vertical=14.dp)){
     var mineStats by remember{mutableStateOf(listOf(0 to "收藏歌曲",0 to "下载歌曲",0 to "我的歌单"))}
-    LaunchedEffect(Unit){mineStats=withContext(Dispatchers.IO){listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}} // 统计DB/JSON解析移IO,进我的页不堵主线程
+    LaunchedEffect(Unit){delay(1300);mineStats=withContext(Dispatchers.IO){listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}} // 统计DB/JSON解析移IO,进我的页不堵主线程
     mineStats.forEachIndexed{i,(n,t)->
      if(i>0)Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(.18f)))
      Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
@@ -1215,13 +1220,28 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
       dlDir=Store.downloadDirLabel(ctx)
       showToast(r.fold({"已授权，Wmusic 文件夹已自动建好，下载都放那里"},
        {it.message?.takeIf{m->m.any{ch->ch in '\u4e00'..'\u9fff'}}?:"无法创建 Wmusic 文件夹，请换一个文件夹重试"}))}}}
-   MineRow("下载设置",dlDir){showToast("已定位到 Music 文件夹，点“使用此文件夹”，App 自动建 Wmusic，不用手动新建")
-    dirPicker.launch(Store.downloadDirInitialUri(ctx))}}
+   var showGuide by remember{mutableStateOf(false)}
+   if(showGuide)androidx.compose.ui.window.Dialog(onDismissRequest={showGuide=false}){
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+     .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+     Text("选择下载文件夹",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+     Spacer(Modifier.height(12.dp))
+     Text("只需选一次：点“去选择”后已定位到 Music 文件夹，直接点“使用此文件夹”授权，App 自动在里面创建 Wmusic 文件夹并持久记住，以后下载都放那里，不再弹窗。也可以改选其他普通文件夹，同样自动建 Wmusic。",
+      color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
+     Spacer(Modifier.height(18.dp))
+     Row(Modifier.align(Alignment.End)){
+      Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+       .clickable{showGuide=false}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
+      Spacer(Modifier.width(10.dp))
+      Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+       .clickable{showGuide=false;dirPicker.launch(Store.downloadDirInitialUri(ctx))}
+       .padding(horizontal=22.dp,vertical=8.dp)){Text("去选择",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
+   MineRow("下载设置",dlDir){if(Store.hasDownloadDir(ctx))dirPicker.launch(Store.downloadDirInitialUri(ctx)) else showGuide=true}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{var brainBusy by remember{mutableStateOf(false)}
    var brainInfo by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope()
-   LaunchedEffect(Unit){brainInfo=withContext(Dispatchers.IO){
+   LaunchedEffect(Unit){delay(1300);brainInfo=withContext(Dispatchers.IO){
     "收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}}
    fun readBackup(uri:Uri):String=ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use{r->
     val sb=StringBuilder();val buf=CharArray(16384)
@@ -1279,11 +1299,11 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
       Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
      if(brainBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}}}
   item{var crash by remember{mutableStateOf("")};var stage by remember{mutableStateOf("")}
-   LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
+   LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.244"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.244\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.246"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.246\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
