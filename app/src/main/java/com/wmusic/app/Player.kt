@@ -134,10 +134,9 @@ object Player{
   refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
- fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?=null,
-  type:String=if(refill!=null)"radio" else "fixed",reasons:Map<String,String>=emptyMap(),
-  catMap:Map<String,String>=emptyMap(),slots:Map<String,String>=emptyMap(),
-  modeName:String="",category:String=""){
+ fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?,type:String,reasons:Map<String,String>,catMap:Map<String,String>,slots:Map<String,String>,modeName:String,category:String){
+ fun playListV2(c:Context,list:List<Song>,start:Int){playListV2(c,list,start,null,"fixed",emptyMap(),emptyMap(),emptyMap(),"","")}
+ fun playListV2(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
   init(c);refillProvider=refill;radio=refill!=null;radioMode=radio&&type=="radio";queueType=type
   queueReasons=reasons;queueCats=catMap;queueSlots=slots
