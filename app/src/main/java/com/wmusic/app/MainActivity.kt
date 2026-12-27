@@ -384,6 +384,7 @@ object NavFrameCache{
     Tab.values().forEach{t->
      Box(Modifier.weight(1f).fillMaxHeight().clickable{tap(t)})}}}}
 }
+}
 
 @Composable fun Title(t:String,s:String=""){Column(Modifier.padding(20.dp,14.dp)){
  Text(t,color=Color.White,fontSize=34.sp,fontWeight=FontWeight.Bold)
