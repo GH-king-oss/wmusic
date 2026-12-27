@@ -755,12 +755,12 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    // 三模式抠图新图(0.3.275):home_top旧三模式图已删只留干净星空背景(无镜像残影);图2没选中/图3选中发光+右上圆圈勾选烘入同心同径,透明圆角同尺寸同位置;
-    // 熟悉/新鲜无「当前」标签,选中发光+勾选;不clip圆角免切发光边
+    // 三模式满贴合(0.3.276):图2没选中/图3选中发光+勾选烘入;紧裁去黑边,框比例与图660x500完全一致不拉伸,卡区星云背景无黑边;
+    // 熟悉/新鲜无「当前」标签,选中发光+勾选
     listOf(Triple("默认",0.0278f,R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
      Triple("熟悉",0.3476f,R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
      Triple("新鲜",0.6675f,R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(m,fx,imgs)->
-     Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*0.3056f,H*0.3903f)
+     Box(Modifier.offset(x=W*fx,y=H*0.610f).size(W*0.3056f,W*0.3056f*500f/660f)
       .clickable{playMode(m)}){
       Image(painterResource(if(mode==m)imgs.first else imgs.second),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
      }}}}
