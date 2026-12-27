@@ -464,7 +464,7 @@ object NavFrameCache{
  LaunchedEffect(shown,burst){frame=0
   while(true){delay(75);frame=(frame+1)%16}} // 动画照旧:16帧75ms无限循环(用户定版不改),性能靠预解码缓存
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
-  scope.launch{delay(1200);on(t);pending=null} // 16帧x75ms播满整轮再跳转,最后一帧不掉}}
+  scope.launch{delay(1200);on(t);pending=null}}} // 16帧x75ms播满整轮再跳转,最后一帧不掉
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
