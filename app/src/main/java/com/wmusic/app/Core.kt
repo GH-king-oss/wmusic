@@ -470,20 +470,35 @@ object Store{
   for(i in 0 until minOf(a.length(),5000))a.optJSONObject(i)?.let{out+=Song.from(it)};out}.getOrDefault(mutableListOf())}
  private fun putList(c:Context,k:String,l:List<Song>){val a=JSONArray();l.forEach{a.put(it.toJson())};prefs(c).edit().putString(k,a.toString()).apply()}
  // 收藏进私有数据库（AI大脑），清缓存不删；prefs 留镜像双保险
- fun fav(c:Context)=Brain.fav(c)
- fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l)}
- fun downloads(c:Context)=getList(c,"dl");fun setDownloads(c:Context,l:List<Song>)=putList(c,"dl",l)
+ // 五页数据内存缓存(0.3.253):收藏查SQLite+逐首JSON解析、下载/歌单解析prefs大JSON,
+ // 旧版进页在主线程同步做=点收藏/下载/我的卡一下;主页不查这些所以不卡。
+ // 启动后IO预加载进缓存,进页只读缓存秒出,后台再刷新;写操作同步更新缓存不脏读。
+ @Volatile private var favCache:MutableList<Song>?=null
+ @Volatile private var dlCache:MutableList<Song>?=null
+ @Volatile private var plCache:MutableList<Playlist>?=null
+ fun favCached():List<Song>?=favCache
+ fun downloadsCached():List<Song>?=dlCache
+ fun playlistsCached():List<Playlist>?=plCache
+ fun preload(c:Context){ // 必须IO线程调用:五页数据+下载目录扫描一次备齐
+  runCatching{fav(c)};runCatching{downloads(c)};runCatching{playlists(c)}
+  runCatching{scanDownloads(c)}}
+ fun fav(c:Context):MutableList<Song>{favCache?.let{return it}
+  val l=Brain.fav(c);favCache=l;return l}
+ fun setFav(c:Context,l:List<Song>){Brain.setFav(c,l);putList(c,"fav",l);favCache=l.toMutableList()}
+ fun downloads(c:Context):MutableList<Song>{dlCache?.let{return it}
+  val l=getList(c,"dl");dlCache=l;return l}
+ fun setDownloads(c:Context,l:List<Song>){putList(c,"dl",l);dlCache=l.toMutableList()}
  fun heard(c:Context)=getList(c,"heard");fun setHeard(c:Context,l:List<Song>)=putList(c,"heard",l.take(200));fun addHeard(c:Context,s:Song){val l=heard(c);l.removeAll{it.key==s.key};l.add(0,s);putList(c,"heard",l.take(200))}
  fun history(c:Context):MutableList<String>{return runCatching{val a=JSONArray(prefs(c).getString("hist","[]"));MutableList(minOf(a.length(),20)){a.optString(it)}}.getOrDefault(mutableListOf())}
  fun addHistory(c:Context,q:String){val l=history(c);l.remove(q);l.add(0,q);val a=JSONArray();l.take(20).forEach{a.put(it)};prefs(c).edit().putString("hist",a.toString()).apply()}
  fun clearHistory(c:Context){prefs(c).edit().remove("hist").apply()}
- fun playlists(c:Context):MutableList<Playlist>{
-  return runCatching{val a=JSONArray(prefs(c).getString("pl","[]"));val out=mutableListOf<Playlist>()
+ fun playlists(c:Context):MutableList<Playlist>{plCache?.let{return it}
+  val l=runCatching{val a=JSONArray(prefs(c).getString("pl","[]"));val out=mutableListOf<Playlist>()
   for(i in 0 until minOf(a.length(),500)){val o=a.optJSONObject(i)?:continue;val sa=o.optJSONArray("songs")?:JSONArray()
    out+=Playlist(o.optString("name"),MutableList(minOf(sa.length(),5000)){j->Song.from(sa.optJSONObject(j)?:JSONObject())})}
-  out}.getOrDefault(mutableListOf())}
+  out}.getOrDefault(mutableListOf());plCache=l;return l}
  fun setPlaylists(c:Context,l:List<Playlist>){val a=JSONArray();l.forEach{p->val sa=JSONArray();p.songs.forEach{sa.put(it.toJson())};a.put(JSONObject().put("name",p.name).put("songs",sa))}
-  prefs(c).edit().putString("pl",a.toString()).apply()}
+  prefs(c).edit().putString("pl",a.toString()).apply();plCache=l.toMutableList()}
  fun getStr(c:Context,k:String,d:String="")=prefs(c).getString(k,d)?:d
  fun putStr(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).apply()}
  fun putStrSync(c:Context,k:String,v:String){prefs(c).edit().putString(k,v).commit()}
