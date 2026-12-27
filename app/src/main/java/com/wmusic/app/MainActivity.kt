@@ -1310,8 +1310,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.251"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.251\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.252"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.252\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1799,21 +1799,21 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
-  Box(Modifier.offset(x=W*0.035f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showFx=true})
-  Box(Modifier.offset(x=W*0.155f,y=H*0.905f).size(W*0.115f,H*0.075f)
+  Box(Modifier.offset(x=W*0.035f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{showFx=true})
+  Box(Modifier.offset(x=W*0.155f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
    .clickable{showToast(Player.cycleMode().label)})
-  Box(Modifier.offset(x=W*0.280f,y=H*0.905f).size(W*0.115f,H*0.075f)
+  Box(Modifier.offset(x=W*0.280f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
    .clickable{when{song==null->showToast("先选一首歌")
      Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
      else->showDlGuide=true}})
-  Box(Modifier.offset(x=W*0.435f,y=H*0.900f).size(W*0.13f,H*0.085f)
+  Box(Modifier.offset(x=W*0.435f,y=H*0.890f).size(W*0.13f,H*0.095f).zIndex(6f)
    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
-  Box(Modifier.offset(x=W*0.620f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{
+  Box(Modifier.offset(x=W*0.620f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{
    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
     showToast(if(target)"已收藏" else "已取消收藏")}}})
-  Box(Modifier.offset(x=W*0.760f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showQueue=true})
+  Box(Modifier.offset(x=W*0.760f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{showQueue=true})
  }
  val queueScope=rememberCoroutineScope()
  if(showQueue){
