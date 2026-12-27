@@ -1068,11 +1068,24 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
      Text("${pl.songs.size} 首",color=Color.LightGray,fontSize=14.sp)}
     Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
      lists=lists.filterIndexed{idx,_->idx!=i};Store.setPlaylists(ctx,lists);showToast("歌单已删除")})}}}}
- if(showNew)AlertDialog(onDismissRequest={showNew=false},title={Text("新建歌单")},
-  text={TextField(value=newName,onValueChange={newName=it},placeholder={Text("歌单名")})},
-  confirmButton={Button(onClick={if(newName.isNotBlank()){lists=lists+Playlist(newName.trim(),mutableListOf())
-    Store.setPlaylists(ctx,lists);newName="";showNew=false}}){Text("创建")}},
-  dismissButton={OutlinedButton(onClick={showNew=false}){Text("取消")}})
+ if(showNew)androidx.compose.ui.window.Dialog(onDismissRequest={showNew=false}){
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+   .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+   Text("新建歌单",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.height(14.dp))
+   TextField(value=newName,onValueChange={newName=it},placeholder={Text("歌单名",color=Color.Gray)},
+    colors=TextFieldDefaults.colors(focusedContainerColor=Color.White.copy(.06f),unfocusedContainerColor=Color.White.copy(.06f),
+     focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedIndicatorColor=Cyan,unfocusedIndicatorColor=Color.Transparent),
+    modifier=Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)))
+   Spacer(Modifier.height(18.dp))
+   Row(Modifier.align(Alignment.End)){
+    Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+     .clickable{showNew=false}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
+    Spacer(Modifier.width(10.dp))
+    Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f)).clickable{
+     if(newName.isNotBlank()){lists=lists+Playlist(newName.trim(),mutableListOf())
+      Store.setPlaylists(ctx,lists);newName="";showNew=false}}.padding(horizontal=22.dp,vertical=8.dp)){
+     Text("创建",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
 }
 
 @Composable fun SourcesPage(showToast:(String)->Unit){
@@ -1463,11 +1476,22 @@ fun parseLyric(raw:String):List<LyricLine>{
     if(r.isSuccess){showToast("Wmusic 文件夹已自动建好，开始下载");Player.downloadCurrent(ctx){showToast(it)}}
     else showToast(r.exceptionOrNull()?.message?.takeIf{m->m.any{ch->ch in '\u4e00'..'\u9fff'}}
      ?:"无法在所选文件夹里创建 Wmusic，请换一个文件夹重试")}}}
- if(showDlGuide)AlertDialog(onDismissRequest={showDlGuide=false},
-  title={Text("选择下载文件夹")},
-  text={Text("安卓系统不允许授权手机首目录本身，所以不用手动建文件夹：点“去选择”后已定位到 Music 文件夹，直接点“使用此文件夹”授权，App 会自动在里面创建 Wmusic 文件夹，以后下载都放那里，只需授权这一次。\n也可以改选其他普通文件夹，App 同样自动建 Wmusic；首目录、Download 本身选不了。")},
-  confirmButton={TextButton(onClick={showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri())}){Text("去选择")}},
-  dismissButton={TextButton(onClick={showDlGuide=false}){Text("取消")}})
+ if(showDlGuide)androidx.compose.ui.window.Dialog(onDismissRequest={showDlGuide=false}){
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+   .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+   Text("选择下载文件夹",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.height(12.dp))
+   Text("安卓系统不允许授权手机首目录本身，所以不用手动建文件夹：点“去选择”后已定位到 Music 文件夹，直接点“使用此文件夹”授权，App 会自动在里面创建 Wmusic 文件夹，以后下载都放那里，只需授权这一次。
+也可以改选其他普通文件夹，App 同样自动建 Wmusic；首目录、Download 本身选不了。",
+    color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
+   Spacer(Modifier.height(18.dp))
+   Row(Modifier.align(Alignment.End)){
+    Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+     .clickable{showDlGuide=false}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
+    Spacer(Modifier.width(10.dp))
+    Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+     .clickable{showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri())}
+     .padding(horizontal=22.dp,vertical=8.dp)){Text("去选择",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
  var showAdd by remember{mutableStateOf(false)}
  var showFeedbackMenu by remember{mutableStateOf(false)}
  var undoText by remember{mutableStateOf("")}
@@ -1933,12 +1957,20 @@ fun parseLyric(raw:String):List<LyricLine>{
  }
  if(showAdd&&song!=null){
   var lists by remember{mutableStateOf<List<Playlist>>(Store.playlists(ctx))}
-  AlertDialog(onDismissRequest={showAdd=false},title={Text("加入歌单")},
-   text={Column{
-    if(lists.isEmpty())Text("还没有歌单，去「我的-我的歌单」新建")
-    lists.forEachIndexed{i,pl->Text(pl.name,fontSize=19.sp,modifier=Modifier.fillMaxWidth().clickable{
-     if(pl.songs.none{it.key==song.key})pl.songs.add(song)
-     Store.setPlaylists(ctx,lists);showAdd=false;showToast("已加入 ${pl.name}")}.padding(vertical=12.dp))}}},
-   confirmButton={OutlinedButton(onClick={showAdd=false}){Text("取消")}})
+  androidx.compose.ui.window.Dialog(onDismissRequest={showAdd=false}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+    .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+    Text("加入歌单",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+    Spacer(Modifier.height(14.dp))
+    if(lists.isEmpty())Text("还没有歌单，去「我的-我的歌单」新建",color=Color(0xFFB9C4E8),fontSize=15.sp)
+    lists.forEachIndexed{i,pl->
+     Text(pl.name,color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
+       if(pl.songs.none{it.key==song.key})pl.songs.add(song)
+       Store.setPlaylists(ctx,lists);showAdd=false;showToast("已加入 ${pl.name}")}
+      .padding(horizontal=16.dp,vertical=15.dp))
+     Spacer(Modifier.height(10.dp))}
+    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
+     .clickable{showAdd=false}.padding(horizontal=22.dp,vertical=8.dp)){Text("取消",color=Cyan,fontSize=15.sp)}}}}
  }
 }
