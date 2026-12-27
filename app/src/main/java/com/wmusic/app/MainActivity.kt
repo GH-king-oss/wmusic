@@ -1741,6 +1741,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  if(showQueue){
   androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false}){
    Column(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clip(RoundedCornerShape(28.dp))
+ val queueScope=rememberCoroutineScope()
     .background(Color(0xFF12082E)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
      Column(Modifier.weight(1f)){
@@ -1783,7 +1784,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    AlertDialog(onDismissRequest={queueMenuIndex=-1},title={Text(target.name,maxLines=1,overflow=TextOverflow.Ellipsis)},
     text={Column{
      Text("不喜欢这首歌",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-      queueMenuIndex=-1;favScope.launch{val undo=withContext(Dispatchers.IO){
+      queueMenuIndex=-1;queueScope.launch{val undo=withContext(Dispatchers.IO){
        Brain.feedback(ctx,target,"dislike",Player.queueCats[target.key]?:Player.radioCategory)}
        undoText=undo;undoLabel="已记录不喜欢，60天内少推"}}.padding(vertical=14.dp))
      Text("从本批移除",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
@@ -1798,7 +1799,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    text={Column{
     listOf("dislike" to "不喜欢这首歌","less_singer" to "减少这个歌手","less_style" to "减少这种风格").forEach{(kind,label)->
      Text(label,fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
-      showFeedbackMenu=false;favScope.launch{val undo=withContext(Dispatchers.IO){
+      showFeedbackMenu=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
        Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
        undoText=undo;undoLabel="已记录：$label"}}.padding(vertical=14.dp))}
     Text("加入歌单",fontSize=18.sp,modifier=Modifier.fillMaxWidth().clickable{
@@ -1810,7 +1811,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    confirmButton={TextButton(onClick={
      val u=undoText;val rs=removedSong;val ri=removedIndex
      undoLabel="";undoText="";removedSong=null
-     favScope.launch{withContext(Dispatchers.IO){
+     queueScope.launch{withContext(Dispatchers.IO){
       if(u.isNotEmpty())Brain.undoFeedback(ctx,u)}}
      if(rs!=null)Player.restoreToQueue(rs,ri)
      showToast("已撤销")}){Text("撤销")}},
