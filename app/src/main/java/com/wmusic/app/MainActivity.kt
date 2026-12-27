@@ -420,14 +420,22 @@ object NavSound{
 
 // 底栏帧预解码缓存(0.3.243性能优化,视觉/节奏照旧):16帧后台一次解码并缩到屏宽缓存,循环只换图不重复解码1600宽原图
 object NavFrameCache{
- private val map=object:LinkedHashMap<Int,ImageBitmap>(96,0.75f,true){
+ private val map:LinkedHashMap<Int,ImageBitmap>=object:LinkedHashMap<Int,ImageBitmap>(96,0.75f,true){
   override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>80 // 五态80帧全缓存,不互相淘汰}
  @Synchronized fun get(ctx:android.content.Context,res:Int,targetW:Int):ImageBitmap{
   map[res]?.let{return it}
-  val full=BitmapFactory.decodeResource(ctx.resources,res)
-  val bmp=if(full.width>targetW&&targetW>0)
-   Bitmap.createScaledBitmap(full,targetW,full.height*targetW/full.width,true).also{if(it!==full)full.recycle()}
-  else full
+  // 磁盘缓存:首次解码缩放后存App缓存目录,以后打开直接读缓存不重复解码原图;文件名带versionCode,版本变化自动失效
+  val ver=runCatching{ctx.packageManager.getPackageInfo(ctx.packageName,0).longVersionCode}.getOrDefault(0L)
+  val dir=java.io.File(ctx.cacheDir,"navframes").apply{mkdirs()}
+  val file=java.io.File(dir,"v${ver}_${res}_$targetW.png")
+  val cached=if(file.exists()&&file.length()>0)runCatching{BitmapFactory.decodeFile(file.absolutePath)}.getOrNull() else null
+  val bmp=cached?:run{
+   val full=BitmapFactory.decodeResource(ctx.resources,res)
+   val scaled=if(full.width>targetW&&targetW>0)
+    Bitmap.createScaledBitmap(full,targetW,full.height*targetW/full.width,true).also{if(it!==full)full.recycle()}
+   else full
+   runCatching{file.outputStream().use{scaled.compress(Bitmap.CompressFormat.PNG,100,it)}}
+   scaled}
   val ib=bmp.asImageBitmap();map[res]=ib;return ib}}
 }
 
@@ -1304,8 +1312,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.249"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.249\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.250"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.250\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
