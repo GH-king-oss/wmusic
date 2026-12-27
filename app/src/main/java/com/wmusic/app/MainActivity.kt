@@ -1163,7 +1163,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    Spacer(Modifier.height(12.dp))
    Row(Modifier.padding(horizontal=14.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
     .background(Color(0xCC171233)).border(1.dp,Color.White.copy(.15f),RoundedCornerShape(18.dp)).padding(vertical=14.dp)){
-    val mineStats=remember{listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}
+    var mineStats by remember{mutableStateOf(listOf(0 to "收藏歌曲",0 to "下载歌曲",0 to "我的歌单"))}
+    LaunchedEffect(Unit){mineStats=withContext(Dispatchers.IO){listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}} // 统计DB/JSON解析移IO,进我的页不堵主线程
     mineStats.forEachIndexed{i,(n,t)->
      if(i>0)Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(.18f)))
      Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
@@ -1251,12 +1252,12 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
       .padding(horizontal=18.dp,vertical=9.dp)){
       Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
      if(brainBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}}}
-  item{val crash=remember{runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
-     val b=ByteArray(4000);var n=0;while(n<4000){val r=ins.read(b,n,4000-n);if(r<0)break;n+=r}
-     String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")}
-   val stage=Stage.tail(ctx,1)
-   MineRow("关于","万律归宗 0.3.237"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.237\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+  item{var crash by remember{mutableStateOf("")};var stage by remember{mutableStateOf("")}
+   LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
+     val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
+     String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
+   MineRow("关于","万律归宗 0.3.241"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.241\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
