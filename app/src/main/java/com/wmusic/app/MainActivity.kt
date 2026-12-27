@@ -755,32 +755,22 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    listOf(Triple("默认",0.0278f,0.3159f) to 0.0156f,Triple("熟悉",0.3571f,0.3040f) to 0.0121f,Triple("新鲜",0.6738f,0.3024f) to 0.0192f).forEach{(t,padEnd)->val(m,fx,fw)=t // padEnd逐卡实测圆心:默认382/熟悉786/新鲜1175px
+    // 三模式整套图(0.3.269):选中=金色高亮卡,未选中=深色普通卡,整卡换图不再压暗/补丁;默认背景已点缀
+    listOf(Triple("默认",0.0278f,0.3159f) to (R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
+     Triple("熟悉",0.3571f,0.3040f) to (R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
+     Triple("新鲜",0.6738f,0.3024f) to (R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(t,imgs)->val(m,fx,fw)=t
      Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*fw,H*0.3903f)
-      .clip(RoundedCornerShape(11.dp)) // 圆角按底图卡框实测约35px/1260宽,选框与卡框同偏移同尺寸完全对齐(0.3.147)
-      .then(if(mode==m&&m!="默认")Modifier.border(1.5.dp,Gold,RoundedCornerShape(11.dp)) else Modifier)
-      .clickable{playMode(m)}){ // 点模式立即出歌随机一直播(汽水式);模式已持久化,回主页点分类=模式+分类
-      // 定稿图默认卡自带金框/「当前」/小勾,熟悉/新鲜自带空心圆:状态与底图一致时不叠加,避免双勾错位变粗大
-      if(mode==m){
-       if(m!="默认"){ // 选中与定稿第一张一样:金框+暖金提亮+「当前」小胶囊+奶油勾选盘正盖底图空心圆(63x53px实测同心同径)
-        Box(Modifier.fillMaxSize().background(Gold.copy(.16f)))
+      .clip(RoundedCornerShape(11.dp))
+      .clickable{playMode(m)}){
+      Image(painterResource(if(mode==m)imgs.first else imgs.second),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+      if(mode==m&&m!="默认"){ // 熟悉/新鲜高亮卡自带空心圆:叠「当前」+奶油勾选盘与默认高亮卡一致
         Text("当前",color=Color(0xFF3A2A00),fontSize=9.sp,fontWeight=FontWeight.Bold,
          modifier=Modifier.align(Alignment.TopStart).padding(start=7.dp,top=6.dp)
           .background(Brush.horizontalGradient(listOf(Color(0xFFFFE9B0),Color(0xFFF3D488))),RoundedCornerShape(50))
           .padding(horizontal=6.dp,vertical=1.5.dp))
-        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.0256f),
+        SelectBadge(true,Modifier.align(Alignment.TopEnd).padding(end=W*0.012f,top=H*0.020f),
          bw=W*0.050f,bh=H*0.066f,cream=true)}
-      }else{
-       Box(Modifier.fillMaxSize().background(Color.Black.copy(.30f)))
-       if(m=="默认"){ // 盖住底图自带「当前」与奶油盘:补丁取卡面同色渐变且只比原圆大一圈,再放同径空心环
-        Box(Modifier.align(Alignment.TopStart).padding(start=5.dp,top=4.dp).size(width=32.dp,height=16.dp)
-         .background(Brush.horizontalGradient(listOf(Color(0xFF9A7434),Color(0xFF8A6528))),RoundedCornerShape(50)))
-        Box(Modifier.align(Alignment.TopEnd).padding(end=W*0.0137f,top=H*0.0224f).size(W*0.054f,H*0.072f)
-         .background(Brush.radialGradient(listOf(Color(0xFFA67E3A),Color(0xFF8A6528))),CircleShape))
-        SelectBadge(false,Modifier.align(Alignment.TopEnd).padding(end=W*padEnd,top=H*0.0256f),
-         bw=W*0.050f,bh=H*0.066f,cream=true)}
-       // 熟悉/新鲜未选:底图空心圆即定稿样式,不叠加
-      }}}}}
+     }}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
   item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
     Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
