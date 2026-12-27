@@ -1622,7 +1622,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
-  Box(Modifier.offset(x=W*0.825f,y=H*0.002f).size(W*0.08f,H*0.055f)
+  Box(Modifier.offset(x=W*0.892f,y=H*0.008f).size(W*0.10f,H*0.07f) // 0.3.262对齐⋮图标中心(素材实测0.942/0.043),旧区中心0.865偏左要点左边才出
    .clickable{if(song!=null)showAdd=true else showToast("先选一首歌")})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
