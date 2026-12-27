@@ -24,14 +24,14 @@ object DspState{
  @Volatile var headphone:Headphone=Headphone.NONE
  // 至臻母带叠加层:只能与其它音效叠加,原声下不能开/不生效(0.3.148);不再占用effect槽位
  @Volatile var masterOn:Boolean=false
- @Volatile var bassLimit:Boolean=false // 0.3.236临时A/B: false=A酒吧档(默认) true=B极限档,只影响超重低音,选定后撤开关
+ @Volatile var bassLimit:Boolean=false // 临时A/B: false=A酒吧档(默认) true=B最早五音效版(0.3.264起,原B极限已撤),只影响超重低音,选定后撤开关
  // 5 段 EQ 增益 dB（60/230/910/3.6k/14k）：音效+耳机叠加，钳制 ±12
  fun gainsDb():FloatArray{
   val base=when(effect){
    Effect.NONE->floatArrayOf(0f,0f,0f,0f,0f)
    Effect.PANORAMA_51->floatArrayOf(2f,0.9f,-0.6f,1.6f,2f)
    Effect.VOCAL->floatArrayOf(-2.4f,-1f,2.6f,2.2f,0.8f)
-   Effect.BASS->if(bassLimit)floatArrayOf(6.6f,5.2f,0.6f,1.2f,1.6f) else floatArrayOf(6.6f,4.8f,0.6f,1.2f,1.6f) // 0.3.236 A/B:230Hz酒吧4.8/极限5.2,中高910/3.6k/14k两档不动;实验室相对1k酒吧50+11.52/120+8.58,极限+12.14/+9.71dB,合成仿真非真机
+   Effect.BASS->if(bassLimit)floatArrayOf(6.5f,3f,0.2f,0.4f,0.6f) else floatArrayOf(6.6f,4.8f,0.6f,1.2f,1.6f) // A酒吧保留;B=最早五音效版原值6.5/3/0.2/0.4/0.6(重构记录,非逐字原版)
    Effect.HIFI->floatArrayOf(0.6f,-0.2f,0.2f,1.0f,1.2f)
    Effect.LIVE->floatArrayOf(2.2f,0.9f,-0.3f,1.1f,1.8f)
    Effect.BLACK_DIAMOND->floatArrayOf(2.2f,0.6f,-0.2f,1.6f,2.2f)}
@@ -46,7 +46,7 @@ object DspState{
   Effect.NONE->floatArrayOf(1f,1f,0f,15f,0f,0f,0f,1f,0f,0.82f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f,0f)
   Effect.PANORAMA_51->floatArrayOf(0.96f,1.56f,0.52f,15f,0.36f,0.28f,0.20f,0.692f,0.03f,0.70f,0.30f,0.24f,0.5f,0f,0.56f,0.10f,0.30f,0.06f,0.15f,0.60f,0.28f,0.10f,-0.7f,-0.65f) // 分频拓宽+自适应+谐波+临场/激励/冲击,15组实测
   Effect.VOCAL->floatArrayOf(1.06f,0.58f,0.04f,12f,0.04f,-0.10f,0.07f,0.923f,0.015f,0.65f,0.08f,0.035f,0f,0.55f,0f,0f,0.32f,0.04f,0f,0.05f,0.18f,-0.06f,-0.6f,-1.2f) // 动态去齿音+人声临场带,实测临场+1.4dB
-  Effect.BASS->if(bassLimit)floatArrayOf(1f,1f,0.06f,14f,0.03f,1.85f,0.24f,0.283f,0.02f,0.65f,0.06f,0.04f,1.8f,0f,0f,0.28f,0.66f,0.22f,2.55f,0.05f,0.35f,2.05f,-0.6f,-0.3f) // 0.3.236 B极限档(扫参脚本原值):bassAdd1.85,makeup0.283(实际约0.258),subGain2.05,dyn1.8,harm0.28,punch2.55,vocal0.66/exciter0.22,净空-0.6/-0.3;合成仿真RMS-10.44/crest9.49/kick1.85dB/THD5.42%,非真机
+  Effect.BASS->if(bassLimit)floatArrayOf(1f,1f,0.06f,14f,0.03f,1.05f,0.18f,0.42f,0.02f,0.65f,0.06f,0.04f,1.5f,0f,0f,0.24f,0.48f,0.16f,1.2f,0.05f,0.35f,0.55f,-1.1f,-0.6f) // B最早五音效版:bassAdd1.05,air0.18,makeup0.42(EQ超限补偿后有效约0.385),dyn1.5,harm0.24,vocal0.48/exciter0.16,punch1.2,subGain0.55(旧70Hz一阶叠加,clubMix=0),净空-1.1/-0.6
    else floatArrayOf(1f,1f,0.06f,14f,0.03f,1.65f,0.24f,0.302f,0.02f,0.65f,0.06f,0.04f,1.6f,0f,0f,0.26f,0.62f,0.21f,2.25f,0.05f,0.35f,1.85f,-0.5f,-0.25f) // 0.3.236 A酒吧档默认:bassAdd1.65,makeup0.302(实际约0.275),subGain1.85,dyn1.6,harm0.26,punch2.25,vocal0.62/exciter0.21,净空-0.5/-0.25;合成仿真RMS-10.63/crest9.69/kick1.72dB/THD4.94%,非真机
   Effect.HIFI->floatArrayOf(1f,1.36f,0.22f,14f,0.11f,0.06f,0.30f,0.893f,0.01f,0.70f,0.12f,0.07f,0.45f,0f,0.30f,0.02f,0.18f,0.05f,0.06f,0.30f,0.42f,0.02f,-0.6f,-0.65f) // 真HiFi非染色:减低频EQ/谐波/激励假细节,靠分频拓宽+早期反射+瞬态细节+空气延伸+去浊拉开与原声区别,响度仿真校准对齐旧版
   Effect.LIVE->floatArrayOf(0.92f,1.12f,0.60f,18f,0.38f,0.24f,0.22f,0.653f,0.08f,0.88f,0.34f,0.40f,0.5f,0f,0.68f,0.08f,0.38f,0.12f,0.12f,0.72f,0.22f,0.08f,-1.4f,-1.1f)
@@ -71,7 +71,7 @@ object DspState{
   Effect.NONE->FloatArray(10)
   Effect.PANORAMA_51->floatArrayOf(0.4f,0.3f,0f,-0.7f,-0.6f,0.2f,0.7f,0.9f,0.8f,0.6f)
   Effect.VOCAL->floatArrayOf(-0.8f,-0.5f,-0.2f,0.3f,0.7f,0.9f,1f,0.6f,0.2f,0f)
-  Effect.BASS->if(bassLimit)floatArrayOf(1.6f,1.4f,1.1f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) else floatArrayOf(1.4f,1.2f,0.9f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // 0.3.236 A/B:31/62/125Hz酒吧1.4/1.2/0.9,极限1.6/1.4/1.1,250Hz以上中高曲线两档不动
+  Effect.BASS->if(bassLimit)floatArrayOf(0.8f,0.7f,0.4f,0.1f,-0.5f,-0.6f,-0.3f,0.1f,0.2f,0.2f) else floatArrayOf(1.4f,1.2f,0.9f,0.4f,0.5f,0.3f,0.5f,0.7f,0.9f,0.6f) // A酒吧保留;B最早版10段原值0.8/0.7/0.4/0.1/-0.5/-0.6/-0.3/0.1/0.2/0.2
   Effect.HIFI->floatArrayOf(0.1f,0.1f,0f,-0.3f,-0.2f,0.2f,0.5f,0.7f,0.7f,0.6f)
   Effect.LIVE->floatArrayOf(0.6f,0.5f,0.3f,0f,-0.2f,0.2f,0.5f,0.6f,0.6f,0.5f)
   Effect.BLACK_DIAMOND->floatArrayOf(0.7f,0.6f,0.3f,-0.4f,-0.3f,0.3f,0.8f,0.9f,0.9f,0.7f)}
@@ -472,7 +472,7 @@ class SurroundProcessor:BaseAudioProcessor(){
     max(DspState.bassLevel,max(DspState.midLevel,DspState.highLevel)))
    out.put(input);out.flip();return}
   updateCoeff(sg);updateCoeff10(sg10,sp[22],sp[23]);updateClubCoeff()
-  val clubTarget=if(DspState.effect==Effect.BASS)1f else 0f
+  val clubTarget=if(DspState.effect==Effect.BASS&&!DspState.bassLimit)1f else 0f // A酒吧走100Hz互补分频;B最早版clubMix=0恢复旧结构:22Hz高通/70Hz一阶subSig/动态阈值0.12/限幅天花板0.80/软削封顶0.80
   val p=sp;p[3]=targetP[3] // 延迟量直接切,增益平滑防爆音
   var center=p[0];var sideGain=p[1];var rear=p[2]
   val rearDelay=(sampleRate*p[3]/1000f).toInt().coerceIn(1,ringSide.size-1)
@@ -622,6 +622,6 @@ class SurroundProcessor:BaseAudioProcessor(){
   fftBuf.fill(0f);fftPos=0;fftCount=0;DspState.spectrum48=FloatArray(48)
   meterBassEnv=0f;meterMidEnv=0f;meterHighEnv=0f;bpLp120=0f;bpLp2500=0f;bpLp6000=0f;bpHpLp=0f;meterHpLp=0f
   eqState=Array(2){Array(5){DoubleArray(4)}}
-  clubMix=if(DspState.effect==Effect.BASS)1f else 0f;clubEnv=0f;clubHp25State=Array(2){DoubleArray(4)};clubLpState=Array(2){Array(2){DoubleArray(4)}};clubHpState=Array(2){Array(2){DoubleArray(4)}}}
+  clubMix=if(DspState.effect==Effect.BASS&&!DspState.bassLimit)1f else 0f;clubEnv=0f;clubHp25State=Array(2){DoubleArray(4)};clubLpState=Array(2){Array(2){DoubleArray(4)}};clubHpState=Array(2){Array(2){DoubleArray(4)}}}
  override fun onReset(){onFlush();coeffKey=""}
 }

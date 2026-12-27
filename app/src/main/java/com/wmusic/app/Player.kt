@@ -40,7 +40,7 @@ object Player{
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
  var masterOn by mutableStateOf(false) // 至臻母带叠加开关:只能与其它音效叠加,原声下不能开(0.3.148)
- var bassLimit by mutableStateOf(false) // 0.3.236临时A/B:false=A酒吧档 true=B极限档,只影响超重低音
+ var bassLimit by mutableStateOf(false) // 0.3.236临时A/B:false=A酒吧档 true=B最早五音效版,只影响超重低音
  var headphone by mutableStateOf(Headphone.NONE)
  var mode by mutableStateOf(PlayMode.LOOP)
  private val shuffleHistory=mutableListOf<Int>()

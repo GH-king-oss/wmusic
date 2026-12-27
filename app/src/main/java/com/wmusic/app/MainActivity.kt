@@ -1646,7 +1646,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
-  val fxLabel=Player.effect.label+(if(Player.effect==Effect.BASS)if(Player.bassLimit)" ·B 极限" else " ·A 酒吧" else "")+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else "" // 0.3.236临时A/B当前档显示
+  val fxLabel=Player.effect.label+(if(Player.effect==Effect.BASS)if(Player.bassLimit)" ·B 最早" else " ·A 酒吧" else "")+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else "" // 0.3.236临时A/B当前档显示
   // 0.3.226量像素:外框同高同顶(截图青372-422/粉373-422),显大在粉字高33>Hi-Res30+图标大,内部收10%
   // 0.3.223胶囊与Hi-Res一样大:同高0.0586W同顶边,字重/图标/描边/非文字区按Hi-Res比例收,消除显大
   // 0.3.221音效徽章胶囊形状修正(用户2026-12-26反馈胶囊变形):
@@ -2015,8 +2015,8 @@ fun parseLyric(raw:String):List<LyricLine>{
      .clickable{Player.applyHeadphone(Headphone.NONE);showToast("外放，不勾选耳机")})
     listOf(Headphone.AKG to 0.045f,Headphone.SONY to 0.353f,Headphone.AIRPODS to 0.662f).forEach{(h,fx)->
      Box(Modifier.offset(x=W*fx,y=H*0.679f).size(W*0.294f,H*0.181f).clickable{Player.applyHeadphone(h)})}
-    // 0.3.236临时A/B开关(超重低音卡内底部小药丸,播放中即时切不重播;选定后撤):A 酒吧默认/B 极限
-    listOf(false to "A 酒吧",true to "B 极限").forEachIndexed{i,(lim,label)->
+    // 0.3.236临时A/B开关(超重低音卡内底部小药丸,播放中即时切不重播;选定后撤):A 酒吧默认/B 最早五音效版
+    listOf(false to "A 酒吧",true to "B 最早").forEachIndexed{i,(lim,label)->
      val sel=Player.bassLimit==lim
      Box(Modifier.offset(x=W*(0.545f+i*0.205f),y=H*0.472f).size(W*0.185f,H*0.032f)
       .clip(RoundedCornerShape(50)).background(if(sel)Gold else Color.Black.copy(.55f))
