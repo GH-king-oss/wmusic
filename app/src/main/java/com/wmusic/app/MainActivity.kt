@@ -768,32 +768,32 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   if(r!=null){orderedCats=r.first;pinnedSet=r.second}}
  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){ // 透明底:根背景星空透过导航玻璃显示;底部留白让末项能滚出导航上方
   // 主图百分百复制：定稿图 1000502532 整幅裁入（头图+搜索+听歌模式），透明点击区叠在原位置
-  item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/802f)){
+  item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/972f)){
     Image(painterResource(R.drawable.home_top),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
     val W=maxWidth;val H=maxHeight
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
-    Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
-    Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    // 三模式满贴合(0.3.276):图2没选中/图3选中发光+勾选烘入;紧裁去黑边,框比例与图660x500完全一致不拉伸,卡区星云背景无黑边;
+    Box(Modifier.offset(x=W*0.729f,y=H*0.210f).size(W*0.243f,H*0.119f).clickable{openChart()})
+    Box(Modifier.offset(x=W*0.029f,y=H*0.403f).size(W*0.942f,H*0.095f).clickable{openSearch()})
+    // 三模式同大满贴(0.3.278参照图282x230/926):图2没选中/图3选中发光+勾选烘入;紧裁去黑边,框比例与图660x500完全一致不拉伸,卡区星云背景无黑边;
     // 熟悉/新鲜无「当前」标签,选中发光+勾选
-    listOf(Triple("默认",0.0278f,R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
-     Triple("熟悉",0.3476f,R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
-     Triple("新鲜",0.6675f,R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(m,fx,imgs)->
-     Box(Modifier.offset(x=W*fx,y=H*0.610f).size(W*0.3056f,W*0.3056f*500f/660f)
+    listOf(Triple("默认",0.0292f,R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
+     Triple("熟悉",0.3477f,R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
+     Triple("新鲜",0.6663f,R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(m,fx,imgs)->
+     Box(Modifier.offset(x=W*fx,y=H*0.647f).size(W*0.3045f,H*0.322f)
       .clickable{playMode(m)}){
       Image(painterResource(if(mode==m)imgs.first else imgs.second),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
      }}}}
   // 分类整幅裁入：标题+四张照片卡与定稿图一模一样，透明点击区
-  item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/746f)){
-    Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+  item{BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1260f/757f)){
+    Image(painterResource(R.drawable.home_cats),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
     val W=maxWidth;val H=maxHeight
-    // 点击区按定稿图1260x746实测:卡x35/642宽585 y122/433高296,全部右上
-    Box(Modifier.offset(x=W*0.850f,y=H*0.020f).size(W*0.130f,H*0.100f).clickable{showAllCat=!showAllCat})
-    listOf("甜美女声" to (0.028f to 0.164f),"DJ" to (0.510f to 0.164f),
-     "浪漫情歌" to (0.028f to 0.581f),"深夜电台" to (0.510f to 0.581f)).forEach{(c,pos)->
+    // 点击区按定稿图926x556实测:卡x35/642宽585 y122/433高296,全部右上
+    Box(Modifier.offset(x=W*0.850f,y=H*0.030f).size(W*0.130f,H*0.090f).clickable{showAllCat=!showAllCat})
+    listOf("甜美女声" to (0.029f to 0.160f),"DJ" to (0.509f to 0.160f),
+     "浪漫情歌" to (0.029f to 0.583f),"深夜电台" to (0.509f to 0.583f)).forEach{(c,pos)->
      val selCat=if(c=="DJ")"DJ/电音" else c
      // 选框与底图卡框完全对齐:同偏移同尺寸,圆角11dp按底图卡角实测约36px/1260宽,边框1.5dp内贴卡框
-     Box(Modifier.offset(x=W*pos.first,y=H*pos.second).size(W*0.464f,H*0.397f)
+     Box(Modifier.offset(x=W*pos.first,y=H*pos.second).size(W*0.462f,H*0.403f)
       .clip(RoundedCornerShape(11.dp))
       .then(if(selectedCat==selCat)Modifier.border(1.5.dp,Gold,RoundedCornerShape(11.dp)) else Modifier)
       .clickable{onCategoryClick(c)}){ // 点分类立即模式+分类出歌
