@@ -1556,6 +1556,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  var showQueue by remember{mutableStateOf(false)}
  var showDlGuide by remember{mutableStateOf(false)}
  var showAdd by remember{mutableStateOf(false)}
+ var showFeedback by remember{mutableStateOf(false)} // 0.3.263右上角反馈菜单(顶层弹窗,括号平衡)
  // 动画切换开关:极光/星云/关(不要粒子),默认极光,记住选择;旧粒子选择迁移为极光
  var playFx by remember{mutableStateOf(
   (ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
@@ -1610,7 +1611,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     else if(!dragSwitched&&drag>110){dragSwitched=true;Player.prev()}})}) {
   val W=maxWidth;val H=maxHeight
   Image(painterResource(R.drawable.play_panel2),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
-  // 顶部转链接:返回回主页 / 至臻母带开关盖住素材「正在播放」胶囊 / ⋮加入歌单
+  // 顶部转链接:返回回主页 / 至臻母带开关盖住素材「正在播放」胶囊 / ⋮反馈菜单
   Box(Modifier.offset(x=W*0.01f,y=H*0.002f).size(W*0.12f,H*0.055f).clickable{goHome()})
   val liujinOn=Player.masterOn&&Player.effect!=Effect.NONE // 至臻只能与其它音效叠加,原声下不能开
   Box(Modifier.offset(x=W*0.366f,y=H*0.026f).size(W*0.267f,H*0.030f)
@@ -1623,7 +1624,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
   Box(Modifier.offset(x=W*0.892f,y=H*0.008f).size(W*0.10f,H*0.07f) // 0.3.262对齐⋮图标中心(素材实测0.942/0.043),旧区中心0.865偏左要点左边才出
-   .clickable{if(song!=null)showAdd=true else showToast("先选一首歌")})
+   .clickable{if(song!=null)showFeedback=true else showToast("先选一首歌")})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -2044,4 +2045,35 @@ fun parseLyric(raw:String):List<LyricLine>{
      Spacer(Modifier.height(10.dp))}
     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
      .clickable{showAdd=false}.padding(horizontal=22.dp,vertical=8.dp)){Text("取消",color=Cyan,fontSize=15.sp)}}}}
- }
+ 
+ if(showFeedback&&song!=null){
+  androidx.compose.ui.window.Dialog(onDismissRequest={showFeedback=false}){
+   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+    .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+    Text(song.name,color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+    Spacer(Modifier.height(4.dp))
+    Text(song.singer,color=Color(0xFFB9C4E8),fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+    Spacer(Modifier.height(16.dp))
+    listOf(Triple("dislike","不喜欢这首歌","60天内少推这类"),
+     Triple("less_singer","减少这个歌手","30天内少推这个歌手"),
+     Triple("less_style","减少这种风格","30天内少推这种风格")).forEach{(kind,label,sub)->
+     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f))
+      .clickable{showFeedback=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
+       Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
+       undoText=undo;undoLabel="已记录，"+label}}.padding(horizontal=16.dp,vertical=15.dp),
+      verticalAlignment=Alignment.CenterVertically){
+      Text(if(kind=="dislike")"♡" else "−",color=Pink,fontSize=20.sp,modifier=Modifier.width(34.dp))
+      Column{Text(label,color=Color.White,fontSize=17.sp)
+       Text(sub,color=Color(0xFF9AA7D6),fontSize=12.sp)}}
+     Spacer(Modifier.height(10.dp))}
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f))
+     .clickable{showFeedback=false;showAdd=true}.padding(horizontal=16.dp,vertical=15.dp),
+     verticalAlignment=Alignment.CenterVertically){
+     Text("+",color=Cyan,fontSize=20.sp,modifier=Modifier.width(34.dp))
+     Column{Text("加入歌单",color=Color.White,fontSize=17.sp)
+      Text("收藏到我的歌单",color=Color(0xFF9AA7D6),fontSize=12.sp)}}
+    Spacer(Modifier.height(16.dp))
+    Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
+     .clickable{showFeedback=false}.padding(horizontal=22.dp,vertical=8.dp)){
+     Text("取消",color=Cyan,fontSize=15.sp)}}}}
+}
