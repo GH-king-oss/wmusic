@@ -1552,7 +1552,11 @@ fun parseLyric(raw:String):List<LyricLine>{
  BackHandler{goHome()}
  val ctx=LocalContext.current
  val song=Player.current
- var playDialog by remember{mutableStateOf("")} // 单弹窗状态机:fx/queue/feedback/add/dlguide互斥,杜绝多Dialog叠层串位
+ var showFx by remember{mutableStateOf(false)} // 0.3.259恢复0.3.236添加按钮前结构:独立布尔状态
+ var showQueue by remember{mutableStateOf(false)}
+ var showDlGuide by remember{mutableStateOf(false)}
+ var showAdd by remember{mutableStateOf(false)}
+ var showFeedback by remember{mutableStateOf(false)} // 最小添加:右上角原点击区改开反馈深紫弹窗
  // 动画切换开关:极光/星云/关(不要粒子),默认极光,记住选择;旧粒子选择迁移为极光
  var playFx by remember{mutableStateOf(
   (ctx.getSharedPreferences("wmusic",android.content.Context.MODE_PRIVATE)
@@ -1566,7 +1570,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     if(r.isSuccess){showToast("Wmusic 文件夹已自动建好，开始下载");Player.downloadCurrent(ctx){showToast(it)}}
     else showToast(r.exceptionOrNull()?.message?.takeIf{m->m.any{ch->ch in '\u4e00'..'\u9fff'}}
      ?:"无法在所选文件夹里创建 Wmusic，请换一个文件夹重试")}}}
- if(playDialog=="dlguide")androidx.compose.ui.window.Dialog(onDismissRequest={playDialog=""}){
+ if(showDlGuide)androidx.compose.ui.window.Dialog(onDismissRequest={showDlGuide=false}){
   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
    .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
    Text("选择下载文件夹",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
@@ -1576,10 +1580,10 @@ fun parseLyric(raw:String):List<LyricLine>{
    Spacer(Modifier.height(18.dp))
    Row(Modifier.align(Alignment.End)){
     Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
-     .clickable{playDialog=""}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
+     .clickable{showDlGuide=false}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
     Spacer(Modifier.width(10.dp))
     Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
-     .clickable{playDialog="";dlDirPicker.launch(Store.downloadDirInitialUri(ctx))}
+     .clickable{showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri(ctx))}
      .padding(horizontal=22.dp,vertical=8.dp)){Text("去选择",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
  var undoText by remember{mutableStateOf("")}
  var undoLabel by remember{mutableStateOf("")}
@@ -1597,11 +1601,6 @@ fun parseLyric(raw:String):List<LyricLine>{
  // 播放器不用手绘:定稿图1000502662_39_cehq.jpg(928x2048)原切素材+清版底图play_panel2,
  // 保留返回/⋮/封面框/波浪线,动态区清版;坐标按定稿图实测比例
  // +透明点击区转链接,动态歌名/歌手/封面/歌词/进度叠加在素材对应位置
- var isFav2 by remember(song?.key){mutableStateOf(false)}
- LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
-  runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
- val favScope=rememberCoroutineScope()
- Box(Modifier.fillMaxSize()){
  BoxWithConstraints(Modifier.fillMaxSize()
   .pointerInput(Unit){detectVerticalDragGestures(
    onDragStart={drag=0f;dragSwitched=false},
@@ -1624,6 +1623,8 @@ fun parseLyric(raw:String):List<LyricLine>{
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
+  Box(Modifier.offset(x=W*0.825f,y=H*0.002f).size(W*0.08f,H*0.055f)
+   .clickable{if(song!=null)showFeedback=true else showToast("先选一首歌")})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -1816,6 +1817,10 @@ fun parseLyric(raw:String):List<LyricLine>{
     Text(fmt(Player.position),color=Color.LightGray,fontSize=12.sp,modifier=Modifier.weight(1f))
     Text(fmt(Player.duration),color=Color.LightGray,fontSize=12.sp)}}
   // 控制栏素材图标+透明转链接:音效/模式/下载/播放/收藏/队列(定稿顺序,下载收藏互换)
+  var isFav2 by remember(song?.key){mutableStateOf(false)}
+  LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
+   runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
+  val favScope=rememberCoroutineScope()
   // 控制栏:新细线霓虹生成素材ctl2_*(音效/模式/下载/播放/收藏/队列),标签动态文字与图标同排协调
   val ctlIcons=listOf(
    Triple(R.drawable.ctl2_fx,0.092f,"音效"),
@@ -1832,30 +1837,25 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
- }
- // 顶层点击覆盖层(0.3.258):六键+反馈移出带纵向拖拽的根容器,置顶zIndex,
- // detectTapGestures直接接管,杜绝上层透明层/拖拽检测吞点击(真机音效反馈点不出)
- Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.14f).fillMaxHeight(0.065f).zIndex(10f)
-  .pointerInput(song?.key){detectTapGestures{if(song!=null)playDialog="feedback" else showToast("先选一首歌")}})
- Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.095f).zIndex(10f)){
-  Box(Modifier.weight(0.151f).fillMaxHeight().pointerInput(Unit){detectTapGestures{playDialog="fx"}})
-  Box(Modifier.weight(0.121f).fillMaxHeight().pointerInput(Unit){detectTapGestures{showToast(Player.cycleMode().label)}})
-  Box(Modifier.weight(0.145f).fillMaxHeight().pointerInput(song?.key){detectTapGestures{when{song==null->showToast("先选一首歌")
-    Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
-    else->playDialog="dlguide"}}})
-  Box(Modifier.weight(0.172f).fillMaxHeight().pointerInput(song?.key){detectTapGestures{
-   if(song==null)showToast("先选一首歌") else Player.toggle()}})
-  Box(Modifier.weight(0.157f).fillMaxHeight().pointerInput(song?.key,isFav2){detectTapGestures{
+  Box(Modifier.offset(x=W*0.035f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showFx=true})
+  Box(Modifier.offset(x=W*0.155f,y=H*0.905f).size(W*0.115f,H*0.075f)
+   .clickable{showToast(Player.cycleMode().label)})
+  Box(Modifier.offset(x=W*0.280f,y=H*0.905f).size(W*0.115f,H*0.075f)
+   .clickable{when{song==null->showToast("先选一首歌")
+     Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
+     else->showDlGuide=true}})
+  Box(Modifier.offset(x=W*0.435f,y=H*0.900f).size(W*0.13f,H*0.085f)
+   .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
+  Box(Modifier.offset(x=W*0.620f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{
    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
-    showToast(if(target)"已收藏" else "已取消收藏")}}}})
-  Box(Modifier.weight(0.157f).fillMaxHeight().pointerInput(Unit){detectTapGestures{playDialog="queue"}})
-  Box(Modifier.weight(0.097f).fillMaxHeight())}
+    showToast(if(target)"已收藏" else "已取消收藏")}}})
+  Box(Modifier.offset(x=W*0.760f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showQueue=true})
  }
  val queueScope=rememberCoroutineScope()
- if(playDialog=="queue"){
-  androidx.compose.ui.window.Dialog(onDismissRequest={playDialog=""}){
+ if(showQueue){
+  androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false}){
    Column(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clip(RoundedCornerShape(28.dp))
     .background(Color(0xFF12082E)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
@@ -1870,7 +1870,7 @@ fun parseLyric(raw:String):List<LyricLine>{
        .padding(horizontal=12.dp,vertical=6.dp)){
        Text(if(Player.changingBatch)"换批中…" else "换一批",color=Cyan,fontSize=14.sp,maxLines=1,softWrap=false,fontWeight=FontWeight.Bold)}
       Spacer(Modifier.width(8.dp))}
-     Text("✕",color=Color.LightGray,fontSize=22.sp,modifier=Modifier.clickable{playDialog=""}.padding(6.dp))}
+     Text("✕",color=Color.LightGray,fontSize=22.sp,modifier=Modifier.clickable{showQueue=false}.padding(6.dp))}
     Spacer(Modifier.height(10.dp))
     if(Player.queue.isEmpty())Text("队列为空，先选一首歌",color=Color.Gray,fontSize=17.sp)
     else{
@@ -1878,12 +1878,12 @@ fun parseLyric(raw:String):List<LyricLine>{
      LaunchedEffect(Unit){if(Player.index>2)runCatching{qState.scrollToItem(Player.index-2)}}
      LazyColumn(state=qState,modifier=Modifier.weight(1f)){
       itemsIndexed(Player.queue){i,s->val cur=i==Player.index
-       LaunchedEffect(s.key,playDialog){if(!cur)withContext(Dispatchers.IO){
+       LaunchedEffect(s.key,showQueue){if(!cur)withContext(Dispatchers.IO){
         Brain.recordExposure(ctx,s,Player.radioModeName,Player.queueCats[s.key]?:Player.radioCategory)}}
        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(if(cur)Color(0xFF2A1160) else Color.Transparent)
         .border(if(cur)1.dp else 0.dp,if(cur)Pink else Color.Transparent,RoundedCornerShape(16.dp))
-        .combinedClickable(onClick={if(!cur){Player.playAt(i);playDialog=""}},
+        .combinedClickable(onClick={if(!cur){Player.playAt(i);showQueue=false}},
          onLongClick={queueMenuIndex=i})
         .padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
         Text(if(cur)"▶" else "${i+1}",color=if(cur)Pink else Cyan,fontSize=16.sp,
@@ -1925,8 +1925,8 @@ fun parseLyric(raw:String):List<LyricLine>{
      Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
       .clickable{queueMenuIndex=-1}.padding(horizontal=22.dp,vertical=8.dp)){
       Text("取消",color=Cyan,fontSize=15.sp)}}}}
- if(playDialog=="feedback"&&song!=null){
-  androidx.compose.ui.window.Dialog(onDismissRequest={playDialog=""}){
+ if(showFeedback&&song!=null){
+  androidx.compose.ui.window.Dialog(onDismissRequest={showFeedback=false}){
    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
     .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
     Text("反馈",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
@@ -1934,16 +1934,16 @@ fun parseLyric(raw:String):List<LyricLine>{
     listOf("dislike" to "不喜欢这首歌","less_singer" to "减少这个歌手","less_style" to "减少这种风格").forEach{(kind,label)->
      Text(label,color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
       .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
-       playDialog="";queueScope.launch{val undo=withContext(Dispatchers.IO){
+       showFeedback=false;queueScope.launch{val undo=withContext(Dispatchers.IO){
         Brain.feedback(ctx,song,kind,Player.queueCats[song.key]?:Player.radioCategory)}
         undoText=undo;undoLabel="已记录：$label"}}.padding(horizontal=16.dp,vertical=15.dp))
      Spacer(Modifier.height(10.dp))}
     Text("加入歌单",color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
      .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
-      playDialog="add"}.padding(horizontal=16.dp,vertical=15.dp))
+      showFeedback=false;showAdd=true}.padding(horizontal=16.dp,vertical=15.dp))
     Spacer(Modifier.height(16.dp))
     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
-     .clickable{playDialog=""}.padding(horizontal=22.dp,vertical=8.dp)){
+     .clickable{showFeedback=false}.padding(horizontal=22.dp,vertical=8.dp)){
      Text("取消",color=Cyan,fontSize=15.sp)}}}}
  if(undoLabel.isNotEmpty()){
   androidx.compose.ui.window.Dialog(onDismissRequest={undoLabel="";undoText="";removedSong=null}){
@@ -1963,12 +1963,12 @@ fun parseLyric(raw:String):List<LyricLine>{
        if(rs!=null)Player.restoreToQueue(rs,ri);showToast("已撤销")}
       .padding(horizontal=22.dp,vertical=8.dp)){
       Text("撤销",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}
- if(playDialog=="fx"){
+ if(showFx){
   // 音效管理定稿图1000502397整图面板+透明点击区:全景主卡/精选2x2/耳机AKG/Sony XM5/苹果/当前效果/立即应用
   // 选中态叠加金框+勾选圆;非定稿默认态(全景+AKG)才补丁重绘当前效果行,避免字体错位
-  androidx.compose.ui.window.Dialog(onDismissRequest={playDialog=""},
+  androidx.compose.ui.window.Dialog(onDismissRequest={showFx=false},
    properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
-   Box(Modifier.fillMaxSize().clickable{playDialog=""},contentAlignment=Alignment.Center){
+   Box(Modifier.fillMaxSize().clickable{showFx=false},contentAlignment=Alignment.Center){
    BoxWithConstraints(Modifier.fillMaxWidth(0.97f).aspectRatio(936f/1856f).clip(RoundedCornerShape(24.dp))
     .clickable{}){
     val W=maxWidth;val H=maxHeight
@@ -2021,7 +2021,7 @@ fun parseLyric(raw:String):List<LyricLine>{
       color=Color(0xFFCBB98A),fontSize=(W.value*0.028f).sp,textAlign=TextAlign.End,
       modifier=Modifier.offset(x=W*0.720f,y=H*0.886f).width(W*0.235f))}
     // 透明点击区:关闭/主卡/更多模式(=原声)/精选/耳机说明(=外放)/耳机三卡/立即应用
-    Box(Modifier.offset(x=W*0.905f,y=H*0.005f).size(W*0.085f,H*0.045f).clickable{playDialog=""})
+    Box(Modifier.offset(x=W*0.905f,y=H*0.005f).size(W*0.085f,H*0.045f).clickable{showFx=false})
     Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
      .clickable{Player.applyEffect(Effect.PANORAMA_51)})
     Box(Modifier.offset(x=W*0.78f,y=H*0.360f).size(W*0.18f,H*0.030f)
@@ -2043,12 +2043,12 @@ fun parseLyric(raw:String):List<LyricLine>{
       contentAlignment=Alignment.Center){
       Text(label,color=if(sel)Color.Black else Color.White,fontSize=(W.value*0.030f).sp,
        fontWeight=FontWeight.Bold,textAlign=TextAlign.Center)}}
-    Box(Modifier.offset(x=W*0.245f,y=H*0.918f).size(W*0.510f,H*0.038f).clickable{playDialog=""})
+    Box(Modifier.offset(x=W*0.245f,y=H*0.918f).size(W*0.510f,H*0.038f).clickable{showFx=false})
    }}}
  }
- if(playDialog=="add"&&song!=null){
+ if(showAdd&&song!=null){
   var lists by remember{mutableStateOf<List<Playlist>>(Store.playlists(ctx))}
-  androidx.compose.ui.window.Dialog(onDismissRequest={playDialog=""}){
+  androidx.compose.ui.window.Dialog(onDismissRequest={showAdd=false}){
    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
     .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
     Text("加入歌单",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
@@ -2058,10 +2058,10 @@ fun parseLyric(raw:String):List<LyricLine>{
      Text(pl.name,color=Color.White,fontSize=17.sp,modifier=Modifier.fillMaxWidth()
       .clip(RoundedCornerShape(14.dp)).background(Color.White.copy(.05f)).clickable{
        if(pl.songs.none{it.key==song.key})pl.songs.add(song)
-       Store.setPlaylists(ctx,lists);playDialog="";showToast("已加入 ${pl.name}")}
+       Store.setPlaylists(ctx,lists);showAdd=false;showToast("已加入 ${pl.name}")}
       .padding(horizontal=16.dp,vertical=15.dp))
      Spacer(Modifier.height(10.dp))}
     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
-     .clickable{playDialog=""}.padding(horizontal=22.dp,vertical=8.dp)){Text("取消",color=Cyan,fontSize=15.sp)}}}}
+     .clickable{showAdd=false}.padding(horizontal=22.dp,vertical=8.dp)){Text("取消",color=Cyan,fontSize=15.sp)}}}}
  }
 }
