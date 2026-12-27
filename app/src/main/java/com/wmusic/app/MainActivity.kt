@@ -767,7 +767,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
       val r=runCatching{MusicApi.search(if(b%3==0)"热歌" else "新歌",b,timeoutMs=9000,minResults=24)}.getOrDefault(emptyList())
        .ifEmpty{runCatching{MusicApi.chart(listOf("3779629","3778678","19723756","2884035")[b%4],5000)}.getOrDefault(emptyList())}
       Brain.decide(ctx,r.mapIndexed{idx,x->Reco.Candidate(x,"new","",idx)},mode,"",seed=b.toLong())},
-      type="radio",reasons=mapOf(song.key to "新歌速递"),modeName=mode,category="");goPlay()}
+      type="radio",reasons=mapOf(song.key to "新歌速递"),catMap=emptyMap(),slots=emptyMap(),modeName=mode,category="");goPlay()}
     .padding(horizontal=12.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
     CoverImage(song.cover,Modifier.size(54.dp).clip(RoundedCornerShape(10.dp)),song)
     Spacer(Modifier.width(12.dp))
