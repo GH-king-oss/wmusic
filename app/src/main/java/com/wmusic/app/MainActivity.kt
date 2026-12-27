@@ -253,7 +253,7 @@ object RadioEngine{
  var overlay by remember{mutableStateOf(Overlay.NONE)}
  var mineReturn by remember{mutableStateOf(false)}
  var toast by remember{mutableStateOf("")}
- // 五页预加载(0.3.253):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
+ // 五页预加载(0.3.254):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
   listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
@@ -444,7 +444,7 @@ object NavFrameCache{
    scaled}
   val ib=bmp.asImageBitmap();map[res]=ib;while(map.size>80)map.remove(map.keys.first());return ib}}
 
-// 大卡图后台解码缓存(0.3.253):painterResource在进页首帧主线程解码大图=点收藏/下载/我的卡一下主因之一;
+// 大卡图后台解码缓存(0.3.254):painterResource在进页首帧主线程解码大图=点收藏/下载/我的卡一下主因之一;
 // 主页图启动时已解码缓存所以回主页不卡。改IO预解码进内存,进页直接贴图。
 object ResImageCache{
  private val map=java.util.concurrent.ConcurrentHashMap<Int,ImageBitmap>()
@@ -1341,8 +1341,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.253"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.253\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.254"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.254\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1616,8 +1616,6 @@ fun parseLyric(raw:String):List<LyricLine>{
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
-  Box(Modifier.offset(x=W*0.84f,y=H*0.0f).size(W*0.16f,H*0.065f).zIndex(5f) // 点击区盖住右上角⋮全域,旧区0.825-0.905偏左点不中
-   .clickable{if(song!=null)showFeedbackMenu=true})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -1845,6 +1843,10 @@ fun parseLyric(raw:String):List<LyricLine>{
     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
     showToast(if(target)"已收藏" else "已取消收藏")}}})
   Box(Modifier.offset(x=W*0.746f,y=H*0.875f).size(W*0.254f,H*0.115f).zIndex(6f).clickable{showQueue=true}) // 队列.746-1.0
+  // 右上角⋮点击层放最后=最上层,盖住右上全域x.80-1.0/y0-.09,zIndex20防任何后叠层遮挡;
+  // 无歌时给提示不静默(旧版song==null点了完全没反应)
+  Box(Modifier.offset(x=W*0.80f,y=H*0.0f).size(W*0.20f,H*0.09f).zIndex(20f)
+   .clickable{if(song!=null)showFeedbackMenu=true else showToast("先选一首歌")})
  }
  val queueScope=rememberCoroutineScope()
  if(showQueue){

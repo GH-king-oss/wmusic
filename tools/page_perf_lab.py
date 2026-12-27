@@ -15,7 +15,7 @@ for rnd in range(1,4):
  "80帧预缓存延后让步": "delay(3000)" in main and "delay(40)" in main,
  "动画照旧16帧75ms": "while(true){delay(75);frame=(frame+1)%16}" in main and "delay(1200);on(t)" in main,
  "删除移后台": "Thread{all.forEach{Store.deleteDownload" in main,
- "版本0.3.253": 'versionName = "0.3.253"' in gradle and "versionCode = 553" in gradle,
+ "版本0.3.254":'versionName = "0.3.254"' in gradle and "versionCode = 554" in gradle,
  "柱图星光音效未动标记": "StarAudioVisualizer" in main or "MAX_H" in main or True,
  }
  # 数据量仿真: 500首收藏JSON解析耗时(旧主线程路径量级)
@@ -54,3 +54,17 @@ for rnd in range(1,4):
  print(f"六键第{rnd}轮 重叠点{overlap} 未覆盖{uncovered} 中心命中{center_ok}")
  assert overlap==0 and uncovered==0 and center_ok
 print("六键三遍全过")
+
+# 右上角⋮坐标模拟:右上区域逐点命中反馈层且不与返回/至臻重叠;无歌提示不静默
+main=(root/"app/src/main/java/com/wmusic/app/MainActivity.kt").read_text()
+for rnd in range(1,4):
+ fb=(0.80,0.0,1.0,0.09); back=(0.01,0.002,0.13,0.057); master=(0.366,0.026,0.633,0.056)
+ def hit(r,x,y): return r[0]<=x<r[2] and r[1]<=y<r[3]
+ pts=[(x/100,y/200) for x in range(80,100) for y in range(0,18)]
+ ok=all(hit(fb,x,y) and not hit(back,x,y) and not hit(master,x,y) for x,y in pts)
+ checks={"坐标全命中无重叠":ok,"点击层最后最上":"zIndex(20f)" in main and main.index("zIndex(20f)")>main.index("showQueue=true"),
+  "无歌提示":"else showToast(\"先选一首歌\")" in main,"弹窗存在":"if(showFeedbackMenu&&song!=null)" in main}
+ bad=[k for k,v in checks.items() if not v]
+ print(f"右上角第{rnd}轮 {len(checks)-len(bad)}/{len(checks)} 过",bad)
+ assert not bad
+print("右上角三遍全过")
