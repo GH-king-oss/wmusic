@@ -806,7 +806,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    itemsIndexed(orderedCats.chunked(2)){ri,row->
    // 展开卡照首页四卡布局:左距.028W/卡宽.464W/列距行距.016W/卡比例528x1044同首页,全按屏宽比例不写死dp
    BoxWithConstraints(Modifier.fillMaxWidth()){val W=maxWidth;val cardW=W*0.464f;val cardH=cardW*(528f/1044f) // 卡高与首页四卡同比例585x296,49张素材已统一1044x528,整卡覆盖不拉伸
-   Row(Modifier.padding(start=W*0.028f,top=W*0.016f),horizontalArrangement=Arrangement.spacedBy(W*0.016f)){ // 行距=列距统一
+   Row(Modifier.padding(start=W*0.028f,top=if(ri==0)0.dp else W*0.016f),horizontalArrangement=Arrangement.spacedBy(W*0.016f)){ // 行距=列距统一;首行贴主页图下边距(图内已留白)避免衔接间距翻倍,上下间距与主页一致不挤(0.3.280)
     row.forEach{c->
      val idx=MusicCats.indexOfFirst{it.name==c}+1
      val bgId=remember(c){ctx.resources.getIdentifier("catbg_%02d".format(idx),"drawable",ctx.packageName)}
