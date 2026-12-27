@@ -1348,8 +1348,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.254"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.254\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.256"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.256\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1623,6 +1623,8 @@ fun parseLyric(raw:String):List<LyricLine>{
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
+  Box(Modifier.offset(x=W*0.825f,y=H*0.002f).size(W*0.08f,H*0.055f)
+   .clickable{if(song!=null)showFeedbackMenu=true else showToast("先选一首歌")})
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -1835,25 +1837,21 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
-  Box(Modifier.offset(x=W*0.000f,y=H*0.875f).size(W*0.151f,H*0.115f).zIndex(10f).clickable{showFx=true}) // 六键中点划界互不重叠:音效0-.151
-  Box(Modifier.offset(x=W*0.151f,y=H*0.875f).size(W*0.121f,H*0.115f).zIndex(6f) // 模式.151-.272
+  Box(Modifier.offset(x=W*0.035f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showFx=true})
+  Box(Modifier.offset(x=W*0.155f,y=H*0.905f).size(W*0.115f,H*0.075f)
    .clickable{showToast(Player.cycleMode().label)})
-  Box(Modifier.offset(x=W*0.272f,y=H*0.875f).size(W*0.145f,H*0.115f).zIndex(6f) // 下载.272-.417
+  Box(Modifier.offset(x=W*0.280f,y=H*0.905f).size(W*0.115f,H*0.075f)
    .clickable{when{song==null->showToast("先选一首歌")
      Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
      else->showDlGuide=true}})
-  Box(Modifier.offset(x=W*0.417f,y=H*0.875f).size(W*0.172f,H*0.115f).zIndex(6f) // 播放.417-.589
+  Box(Modifier.offset(x=W*0.435f,y=H*0.900f).size(W*0.13f,H*0.085f)
    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
-  Box(Modifier.offset(x=W*0.589f,y=H*0.875f).size(W*0.157f,H*0.115f).zIndex(6f).clickable{ // 收藏.589-.746
+  Box(Modifier.offset(x=W*0.620f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{
    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
     showToast(if(target)"已收藏" else "已取消收藏")}}})
-  Box(Modifier.offset(x=W*0.746f,y=H*0.875f).size(W*0.254f,H*0.115f).zIndex(6f).clickable{showQueue=true}) // 队列.746-1.0
-  // 右上角⋮点击层放最后=最上层,盖住右上全域x.80-1.0/y0-.09,zIndex20防任何后叠层遮挡;
-  // 无歌时给提示不静默(旧版song==null点了完全没反应)
-  Box(Modifier.offset(x=W*0.80f,y=H*0.0f).size(W*0.20f,H*0.09f).zIndex(20f)
-   .clickable{if(song!=null)showFeedbackMenu=true else showToast("先选一首歌")})
+  Box(Modifier.offset(x=W*0.760f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showQueue=true})
  }
  val queueScope=rememberCoroutineScope()
  if(showQueue){
@@ -1974,7 +1972,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    BoxWithConstraints(Modifier.fillMaxWidth(0.97f).aspectRatio(936f/1856f).clip(RoundedCornerShape(24.dp))
     .clickable{}){
     val W=maxWidth;val H=maxHeight
-    AsyncResImage(R.drawable.fx_panel,Modifier.fillMaxSize(),ContentScale.FillBounds) // 面板图预解码缓存,点开不现解码大图卡死/无反应
+    Image(painterResource(R.drawable.fx_panel),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
     // 第二副耳机改名Sony XM5:盖住定稿图原第二副三行字,同位置同色系重写,卡片/图标/点击区不动
     Box(Modifier.offset(x=W*0.365f,y=H*0.788f).size(W*0.270f,H*0.055f).background(Color(0xFF0B0B0D)))
     Text("Sony",color=Color(0xFFE8D9B0),fontSize=(W.value*0.052f).sp,fontWeight=FontWeight.Bold,
