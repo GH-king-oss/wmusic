@@ -268,7 +268,7 @@ object RadioEngine{
     tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){tab=Tab.PLAY}
     tab==Tab.FAV->LibraryPage(false,::showToast){tab=Tab.PLAY}
     tab==Tab.PLAY->PlayPage(::showToast){tab=Tab.HOME}
-    tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},showToast=::showToast)
+    tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},openFav={tab=Tab.FAV},openDownload={tab=Tab.DOWNLOAD},showToast=::showToast)
    }
   }
   if(Player.error.isNotEmpty()&&tab!=Tab.PLAY)Text(Player.error,color=Color(0xFFFF7A7A),fontSize=14.sp,
@@ -1177,7 +1177,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  }
 }
 
-@Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,showToast:(String)->Unit){
+@Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,openFav:()->Unit,openDownload:()->Unit,showToast:(String)->Unit){
  val ctx=LocalContext.current
  var quality by remember{mutableStateOf(Store.getStr(ctx,"quality","320k"))}
  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){
@@ -1200,12 +1200,11 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     LaunchedEffect(Unit){delay(1300);mineStats=withContext(Dispatchers.IO){listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}} // 统计DB/JSON解析移IO,进我的页不堵主线程
     mineStats.forEachIndexed{i,(n,t)->
      if(i>0)Box(Modifier.width(1.dp).height(36.dp).background(Color.White.copy(.18f)))
-     Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){
+     Column(Modifier.weight(1f).clickable{when(i){0->openFav();1->openDownload();else->openPlaylists()}},horizontalAlignment=Alignment.CenterHorizontally){ // 三数字点击直进,返回回我的
       Text("$n",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold)
       Text(t,color=Color(0xFFB9A8FF),fontSize=12.sp)}}}
    Spacer(Modifier.height(14.dp))}
   item{MineRow("音源导入管理","在线 / 本地"){openSources()}}
-  item{MineRow("我的歌单","自建歌单"){openPlaylists()}}
   item{Column(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp)){
    Text("播放设置 · 音质",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(10.dp))
    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){listOf("128k","320k","flac").forEach{q->val sel=quality==q
@@ -1304,8 +1303,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.247"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.247\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.248"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.248\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
