@@ -258,7 +258,7 @@ object RadioEngine{
   runCatching{Store.preload(ctx)}
   listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
- BackHandler(enabled=overlay!=Overlay.NONE||mineReturn){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.MINE;mineReturn=false}} // 二级页系统返回回上一页(音源/歌单回我的,搜索/榜单回主页),不退出App
+ BackHandler(enabled=overlay!=Overlay.NONE||tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.HOME;mineReturn=false}} // 我的/收藏/下载系统返回秒显示主页不退出App;二级页返回上一页(音源/歌单回我的,搜索/榜单回主页)
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
  // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
  // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
@@ -466,7 +466,7 @@ object ResImageCache{
  // 柔和抠透:暗紫雾背景透明、胶囊玻璃半透不挡画面,星尘/光轨/图标原色保留不增亮不过曝(旧版增亮致高光死白/星尘块状);
  // 1600x733高清(宽于真机屏),Alpha平滑量化控体积,80帧共约12.7MB。
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
- // 点击先播目标态原帧动画+星光音后跳转,动画中忽略重复点击;播放页不显示底栏(调用方控制)
+ // 除播放外点击秒跳转秒显示指定页面不等动画,播放11帧播满后跳转;目标态原帧动画+星光音照旧播放;播放页不显示底栏(调用方控制)
  // 2026-12-27定稿时长:主页16帧原速75ms=1.2秒满帧;下载/收藏/我的16帧压缩1秒(62.5ms/帧);播放11帧原速75ms=0.825秒
  var pending by remember{mutableStateOf<Tab?>(null)}
  var burst by remember{mutableIntStateOf(0)}
@@ -500,9 +500,10 @@ object ResImageCache{
   while(true){ // 1秒压缩态62/63ms交替,16帧合计正好1000ms;其余原速75ms
    delay(if(totalMs==1000L){if(frame%2==0)62L else 63L}else 75L)
    frame=(frame+1)%frameCount}}
- fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
+ fun tap(t:Tab){NavSound.play(t);pending=t;burst++;val gen=burst
+  if(t!=Tab.PLAY)on(t) // 除播放外秒跳转:不等动画,立即显示指定页面
   val waitMs=when(t){Tab.HOME->1200L;Tab.PLAY->825L;else->1000L}
-  scope.launch{delay(waitMs);on(t);pending=null}}} // 播满定稿时长再跳转
+  scope.launch{delay(waitMs);if(t==Tab.PLAY&&burst==gen)on(t);if(burst==gen)pending=null}} // 播放11帧播满825ms后跳转;其余动画照旧播满,连点秒切旧计时不误清
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
