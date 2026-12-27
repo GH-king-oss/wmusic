@@ -1481,8 +1481,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
    Text("选择下载文件夹",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
    Spacer(Modifier.height(12.dp))
-   Text("安卓系统不允许授权手机首目录本身，所以不用手动建文件夹：点“去选择”后已定位到 Music 文件夹，直接点“使用此文件夹”授权，App 会自动在里面创建 Wmusic 文件夹，以后下载都放那里，只需授权这一次。
-也可以改选其他普通文件夹，App 同样自动建 Wmusic；首目录、Download 本身选不了。",
+   Text("安卓系统不允许授权手机首目录本身，所以不用手动建文件夹：点“去选择”后已定位到 Music 文件夹，直接点“使用此文件夹”授权，App 会自动在里面创建 Wmusic 文件夹，以后下载都放那里，只需授权这一次。\n也可以改选其他普通文件夹，App 同样自动建 Wmusic；首目录、Download 本身选不了。",
     color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
    Spacer(Modifier.height(18.dp))
    Row(Modifier.align(Alignment.End)){
@@ -1769,15 +1768,15 @@ fun parseLyric(raw:String):List<LyricLine>{
     .background(Color(0xFF12082E)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
      Column(Modifier.weight(1f)){
-      Text("播放队列",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
+      Text("播放队列",color=Color.White,fontSize=23.sp,fontWeight=FontWeight.Bold)
       if(Player.queueType=="radio")
        Text("无限续播 · 播完自动换新一批",color=Cyan,fontSize=12.sp,maxLines=1,softWrap=false)}
      if(Player.queueType=="radio"){
       Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Cyan,RoundedCornerShape(50))
        .clickable(enabled=!Player.changingBatch){
         Player.changeBatch{ok->showToast(if(ok)"已换一批" else "换一批失败，已保留当前队列")}}
-       .padding(horizontal=14.dp,vertical=7.dp)){
-       Text(if(Player.changingBatch)"换批中…" else "换一批",color=Cyan,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+       .padding(horizontal=12.dp,vertical=6.dp)){
+       Text(if(Player.changingBatch)"换批中…" else "换一批",color=Cyan,fontSize=14.sp,maxLines=1,softWrap=false,fontWeight=FontWeight.Bold)}
       Spacer(Modifier.width(8.dp))}
      Text("✕",color=Color.LightGray,fontSize=22.sp,modifier=Modifier.clickable{showQueue=false}.padding(6.dp))}
     Spacer(Modifier.height(10.dp))
