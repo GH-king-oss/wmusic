@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.graphics.Color as AndroidColor
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -309,6 +311,19 @@ object NavSound{
     style=androidx.compose.ui.graphics.drawscope.Stroke(1.8f,cap=StrokeCap.Round))}}
 }
 
+
+// 底栏帧预解码缓存(0.3.243性能优化,视觉/节奏照旧):16帧后台一次解码并缩到屏宽缓存,循环只换图不重复解码1600宽原图
+object NavFrameCache{
+ private val map=object:LinkedHashMap<Int,ImageBitmap>(20,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<Int,ImageBitmap>?)=size>16}
+ @Synchronized fun get(ctx:android.content.Context,res:Int,targetW:Int):ImageBitmap{
+  map[res]?.let{return it}
+  val full=BitmapFactory.decodeResource(ctx.resources,res)
+  val bmp=if(full.width>targetW&&targetW>0)
+   Bitmap.createScaledBitmap(full,targetW,full.height*targetW/full.width,true).also{if(it!==full)full.recycle()}
+  else full
+  val ib=bmp.asImageBitmap();map[res]=ib;return ib}}
+
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
  // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
  // 源素材原帧重做(0.3.149):每态16帧密帧顺序播放(75ms/帧=原视频节奏,不再8帧往返跳帧,动画精致顺滑);
@@ -318,10 +333,9 @@ object NavSound{
  // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
  var pending by remember{mutableStateOf<Tab?>(null)}
  var burst by remember{mutableIntStateOf(0)}
- var frame by remember{mutableIntStateOf(15)} // 静止停末帧,不无限循环解码大图
+ var frame by remember{mutableIntStateOf(0)}
  val scope=rememberCoroutineScope()
  val shown=pending?:cur?:Tab.HOME
- LaunchedEffect(burst){if(burst>0){for(f in 0..15){frame=f;delay(75)};frame=15}} // 只点击时播一遍16帧,播完停末帧;旧版无限循环每75ms解码1600宽导航帧=打开卡顿+持续耗电
  val frames=when(shown){
   Tab.HOME->listOf(R.drawable.nav_home_0,R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,R.drawable.nav_home_4,R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_7,
    R.drawable.nav_home_8,R.drawable.nav_home_9,R.drawable.nav_home_10,R.drawable.nav_home_11,R.drawable.nav_home_12,R.drawable.nav_home_13,R.drawable.nav_home_14,R.drawable.nav_home_15)
@@ -333,16 +347,27 @@ object NavSound{
    R.drawable.nav_fav_8,R.drawable.nav_fav_9,R.drawable.nav_fav_10,R.drawable.nav_fav_11,R.drawable.nav_fav_12,R.drawable.nav_fav_13,R.drawable.nav_fav_14,R.drawable.nav_fav_15)
   Tab.MINE->listOf(R.drawable.nav_mine_0,R.drawable.nav_mine_1,R.drawable.nav_mine_2,R.drawable.nav_mine_3,R.drawable.nav_mine_4,R.drawable.nav_mine_5,R.drawable.nav_mine_6,R.drawable.nav_mine_7,
    R.drawable.nav_mine_8,R.drawable.nav_mine_9,R.drawable.nav_mine_10,R.drawable.nav_mine_11,R.drawable.nav_mine_12,R.drawable.nav_mine_13,R.drawable.nav_mine_14,R.drawable.nav_mine_15)}
+ val ctx=LocalContext.current
+ var bitmaps by remember{mutableStateOf<Pair<Tab,List<ImageBitmap>>?>(null)}
+ LaunchedEffect(shown){val w=ctx.resources.displayMetrics.widthPixels
+  bitmaps=shown to withContext(Dispatchers.IO){frames.map{NavFrameCache.get(ctx,it,w)}}}
+ LaunchedEffect(shown,burst){frame=0
+  while(true){delay(75);frame=(frame+1)%16}} // 动画照旧:16帧75ms无限循环(用户定版不改),性能靠预解码缓存
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
   scope.launch{delay(700);on(t);pending=null}}}
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
   Box(Modifier.fillMaxWidth().height(barH-popH)){
-   Image(painterResource(frames[frame]),null,
+   val bm=bitmaps?.takeIf{it.first==shown}?.second
+   if(bm!=null)Image(bm[frame],null,
     // requiredSize绕过父Box高度约束:普通size会被压到胶囊区高度,整图纵向压扁变形(真机播放圆变椭圆)
     Modifier.offset(y=-popH).requiredSize(width=barW,height=barH)
      .alpha(if(cur==null&&pending==null)0.55f else 1f), // 搜索页无选中:整栏压暗
+    contentScale=ContentScale.FillBounds)
+   else Image(painterResource(frames[frame]),null,
+    Modifier.offset(y=-popH).requiredSize(width=barW,height=barH)
+     .alpha(if(cur==null&&pending==null)0.55f else 1f),
     contentScale=ContentScale.FillBounds)
    // 弹起图标本身可点(重播该态动画)
    val centers=listOf(0.139f,0.333f,0.500f,0.681f,0.868f)
