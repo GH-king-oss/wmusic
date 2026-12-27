@@ -71,7 +71,7 @@ for rnd in range(1, 4):
     checks["代码totalMs不变"] = "Tab.HOME->1200L;Tab.PLAY->825L;else->1000L" in main
     checks["代码62/63交替不变"] = "if(frame%2==0)62L else 63L" in main
     checks["星光音保留"] = "NavSound.play(t)" in tap_body
-    checks["版本0.3.266"] = 'versionName = "0.3.266"' in gradle and "versionCode = 566" in gradle
+    checks["版本0.3.267"] = 'versionName = "0.3.267"' in gradle and "versionCode = 567" in gradle
     # 回归: 其他不变
     checks["五页缓存预加载保留"] = "Store.preload(ctx)" in main
     checks["反馈菜单保留"] = "不喜欢这首歌" in main and "减少这个歌手" in main

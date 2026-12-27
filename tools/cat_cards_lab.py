@@ -16,7 +16,7 @@ for rnd in range(1,4):
         im=Image.open(io.BytesIO(b)); im.load()
         checks.append((f"{idx}解码1044x528", im.size==(1044,528)))
         checks.append((f"{idx}清晰体积>80KB", len(b)>80000))
-    checks.append(("版本0.3.266/566", 'versionName = "0.3.266"' in gradle and "versionCode = 566" in gradle))
+    checks.append(("版本0.3.267/567", 'versionName = "0.3.267"' in gradle and "versionCode = 567" in gradle))
     checks.append(("展开卡整卡Crop", "catbg_%02d" in main and "ContentScale.Crop" in main))
     checks.append(("ASMR卡名只留ASMR(代码原名保留)", cats[48]=="ASMR/音效素材"))
     bad=[n for n,ok in checks if not ok]
