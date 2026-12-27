@@ -1793,7 +1793,7 @@ fun parseLyric(raw:String):List<LyricLine>{
       else{removedSong=Player.removeFromQueue(targetIndex);removedIndex=targetIndex
        undoText="";undoLabel="已从本批移除"}}.padding(vertical=14.dp))}},
     confirmButton={OutlinedButton(onClick={queueMenuIndex=-1}){Text("取消")}})}}
- }
+ if(showFeedbackMenu&&song!=null){
   AlertDialog(onDismissRequest={showFeedbackMenu=false},title={Text("反馈",fontWeight=FontWeight.Bold)},
    text={Column{
     listOf("dislike" to "不喜欢这首歌","less_singer" to "减少这个歌手","less_style" to "减少这种风格").forEach{(kind,label)->
