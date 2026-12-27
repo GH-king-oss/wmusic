@@ -1597,6 +1597,11 @@ fun parseLyric(raw:String):List<LyricLine>{
  // 播放器不用手绘:定稿图1000502662_39_cehq.jpg(928x2048)原切素材+清版底图play_panel2,
  // 保留返回/⋮/封面框/波浪线,动态区清版;坐标按定稿图实测比例
  // +透明点击区转链接,动态歌名/歌手/封面/歌词/进度叠加在素材对应位置
+ var isFav2 by remember(song?.key){mutableStateOf(false)}
+ LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
+  runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
+ val favScope=rememberCoroutineScope()
+ Box(Modifier.fillMaxSize()){
  BoxWithConstraints(Modifier.fillMaxSize()
   .pointerInput(Unit){detectVerticalDragGestures(
    onDragStart={drag=0f;dragSwitched=false},
@@ -1619,8 +1624,6 @@ fun parseLyric(raw:String):List<LyricLine>{
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
     Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)}
-  Box(Modifier.align(Alignment.TopEnd).size(W*0.14f,H*0.065f)
-   .clickable{if(song!=null)playDialog="feedback" else showToast("先选一首歌")}) // 布局对齐右上角,不用offset坐标映射
   // 动态歌名/歌手/专辑叠加素材标题区(标题思源宋体Heavy右倾斜无发光,其它正体)
   val titleText=Player.pendingLabel.ifEmpty{song?.name?:"还没播放"}
   val titleSp=W.value*when{titleText.length<=4->0.158f;titleText.length==5->0.132f;
@@ -1813,10 +1816,6 @@ fun parseLyric(raw:String):List<LyricLine>{
     Text(fmt(Player.position),color=Color.LightGray,fontSize=12.sp,modifier=Modifier.weight(1f))
     Text(fmt(Player.duration),color=Color.LightGray,fontSize=12.sp)}}
   // 控制栏素材图标+透明转链接:音效/模式/下载/播放/收藏/队列(定稿顺序,下载收藏互换)
-  var isFav2 by remember(song?.key){mutableStateOf(false)}
-  LaunchedEffect(song?.key){val k=song?.key;isFav2=k!=null&&withContext(Dispatchers.IO){
-   runCatching{Store.fav(ctx).any{it.key==k}}.getOrDefault(false)}}
-  val favScope=rememberCoroutineScope()
   // 控制栏:新细线霓虹生成素材ctl2_*(音效/模式/下载/播放/收藏/队列),标签动态文字与图标同排协调
   val ctlIcons=listOf(
    Triple(R.drawable.ctl2_fx,0.092f,"音效"),
@@ -1833,23 +1832,26 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
-  // 六键点击区改布局Row均分(音效/模式/下载/播放/收藏/队列与图标同序同位),
-  // 不用offset坐标映射:真机出现触发位跑到列表区,布局定位杜绝坐标偏移/镜像
-  Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(H*0.095f)){
-   Box(Modifier.weight(0.151f).fillMaxHeight().clickable{playDialog="fx"})
-   Box(Modifier.weight(0.121f).fillMaxHeight().clickable{showToast(Player.cycleMode().label)})
-   Box(Modifier.weight(0.145f).fillMaxHeight().clickable{when{song==null->showToast("先选一首歌")
-     Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
-     else->playDialog="dlguide"}})
-   Box(Modifier.weight(0.172f).fillMaxHeight()
-    .clickable{if(song==null)showToast("先选一首歌") else Player.toggle()})
-   Box(Modifier.weight(0.157f).fillMaxHeight().clickable{
-    if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
-     val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
-     Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
-     showToast(if(target)"已收藏" else "已取消收藏")}}})
-   Box(Modifier.weight(0.157f).fillMaxHeight().clickable{playDialog="queue"})
-   Box(Modifier.weight(0.097f).fillMaxHeight())}
+ }
+ // 顶层点击覆盖层(0.3.258):六键+反馈移出带纵向拖拽的根容器,置顶zIndex,
+ // detectTapGestures直接接管,杜绝上层透明层/拖拽检测吞点击(真机音效反馈点不出)
+ Box(Modifier.align(Alignment.TopEnd).fillMaxWidth(0.14f).fillMaxHeight(0.065f).zIndex(10f)
+  .pointerInput(song?.key){detectTapGestures{if(song!=null)playDialog="feedback" else showToast("先选一首歌")}})
+ Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.095f).zIndex(10f)){
+  Box(Modifier.weight(0.151f).fillMaxHeight().pointerInput(Unit){detectTapGestures{playDialog="fx"}})
+  Box(Modifier.weight(0.121f).fillMaxHeight().pointerInput(Unit){detectTapGestures{showToast(Player.cycleMode().label)}})
+  Box(Modifier.weight(0.145f).fillMaxHeight().pointerInput(song?.key){detectTapGestures{when{song==null->showToast("先选一首歌")
+    Store.hasDownloadDir(ctx)->Player.downloadCurrent(ctx){showToast(it)}
+    else->playDialog="dlguide"}}})
+  Box(Modifier.weight(0.172f).fillMaxHeight().pointerInput(song?.key){detectTapGestures{
+   if(song==null)showToast("先选一首歌") else Player.toggle()}})
+  Box(Modifier.weight(0.157f).fillMaxHeight().pointerInput(song?.key,isFav2){detectTapGestures{
+   if(song!=null){val target=!isFav2;isFav2=target;favScope.launch{withContext(Dispatchers.IO){
+    val l=Store.fav(ctx);if(target){if(l.none{it.key==song.key})l.add(0,song)} else l.removeAll{it.key==song.key}
+    Store.setFav(ctx,l);if(target)Brain.recordFav(ctx,song,Player.queueCats[song.key]?:Player.radioCategory)}
+    showToast(if(target)"已收藏" else "已取消收藏")}}}})
+  Box(Modifier.weight(0.157f).fillMaxHeight().pointerInput(Unit){detectTapGestures{playDialog="queue"}})
+  Box(Modifier.weight(0.097f).fillMaxHeight())}
  }
  val queueScope=rememberCoroutineScope()
  if(playDialog=="queue"){
