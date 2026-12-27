@@ -1552,7 +1552,7 @@ fun parseLyric(raw:String):List<LyricLine>{
  BackHandler{goHome()}
  val ctx=LocalContext.current
  val song=Player.current
- var showFx by remember{mutableStateOf(false)} // 0.3.260恢复添加反馈前原样:独立布尔状态,右上角加入歌单,不加反馈
+ var showFx by remember{mutableStateOf(false)} // 0.3.261恢复0.3.237播放页原结构:独立布尔状态,右上角加入歌单,不加反馈
  var showQueue by remember{mutableStateOf(false)}
  var showDlGuide by remember{mutableStateOf(false)}
  var showAdd by remember{mutableStateOf(false)}
@@ -1698,6 +1698,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   // 动态封面叠加素材封面框内:点封面切极光/星云/关,动画只在封面内
   Box(Modifier.offset(x=W*0.141f-3.dp,y=H*0.257f-3.dp).size(W*0.717f+6.dp,H*0.315f+6.dp) // 0.3.237封面四边各扩3dp压满框边,无缝无白边无错位;柱图星光定版弹出不变
    .clip(RoundedCornerShape(18.dp))
+   .background(Color(0xFF0B0620))
    .border(1.dp,Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(18.dp))
    .clickable{
     playFx=when(playFx){"aurora"->"nebula";"nebula"->"off";else->"aurora"}
@@ -1892,7 +1893,8 @@ fun parseLyric(raw:String):List<LyricLine>{
           fontWeight=if(cur)FontWeight.Bold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis)
          Text("${s.singer} · ${srcLabel(s.source)}",color=Color.LightGray,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
         Text(if(s.duration>0)"%d:%02d".format(s.duration/60,s.duration%60) else "",color=Color.Gray,fontSize=13.sp)}
-       Divider(color=Color.White.copy(.06f))}}}}}
+       Divider(color=Color.White.copy(.06f))}}}}}}
+  // 0.3.261恢复0.3.237播放页原结构:队列弹窗在此关闭showQueue,以下长按/撤销/音效/加入歌单均为播放页顶层弹窗,不再嵌在队列条件里(此前少一关闭括号,队列不开音效/反馈就不组合,点了没反应)
   if(queueMenuIndex in Player.queue.indices){
    val target=Player.queue[queueMenuIndex];val targetIndex=queueMenuIndex
    androidx.compose.ui.window.Dialog(onDismissRequest={queueMenuIndex=-1}){
@@ -2043,4 +2045,3 @@ fun parseLyric(raw:String):List<LyricLine>{
     Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(50)).border(1.dp,Cyan.copy(.7f),RoundedCornerShape(50))
      .clickable{showAdd=false}.padding(horizontal=22.dp,vertical=8.dp)){Text("取消",color=Cyan,fontSize=15.sp)}}}}
  }
-}
