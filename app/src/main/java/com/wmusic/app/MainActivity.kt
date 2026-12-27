@@ -251,7 +251,7 @@ object NavSound{
   var peak=0.0;for(v in mix)peak=max(peak,abs(v))
   val gain=if(peak>0)0.42/peak else 0.0
   ShortArray(mix.size){(mix[it]*gain*32767).toInt().coerceIn(-32767,32767).toShort()}}
- fun play(t:Tab){runCatching{
+ fun play(t:Tab){Thread{runCatching{ // 合成+播放移后台,点击不堵主线程
   val buf=synth(t);val frames=buf.size/2
   val at=android.media.AudioTrack.Builder()
    .setAudioAttributes(android.media.AudioAttributes.Builder()
@@ -271,7 +271,7 @@ object NavSound{
   at.write(buf,0,buf.size);at.setVolume(1f);at.play()
   // 标记回调兜底释放,不堵点击线程/下一键声音
   android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({finish()},900)
- }}
+ }}.apply{isDaemon=true;name="nav-sound"}.start()}
 }
 
 @Composable fun StardustBurst(sel:Boolean,seed:Int){
@@ -318,11 +318,10 @@ object NavSound{
  // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
  var pending by remember{mutableStateOf<Tab?>(null)}
  var burst by remember{mutableIntStateOf(0)}
- var frame by remember{mutableIntStateOf(0)}
+ var frame by remember{mutableIntStateOf(15)} // 静止停末帧,不无限循环解码大图
  val scope=rememberCoroutineScope()
  val shown=pending?:cur?:Tab.HOME
- LaunchedEffect(shown,burst){frame=0
-  while(true){delay(75);frame=(frame+1)%16}}
+ LaunchedEffect(burst){if(burst>0){for(f in 0..15){frame=f;delay(75)};frame=15}} // 只点击时播一遍16帧,播完停末帧;旧版无限循环每75ms解码1600宽导航帧=打开卡顿+持续耗电
  val frames=when(shown){
   Tab.HOME->listOf(R.drawable.nav_home_0,R.drawable.nav_home_1,R.drawable.nav_home_2,R.drawable.nav_home_3,R.drawable.nav_home_4,R.drawable.nav_home_5,R.drawable.nav_home_6,R.drawable.nav_home_7,
    R.drawable.nav_home_8,R.drawable.nav_home_9,R.drawable.nav_home_10,R.drawable.nav_home_11,R.drawable.nav_home_12,R.drawable.nav_home_13,R.drawable.nav_home_14,R.drawable.nav_home_15)
