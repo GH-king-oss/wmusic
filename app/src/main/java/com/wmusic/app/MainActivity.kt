@@ -505,12 +505,13 @@ object RadioEngine{
   val start=(batch*4).toInt()
   val picked=List(minOf(5,ordered.size)){ordered[(start+it)%ordered.size]}
   val page=(batch/2+1).toInt().coerceIn(1,20)
-  val tasks=picked.mapIndexed{idx,sub->{{
+  val tasks=mutableListOf<() -> List<Reco.Candidate>>()
+  picked.forEachIndexed{idx,sub->tasks.add{
    val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
    strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=8000,minResults=18).take(30))
-    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}}+
-   if(cat=="抖音")listOf<() -> List<Reco.Candidate>>({MusicApi.chart("2250011882",3500).take(40)
-    .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}) else emptyList()
+    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
+  if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
+   .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
   val raw=parallel(tasks,if(batch<=1)5500 else 9000,220)
   return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
