@@ -256,7 +256,7 @@ object RadioEngine{
  // 五页预加载(0.3.253):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
-  listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile).forEach{
+  listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
  BackHandler(enabled=overlay!=Overlay.NONE||mineReturn){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.MINE;mineReturn=false}} // 二级页系统返回回上一页(音源/歌单回我的,搜索/榜单回主页),不退出App
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
@@ -283,6 +283,8 @@ object RadioEngine{
   // 播放页面不显示底部导航,其他页保留
   if(!(overlay==Overlay.NONE&&tab==Tab.PLAY))
   Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;mineReturn=false;tab=t
+   // 点中央播放进播放页自动播放:有当前歌暂停中直接续播(以前自动播,旧版只切页不播)
+   if(t==Tab.PLAY&&Player.current!=null&&!Player.playing&&!Player.loading)Player.toggle()
    // 主页直接点播放=随机播放（没选分类、没在播时取热歌池随机）
    if(t==Tab.PLAY&&Player.current==null){
     val (saved,savedIdx,savedType)=Player.savedQueue(ctx)
@@ -599,7 +601,7 @@ fun prefetchCoverMemory(song:Song){
    android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
     android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
     ?.also{synchronized(coverCache){coverCache[url]=it}}
-  }.getOrNull()}finally{coverDlSemaphore.release()}}}
+  }.getOrNull()}finally{coverDlSemaphore.release()}}}}
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
   else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
@@ -1828,7 +1830,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     textAlign=TextAlign.Center,modifier=Modifier.offset(x=W*cx-W*0.055f,y=H*0.960f).width(W*0.11f))}
   Image(painterResource(if(Player.playing)R.drawable.ctl2_pause else R.drawable.ctl2_play),null,
    Modifier.offset(x=W*0.500f-W*0.084f,y=H*0.902f).size(W*0.168f),contentScale=ContentScale.Fit)
-  Box(Modifier.offset(x=W*0.035f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f).clickable{showFx=true})
+  Box(Modifier.offset(x=W*0.010f,y=H*0.875f).size(W*0.165f,H*0.115f).zIndex(10f).clickable{showFx=true}) // 音效点击区扩大置顶,防点不中/被遮挡
   Box(Modifier.offset(x=W*0.155f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
    .clickable{showToast(Player.cycleMode().label)})
   Box(Modifier.offset(x=W*0.280f,y=H*0.895f).size(W*0.115f,H*0.090f).zIndex(6f)
@@ -1963,7 +1965,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    BoxWithConstraints(Modifier.fillMaxWidth(0.97f).aspectRatio(936f/1856f).clip(RoundedCornerShape(24.dp))
     .clickable{}){
     val W=maxWidth;val H=maxHeight
-    Image(painterResource(R.drawable.fx_panel),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
+    AsyncResImage(R.drawable.fx_panel,Modifier.fillMaxSize(),ContentScale.FillBounds) // 面板图预解码缓存,点开不现解码大图卡死/无反应
     // 第二副耳机改名Sony XM5:盖住定稿图原第二副三行字,同位置同色系重写,卡片/图标/点击区不动
     Box(Modifier.offset(x=W*0.365f,y=H*0.788f).size(W*0.270f,H*0.055f).background(Color(0xFF0B0B0D)))
     Text("Sony",color=Color(0xFFE8D9B0),fontSize=(W.value*0.052f).sp,fontWeight=FontWeight.Bold,

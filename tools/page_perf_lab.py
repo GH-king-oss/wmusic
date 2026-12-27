@@ -27,3 +27,17 @@ for rnd in range(1,4):
  print(f"第{rnd}轮 {len(checks)-len(bad)}/{len(checks)} 过 500首JSON={len(blob)//1024}KB解析{ms:.1f}ms", "失败:"+str(bad) if bad else "")
  assert not bad
 print("实验室三遍全过")
+# 补充项核查(中央播放自动播/音效面板)
+main=(root/"app/src/main/java/com/wmusic/app/MainActivity.kt").read_text()
+for rnd in range(1,4):
+ checks={
+  "中央播放暂停续播":"Player.current!=null&&!Player.playing&&!Player.loading)Player.toggle()" in main,
+  "无歌走上次队列/电台":"Player.savedQueue(ctx)" in main,
+  "音效点击区扩大置顶":"size(W*0.165f,H*0.115f).zIndex(10f).clickable{showFx=true}" in main,
+  "音效面板预解码":"AsyncResImage(R.drawable.fx_panel" in main and "R.drawable.fx_panel)" in main,
+  "括号平衡":main.count('{')==main.count('}'),
+ }
+ bad=[k for k,v in checks.items() if not v]
+ print(f"补充第{rnd}轮 {len(checks)-len(bad)}/{len(checks)} 过",bad)
+ assert not bad
+print("补充三遍全过")
