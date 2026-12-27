@@ -498,8 +498,12 @@ object Store{
  // 选择器停在首目录时"使用此文件夹"不可用,用户只能手动新建文件夹再选,自动创建永远走不到。
  // 修法:选择器默认定位到可授权的Music文件夹,用户点"使用此文件夹"授权后App自动在里面建/复用Wmusic;
  // 改选任一普通父目录同样自动建;选的正好是Wmusic就直接用它,不套娃。授权持久化,重启/升级后仍有效。
- fun downloadDirInitialUri():Uri=DocumentsContract.buildDocumentUriUsingTree(
-  DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents","primary:Music"),"primary:Music")
+ fun downloadDirInitialUri(c:Context):Uri{
+  // 已选过就定位到已选文件夹(不再每次打开都跳Music/别的文件夹);没选过才默认Music
+  if(hasDownloadDir(c)){val tree=Uri.parse(downloadDirUri(c))
+   return DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))}
+  return DocumentsContract.buildDocumentUriUsingTree(
+   DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents","primary:Music"),"primary:Music")}
  fun hasDownloadDir(c:Context):Boolean{val v=downloadDirUri(c);if(v.isEmpty())return false
   val u=runCatching{Uri.parse(v)}.getOrNull()?:return false
   return c.contentResolver.persistedUriPermissions.any{it.uri==u&&it.isReadPermission&&it.isWritePermission}}

@@ -148,6 +148,7 @@ class MainActivity:ComponentActivity(){
  var tab by remember{mutableStateOf(Tab.HOME)}
  var overlay by remember{mutableStateOf(Overlay.NONE)}
  var toast by remember{mutableStateOf("")}
+ BackHandler(enabled=overlay!=Overlay.NONE){overlay=Overlay.NONE} // 二级页系统返回回上一页(音源/歌单回我的,搜索/榜单回主页),不退出App
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
  // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
  // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
@@ -330,7 +331,7 @@ object NavFrameCache{
  // 柔和抠透:暗紫雾背景透明、胶囊玻璃半透不挡画面,星尘/光轨/图标原色保留不增亮不过曝(旧版增亮致高光死白/星尘块状);
  // 1600x733高清(宽于真机屏),Alpha平滑量化控体积,80帧共约12.7MB。
  // 比例按原帧330/720,胶囊区占位、弹起图标向上叠内容区(不裁切、不拉伸);五透明点击区超链接五页。
- // 点击先播目标态原帧动画+星光音,700ms后跳转(动画播完才跳转定版),动画中忽略重复点击;播放页不显示底栏(调用方控制)
+ // 点击先播目标态原帧动画+星光音,16帧播满1200ms后跳转(原帧数原时长,最后一帧完整显示),动画中忽略重复点击;播放页不显示底栏(调用方控制)
  var pending by remember{mutableStateOf<Tab?>(null)}
  var burst by remember{mutableIntStateOf(0)}
  var frame by remember{mutableIntStateOf(0)}
@@ -354,7 +355,7 @@ object NavFrameCache{
  LaunchedEffect(shown,burst){frame=0
   while(true){delay(75);frame=(frame+1)%16}} // 动画照旧:16帧75ms无限循环(用户定版不改),性能靠预解码缓存
  fun tap(t:Tab){if(pending==null){NavSound.play(t);pending=t;burst++
-  scope.launch{delay(700);on(t);pending=null}}}
+  scope.launch{delay(1200);on(t);pending=null} // 16帧x75ms播满整轮再跳转,最后一帧不掉}}
  BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal=4.dp).zIndex(2f)){ // zIndex:弹起星尘光轨叠内容区之上不被裁/盖
   val barW=maxWidth;val barH=barW*330f/720f
   val popH=barH*112f/330f // 胶囊上方弹起区,叠内容区显示不占位
@@ -1215,7 +1216,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
       showToast(r.fold({"已授权，Wmusic 文件夹已自动建好，下载都放那里"},
        {it.message?.takeIf{m->m.any{ch->ch in '\u4e00'..'\u9fff'}}?:"无法创建 Wmusic 文件夹，请换一个文件夹重试"}))}}}
    MineRow("下载设置",dlDir){showToast("已定位到 Music 文件夹，点“使用此文件夹”，App 自动建 Wmusic，不用手动新建")
-    dirPicker.launch(Store.downloadDirInitialUri())}}
+    dirPicker.launch(Store.downloadDirInitialUri(ctx))}}
   item{MineRow("皮肤切换","星光（金色国风/简约星河后续）"){showToast("当前星光皮肤")}}
   item{var brainBusy by remember{mutableStateOf(false)}
    var brainInfo by remember{mutableStateOf("")}
@@ -1281,8 +1282,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.242"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.242\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.244"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.244\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1514,7 +1515,7 @@ fun parseLyric(raw:String):List<LyricLine>{
      .clickable{showDlGuide=false}.padding(horizontal=20.dp,vertical=8.dp)){Text("取消",color=Color.LightGray,fontSize=15.sp)}
     Spacer(Modifier.width(10.dp))
     Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
-     .clickable{showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri())}
+     .clickable{showDlGuide=false;dlDirPicker.launch(Store.downloadDirInitialUri(ctx))}
      .padding(horizontal=22.dp,vertical=8.dp)){Text("去选择",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
  var showAdd by remember{mutableStateOf(false)}
  var showFeedbackMenu by remember{mutableStateOf(false)}
