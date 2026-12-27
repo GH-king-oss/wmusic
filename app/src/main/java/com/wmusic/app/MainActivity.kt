@@ -1738,10 +1738,10 @@ fun parseLyric(raw:String):List<LyricLine>{
     showToast(if(target)"已收藏" else "已取消收藏")}}})
   Box(Modifier.offset(x=W*0.760f,y=H*0.905f).size(W*0.115f,H*0.075f).clickable{showQueue=true})
  }
+ val queueScope=rememberCoroutineScope()
  if(showQueue){
   androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false}){
    Column(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clip(RoundedCornerShape(28.dp))
- val queueScope=rememberCoroutineScope()
     .background(Color(0xFF12082E)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
      Column(Modifier.weight(1f)){
