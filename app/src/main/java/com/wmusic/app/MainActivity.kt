@@ -755,13 +755,12 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     // 点击区按定稿图1260x802实测:排行榜925,72-1225,188 搜索35,262-1225,352 模式卡y490-790
     Box(Modifier.offset(x=W*0.734f,y=H*0.090f).size(W*0.238f,H*0.145f).clickable{openChart()})
     Box(Modifier.offset(x=W*0.028f,y=H*0.327f).size(W*0.944f,H*0.112f).clickable{openSearch()})
-    // 三模式整套图(0.3.273):原图三卡已撤下(home_top只留背景),三卡等宽等高占原位置整卡换图;
-    // 高亮图自带「当前」+勾选盘同位置烘入,不再代码叠加
+    // 三模式抠图新图(0.3.274):直接上新不覆盖原图,home_top只留星空背景不动;图2没选中/图3选中发光,透明圆角抠图同尺寸同位置;
+    // 熟悉/新鲜无「当前」标签,选中发光即可,不代码叠加徽标;不clip圆角免切发光边
     listOf(Triple("默认",0.0278f,R.drawable.mode_default_sel to R.drawable.mode_default_unsel),
      Triple("熟悉",0.3476f,R.drawable.mode_familiar_sel to R.drawable.mode_familiar_unsel),
      Triple("新鲜",0.6675f,R.drawable.mode_fresh_sel to R.drawable.mode_fresh_unsel)).forEach{(m,fx,imgs)->
      Box(Modifier.offset(x=W*fx,y=H*0.6085f).size(W*0.3056f,H*0.3903f)
-      .clip(RoundedCornerShape(11.dp))
       .clickable{playMode(m)}){
       Image(painterResource(if(mode==m)imgs.first else imgs.second),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
      }}}}
