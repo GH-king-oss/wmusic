@@ -251,8 +251,9 @@ object RadioEngine{
  val ctx=LocalContext.current
  var tab by remember{mutableStateOf(Tab.HOME)}
  var overlay by remember{mutableStateOf(Overlay.NONE)}
+ var mineReturn by remember{mutableStateOf(false)}
  var toast by remember{mutableStateOf("")}
- BackHandler(enabled=overlay!=Overlay.NONE){overlay=Overlay.NONE} // 二级页系统返回回上一页(音源/歌单回我的,搜索/榜单回主页),不退出App
+ BackHandler(enabled=overlay!=Overlay.NONE||mineReturn){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.MINE;mineReturn=false}} // 二级页系统返回回上一页(音源/歌单回我的,搜索/榜单回主页),不退出App
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
  // 整页铺满到物理底边,底部导航浮在页面之上:原导航样子不变、素材背景透明,
  // 页面背景/卡片透过玻璃胶囊显示,星尘光轨特效叠在导航与背景图最上层,不再有一块黑底托着导航
@@ -268,7 +269,7 @@ object RadioEngine{
     tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){tab=Tab.PLAY}
     tab==Tab.FAV->LibraryPage(false,::showToast){tab=Tab.PLAY}
     tab==Tab.PLAY->PlayPage(::showToast){tab=Tab.HOME}
-    tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},openFav={tab=Tab.FAV},openDownload={tab=Tab.DOWNLOAD},showToast=::showToast)
+    tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},openFav={mineReturn=true;tab=Tab.FAV},openDownload={mineReturn=true;tab=Tab.DOWNLOAD},showToast=::showToast)
    }
   }
   if(Player.error.isNotEmpty()&&tab!=Tab.PLAY)Text(Player.error,color=Color(0xFFFF7A7A),fontSize=14.sp,
@@ -276,7 +277,7 @@ object RadioEngine{
   val scope=rememberCoroutineScope()
   // 播放页面不显示底部导航,其他页保留
   if(!(overlay==Overlay.NONE&&tab==Tab.PLAY))
-  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;tab=t
+  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;mineReturn=false;tab=t
    // 主页直接点播放=随机播放（没选分类、没在播时取热歌池随机）
    if(t==Tab.PLAY&&Player.current==null){
     val (saved,savedIdx,savedType)=Player.savedQueue(ctx)
@@ -428,6 +429,7 @@ object NavFrameCache{
    Bitmap.createScaledBitmap(full,targetW,full.height*targetW/full.width,true).also{if(it!==full)full.recycle()}
   else full
   val ib=bmp.asImageBitmap();map[res]=ib;return ib}}
+}
 
 @Composable fun StarBar(cur:Tab?,on:(Tab)->Unit){
  // 底部导航与定稿视频一模一样:不手绘,直接嵌入视频原帧(720x330裁切后2倍高清1440x660,边缘羽化融入底色)。
@@ -487,7 +489,6 @@ object NavFrameCache{
    Row(Modifier.fillMaxSize()){
     Tab.values().forEach{t->
      Box(Modifier.weight(1f).fillMaxHeight().clickable{tap(t)})}}}}
-}
 }
 
 @Composable fun Title(t:String,s:String=""){Column(Modifier.padding(20.dp,14.dp)){
@@ -1303,8 +1304,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    LaunchedEffect(Unit){delay(1300);val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.248"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.248\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.249"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.249\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
