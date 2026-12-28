@@ -23,8 +23,8 @@ bright = mx > 150                    # 彩色图标/排名牌
 ink(15, 175, 270, 345, mx > 45)
 # 搜索+SEARCH白字
 ink(270, 175, 575, 345, mn > 32)
-# 搜索胶囊:只擦胶囊本体精确范围(绘制胶囊覆盖),周围原图保留
-mask[388:512, 48:1104] = True
+# 搜索胶囊:整块擦含上下辉光边缘(绘制胶囊位置与原图有偏移,残边会露出成多一条搜索栏)
+mask[368:528, 36:1116] = True
 # 火焰+热门搜索
 ink(35, 585, 120, 675, mx > 55)
 ink(120, 585, 350, 675, mn > 32)
@@ -44,9 +44,8 @@ ink(70, 730, 1100, 1260, (mx > 170) & (mn > 40))   # 火焰/热字
 # 时钟+搜索历史+垃圾桶
 ink(45, 1355, 365, 1435, mn > 30)
 ink(1035, 1355, 1105, 1435, mn > 30)
-# 历史胶囊本体
-ink(40, 1448, 598, 1582, mn > 32)
-ink(40, 1448, 598, 1582, mx > 130)
+# 历史胶囊整块擦(含填充,绘制位置偏移会露出残影)
+mask[1440:1590, 36:604] = True
 # 面板分隔线整行擦(绘制面板自带Divider,背景残线会双线)
 for yy in (839, 943, 1043, 1147):
     mask[yy-3:yy+4, 80:1072] = True
@@ -67,6 +66,31 @@ for i in range(400):
     avg = (np.roll(fill, 1, 0) + np.roll(fill, -1, 0) + np.roll(fill, 1, 1) + np.roll(fill, -1, 1)) / 4
     fill[mask] = avg[mask]
 img = Image.fromarray(np.clip(fill, 0, 255).astype(np.uint8))
+
+# 大块擦除区(搜索胶囊/历史胶囊)用下方星云条翻转克隆填纹理,避免平色矩形雾带
+def clone_fill(img, x0, y0, x1, y1, src_y, src_x=None, flip=True, corr=1.0):
+    h = y1 - y0
+    sx = x0 if src_x is None else src_x
+    strip = img.crop((sx, src_y, sx + (x1 - x0), src_y + h))  # 用已擦字图,防克隆出文字
+    if flip:
+        strip = strip.transpose(Image.FLIP_TOP_BOTTOM)
+    # 边缘羽化 alpha
+    ax = np.minimum(np.arange(x1 - x0), np.arange(x1 - x0)[::-1]) / 56
+    ay = np.minimum(np.arange(h), np.arange(h)[::-1]) / 56
+    alpha = np.clip(np.minimum(ay[:, None], ax[None, :]), 0, 1)
+    base = np.asarray(img).astype(np.float32)
+    region = base[y0:y1, x0:x1]
+    tex = np.asarray(strip).astype(np.float32)
+    # 低频校正:克隆纹理 + (扩散底色-纹理)的模糊差,色调贴合周围只留纹理
+    diff = Image.fromarray(np.clip(region - tex + 128, 0, 255).astype(np.uint8)) \
+        .filter(ImageFilter.GaussianBlur(36))
+    tex = tex + (np.asarray(diff).astype(np.float32) - 128) * corr
+    base[y0:y1, x0:x1] = region * (1 - alpha[..., None]) + tex * alpha[..., None]
+    return Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+
+# 克隆区比擦除区外扩,羽化落在外扩带内,擦除矩形硬边被完全覆盖
+img = clone_fill(img, 0, 332, 1152, 564, 760, flip=False)  # 搜索胶囊区:克隆面板内星云
+img = clone_fill(img, 0, 1404, 640, 1626, 1404, src_x=512, flip=False, corr=0.3)  # 历史区:克隆右侧星空
 
 canvas = Image.new('RGB', (1152, 2560), (5, 2, 24))
 canvas.paste(img, (0, 0))

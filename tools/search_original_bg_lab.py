@@ -28,7 +28,7 @@ for name, exp in [('search_magnifier', (55, 57)), ('search_mic', (48, 63))]:
     ck(name + '四角透明无黑底', all(al.getpixel(p) == 0 for p in [(0, 0), (im.width-1, 0), (0, im.height-1), (im.width-1, im.height-1)]))
 ck('放大镜显示原图尺寸', 'search_magnifier,Modifier.size(width=px(55),height=px(57))' in src)
 ck('语音显示原图尺寸精致', 'search_mic,Modifier.size(width=px(48),height=px(63))' in src)
-ck('版本0.3.286', '0.3.286' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
+ck('版本0.3.287', '0.3.287' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
 ck('括号平衡', src.count('{') == src.count('}'))
 ck('收藏未入包', 'fav_hero' not in src)
 ck('键盘隐藏导航保留', 'ime' in src.lower() or 'Ime' in src)

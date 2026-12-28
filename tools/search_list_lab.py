@@ -47,7 +47,7 @@ def checks():
  ck('keyboard nav hide','searchKeyboardOpen=overlay==Overlay.SEARCH&&imeBottom>0' in kt)
  ck('fav redesign not in','fav_hero' not in kt and 'fav_heart' not in kt)
  ck('brace balance',kt.count('{')==kt.count('}'))
- ck('version 286','"0.3.286"' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
+ ck('version 287','"0.3.287"' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
  return c
 for r in range(1,4):
  c=checks(); bad=[n for n,ok in c if not ok]
