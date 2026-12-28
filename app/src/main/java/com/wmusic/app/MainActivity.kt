@@ -1000,7 +1000,8 @@ object SearchState{
  Box{AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.Crop)
  // 按原图1152宽等比适配:所有尺寸=原图像素*屏宽/1152,不拉伸不变形
  BoxWithConstraints(Modifier.fillMaxSize()){val u=maxWidth.value/1152f
-  fun px(v:Int)=(v*u).dp;fun fs(v:Int)=(v*u).sp
+  fun px(v:Int)=(v*u).dp
+  fun fs(v:Int)=(v*u).sp
  Column(Modifier.fillMaxSize().verticalScroll(scrollState)){
   Spacer(Modifier.height(px(150)))
   Row(Modifier.padding(start=px(35),end=px(45)),verticalAlignment=Alignment.CenterVertically){
