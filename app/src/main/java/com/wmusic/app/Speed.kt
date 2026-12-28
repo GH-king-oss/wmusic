@@ -155,7 +155,7 @@ object PlatformRegistry{
     old.chartSongs+p.chartSongs,old.fromFiles+p.fromFiles)}}
   return merged.values.toList()}
  /** 排行榜显示的平台：有子目录的才进排行榜（默认四平台+电台+JS声明带榜单的新平台）。 */
- fun chartPlatforms(c:Context):List<PlatformInfo>=all(c).filter{it.charts.isNotEmpty()}
+ fun chartPlatforms(c:Context):List<PlatformInfo> = all(c).filter{it.charts.isNotEmpty()}
  fun label(code:String):String{
   byFile.values.forEach{map->map[code]?.let{return it.name}}
   return knownNames[code]?:code}
