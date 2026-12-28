@@ -148,16 +148,16 @@ class MainActivity:ComponentActivity(){
   val x=((i*173)%1000)/1000f*size.width;val y=((i*311)%1000)/1000f*size.height
   drawCircle(if(i%3==0)Pink else if(i%3==1)Cyan else Color.White,1f+(i%3),Offset(x,y),alpha=0.25f+(i%5)*0.12f)}}}
 
-@Composable fun SearchGlyph(){Canvas(Modifier.size(21.dp)){
+@Composable fun SearchGlyph(sz:androidx.compose.ui.unit.Dp=21.dp){Canvas(Modifier.size(sz)){
  val w=size.width;val h=size.height;val sw=w*0.09f
  drawCircle(Color.White,w*0.33f,Offset(w*0.42f,h*0.42f),
   style=androidx.compose.ui.graphics.drawscope.Stroke(sw))
  drawLine(Color.White,Offset(w*0.66f,h*0.66f),Offset(w*0.90f,h*0.90f),sw*1.15f,StrokeCap.Round)}}
-@Composable fun MicGlyph(){Canvas(Modifier.size(21.dp)){
- val w=size.width;val h=size.height;val sw=w*0.09f
+@Composable fun MicGlyph(sz:androidx.compose.ui.unit.Dp=21.dp){Canvas(Modifier.size(sz)){
+ val w=size.width;val h=size.height;val sw=w*0.07f
  val stroke=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round)
  // 定稿麦克风：白色描边胶囊 + U 形托架 + 竖杆底座
- drawRoundRect(Color.White,Offset(w*0.36f,h*0.06f),androidx.compose.ui.geometry.Size(w*0.28f,h*0.50f),
+ drawRoundRect(Color.White,Offset(w*0.38f,h*0.06f),androidx.compose.ui.geometry.Size(w*0.24f,h*0.50f),
   androidx.compose.ui.geometry.CornerRadius(w*0.14f,w*0.14f),style=stroke)
  drawArc(Color.White,15f,150f,false,Offset(w*0.20f,h*0.28f),
   androidx.compose.ui.geometry.Size(w*0.60f,h*0.52f),style=stroke)
@@ -270,6 +270,7 @@ object RadioEngine{
  var tab by remember{mutableStateOf(Tab.HOME)}
  var overlay by remember{mutableStateOf(Overlay.NONE)}
  var mineReturn by remember{mutableStateOf(false)}
+ var playReturn by remember{mutableStateOf("home")} // 播放页从哪进回哪:搜索进回搜索历史置顶页,收藏/下载/榜单/歌单同理
  var toast by remember{mutableStateOf("")}
  // 五页预加载(0.3.254):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
@@ -287,14 +288,21 @@ object RadioEngine{
   StarfieldBg()
   Box(Modifier.fillMaxSize().then(if(overlay==Overlay.NONE&&tab==Tab.HOME)Modifier else Modifier.statusBarsPadding())){
    when{
-    overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
-    overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
-    overlay==Overlay.PLAYLISTS->PlaylistsPage(showToast=::showToast,goPlay={overlay=Overlay.NONE;tab=Tab.PLAY})
+    overlay==Overlay.SEARCH->SearchPage(onBack={overlay=Overlay.NONE},showToast=::showToast,goPlay={playReturn="search";overlay=Overlay.NONE;tab=Tab.PLAY})
+    overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={playReturn="chart";overlay=Overlay.NONE;tab=Tab.PLAY})
+    overlay==Overlay.PLAYLISTS->PlaylistsPage(showToast=::showToast,goPlay={playReturn="playlists";overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.SOURCES->SourcesPage(showToast=::showToast)
-    tab==Tab.HOME->HomePage(openSearch={overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={tab=Tab.PLAY})
-    tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){tab=Tab.PLAY}
-    tab==Tab.FAV->LibraryPage(false,::showToast){tab=Tab.PLAY}
-    tab==Tab.PLAY->PlayPage(::showToast){tab=Tab.HOME}
+    tab==Tab.HOME->HomePage(openSearch={overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={playReturn="home";tab=Tab.PLAY})
+    tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){playReturn="download";tab=Tab.PLAY}
+    tab==Tab.FAV->LibraryPage(false,::showToast){playReturn="fav";tab=Tab.PLAY}
+    tab==Tab.PLAY->PlayPage(::showToast){when(playReturn){
+     "search"->{tab=Tab.HOME;overlay=Overlay.SEARCH}
+     "chart"->{tab=Tab.HOME;overlay=Overlay.CHART}
+     "playlists"->{tab=Tab.MINE;overlay=Overlay.PLAYLISTS}
+     "download"->tab=Tab.DOWNLOAD
+     "fav"->tab=Tab.FAV
+     "mine"->tab=Tab.MINE
+     else->tab=Tab.HOME}}
     tab==Tab.MINE->MinePage(openPlaylists={overlay=Overlay.PLAYLISTS},openSources={overlay=Overlay.SOURCES},openFav={mineReturn=true;tab=Tab.FAV},openDownload={mineReturn=true;tab=Tab.DOWNLOAD},showToast=::showToast)
    }
   }
@@ -306,7 +314,9 @@ object RadioEngine{
   val searchKeyboardOpen=overlay==Overlay.SEARCH&&imeBottom>0
   // 播放页面不显示底部导航,其他页保留;搜索键盘打开时也不显示,关键盘自动恢复
   if(!(overlay==Overlay.NONE&&tab==Tab.PLAY)&&!searchKeyboardOpen)
-  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->overlay=Overlay.NONE;mineReturn=false;tab=t
+  Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()){StarBar(if(overlay==Overlay.SEARCH)null else tab){t->
+   if(t==Tab.PLAY)playReturn=when(overlay){Overlay.SEARCH->"search";Overlay.CHART->"chart";Overlay.PLAYLISTS->"playlists";else->when(tab){Tab.DOWNLOAD->"download";Tab.FAV->"fav";Tab.MINE->"mine";else->"home"}}
+   overlay=Overlay.NONE;mineReturn=false;tab=t
    // 点中央播放进播放页自动播放:有当前歌暂停中直接续播(以前自动播,旧版只切页不播)
    if(t==Tab.PLAY&&Player.current!=null&&!Player.playing&&!Player.loading)Player.toggle()
    // 主页直接点播放=随机播放（没选分类、没在播时取热歌池随机）
@@ -948,107 +958,139 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  }
 }
 
+// 搜索页状态跨播放页保留:从搜索进播放,系统返回回搜索历史置顶位置,结果/滚动不丢
+object SearchState{var query="";var results:List<Song>=emptyList();var searched=false;var scroll=0;var historyY=0}
 @Composable fun SearchPage(onBack:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
- var query by remember{mutableStateOf("")}
- var results by remember{mutableStateOf<List<Song>>(emptyList())}
- var searched by remember{mutableStateOf(false)}
+ var query by remember{mutableStateOf(SearchState.query)}
+ var results by remember{mutableStateOf(SearchState.results)}
+ var searched by remember{mutableStateOf(SearchState.searched)}
+ val scrollState=rememberScrollState(SearchState.scroll)
+ var historyY by remember{mutableIntStateOf(SearchState.historyY)}
+ LaunchedEffect(scrollState){snapshotFlow{scrollState.value}.collect{SearchState.scroll=it}}
  var loading by remember{mutableStateOf(false)}
  var hot by remember{mutableStateOf<List<Song>>(emptyList())}
  var history by remember{mutableStateOf<List<String>>(Store.history(ctx))}
  val focus=remember{FocusRequester()};val keyboard=LocalSoftwareKeyboardController.current
- LaunchedEffect(Unit){launch{repeat(6){delay(if(it==0)120 else 250);runCatching{focus.requestFocus()};keyboard?.show()}}
+ LaunchedEffect(Unit){if(!searched)launch{repeat(6){delay(if(it==0)120 else 250);runCatching{focus.requestFocus()};keyboard?.show()}}
   hot=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3778678").take(10)}.getOrDefault(emptyList())}}
  var searchGen by remember{mutableIntStateOf(0)}
  fun doSearch(q:String){if(q.isBlank())return;query=q;loading=true;searched=true;results=emptyList()
-  Store.addHistory(ctx,q);history=Store.history(ctx)
+  SearchState.query=q;SearchState.searched=true;SearchState.results=emptyList()
+  Store.addHistory(ctx,q);history=Store.history(ctx);keyboard?.hide()
+  // 输入搜索/点历史/点热门后页面弹到搜索历史置顶位置,结果紧跟历史下方
+  scope.launch{delay(80);if(historyY>0)runCatching{scrollState.animateScrollTo((historyY-24).coerceAtLeast(0))}}
   searchGen+=1;val gen=searchGen;var prefetched=false
   // 流式搜索:首家平台回来立即上屏+预解析前6首(点歌命中缓存秒播),其余平台回来再合并补齐;
   // 旧版等齐四平台最坏10秒才显示、点歌才从零解析一直加载中
   scope.launch{
    withContext(Dispatchers.IO){runCatching{MusicApi.searchStreaming(q){part->
-    scope.launch(Dispatchers.Main){if(gen==searchGen){results=part;loading=false
+    scope.launch(Dispatchers.Main){if(gen==searchGen){results=part;SearchState.results=part;loading=false
      if(!prefetched){prefetched=true;Player.prefetchSearchResults(ctx,part)}}}}}}
    if(gen==searchGen){loading=false;if(results.isEmpty())showToast("没搜到，换个关键词")}}}
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   val t=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
   if(!t.isNullOrBlank())doSearch(t)}
- Box{AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.FillBounds)
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-  // 定稿:星光音符+搜索 SEARCH 标题
-  Row(Modifier.padding(start=18.dp,end=20.dp,top=22.dp),verticalAlignment=Alignment.CenterVertically){
-   AsyncResImage(R.drawable.search_note,Modifier.size(width=76.dp,height=57.dp),ContentScale.Fit)
-   Spacer(Modifier.width(6.dp))
-   Text("搜索",color=Color.White,fontSize=36.sp,fontWeight=FontWeight.Bold)
-   Spacer(Modifier.width(8.dp))
-   Text("S E A R C H",color=Color(0xFFB9A8FF),fontSize=11.sp,modifier=Modifier.padding(top=14.dp))}
-  Spacer(Modifier.height(16.dp))
-  // 定稿搜索框:深紫玻璃胶囊+青粉渐变描边,单行
-  Row(Modifier.padding(horizontal=16.dp).fillMaxWidth()
-    .background(Brush.linearGradient(listOf(Color(0xE61E0B5E),Color(0xE63A0B6E))),RoundedCornerShape(32.dp))
-    .border(1.5.dp,Brush.linearGradient(listOf(Cyan,Color(0xFF8A4DFF),Pink)),RoundedCornerShape(32.dp))
-    .padding(start=16.dp,end=6.dp,top=4.dp,bottom=4.dp),
+ Box{AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.Crop)
+ // 按原图1152宽等比适配:所有尺寸=原图像素*屏宽/1152,不拉伸不变形
+ BoxWithConstraints(Modifier.fillMaxSize()){val u=maxWidth.value/1152f
+  fun px(v:Int)=(v*u).dp;fun fs(v:Int)=(v*u).sp
+ Column(Modifier.fillMaxSize().verticalScroll(scrollState)){
+  Spacer(Modifier.height(px(150)))
+  Row(Modifier.padding(start=px(35),end=px(45)),verticalAlignment=Alignment.CenterVertically){
+   AsyncResImage(R.drawable.search_note,Modifier.size(width=px(260),height=px(190)),ContentScale.Fit)
+   Spacer(Modifier.width(px(8)))
+   Text("搜索",color=Color.White,fontSize=fs(98),fontWeight=FontWeight.Bold)
+   Spacer(Modifier.width(px(22)))
+   Text("S E A R C H",color=Color(0xFFB9A8FF),fontSize=fs(30),modifier=Modifier.padding(top=px(42)))}
+  Spacer(Modifier.height(px(34)))
+  Row(Modifier.padding(horizontal=px(45)).fillMaxWidth().height(px(125))
+    .background(Brush.linearGradient(listOf(Color(0xD91E0B5E),Color(0xD93A0B6E))),RoundedCornerShape(px(62)))
+    .border(px(3),Brush.linearGradient(listOf(Cyan,Color(0xFF8A4DFF),Pink)),RoundedCornerShape(px(62)))
+    .padding(start=px(42),end=px(14)),
     verticalAlignment=Alignment.CenterVertically){
-    SearchGlyph()
-    TextField(value=query,onValueChange={query=it},modifier=Modifier.weight(1f).focusRequester(focus),
-     placeholder={Text("搜索歌曲、歌手、专辑",color=Color(0xFFC9A8FF),maxLines=1,overflow=TextOverflow.Ellipsis)},singleLine=true,
-     colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,
-      focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
+    AsyncResImage(R.drawable.search_magnifier,Modifier.size(width=px(64),height=px(66)),ContentScale.Fit)
+    Spacer(Modifier.width(px(30)))
+    Box(Modifier.weight(1f)){
+     if(query.isEmpty())Text("搜索歌曲、歌手、专辑",color=Color(0xFFC9A8FF),fontSize=fs(50),maxLines=1)
+     BasicTextField(value=query,onValueChange={query=it;SearchState.query=it},singleLine=true,
+      modifier=Modifier.fillMaxWidth().focusRequester(focus),
+      textStyle=TextStyle(color=Color.White,fontSize=fs(50)),
+      cursorBrush=Brush.linearGradient(listOf(Cyan,Pink)))}
+    Box(Modifier.width(px(2)).height(px(64)).background(Color.White.copy(.25f)))
     Box(Modifier.clip(CircleShape).clickable{
      runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}}
-     .padding(8.dp)){MicGlyph()}
-    Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF8A4DFF),Pink)),RoundedCornerShape(26.dp))
-     .clickable{doSearch(query)}.padding(horizontal=22.dp,vertical=11.dp)){
-     Text("搜索",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}
-  Spacer(Modifier.height(26.dp))
-  Row(Modifier.padding(start=18.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
-    AsyncResImage(R.drawable.search_flame,Modifier.size(width=24.dp,height=26.dp),ContentScale.Fit)
-    Spacer(Modifier.width(6.dp))
-    Text("热门搜索",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-    Text("换一批 ⟳",color=Color(0xFFD8B8FF),fontSize=16.sp,modifier=Modifier.clickable{hot=hot.shuffled()})}
-  Spacer(Modifier.height(12.dp))
-  // 定稿热门面板:深紫玻璃+渐变描边,两列,前三排名牌
-  Column(Modifier.padding(horizontal=16.dp).fillMaxWidth()
-    .background(Brush.linearGradient(listOf(Color(0xB31A0B4E),Color(0xB32A0B5E))),RoundedCornerShape(20.dp))
-    .border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.7f),Color(0xFF8A4DFF),Pink.copy(.8f))),RoundedCornerShape(20.dp))
-    .padding(horizontal=14.dp,vertical=8.dp)){
+     .padding(horizontal=px(34),vertical=px(24))){AsyncResImage(R.drawable.search_mic,Modifier.size(width=px(52),height=px(65)),ContentScale.Fit)}
+    Box(Modifier.width(px(248)).height(px(91))
+     .background(Brush.linearGradient(listOf(Color(0xFF731DFC),Color(0xFFC40EDC),Color(0xFFF737DA))),RoundedCornerShape(px(46)))
+     .border(px(2),Color(0xFFFFB8F2).copy(.85f),RoundedCornerShape(px(46)))
+     .clickable{doSearch(query)},contentAlignment=Alignment.Center){
+     Text("搜索",color=Color.White,fontSize=fs(52),fontWeight=FontWeight.Bold)}}
+  Spacer(Modifier.height(px(78)))
+  Row(Modifier.padding(start=px(38),end=px(45)),verticalAlignment=Alignment.CenterVertically){
+    AsyncResImage(R.drawable.search_flame,Modifier.size(width=px(82),height=px(88)),ContentScale.Fit)
+    Spacer(Modifier.width(px(14)))
+    Text("热门搜索",color=Color.White,fontSize=fs(66),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Text("换一批 ⟳",color=Color(0xFFD8B8FF),fontSize=fs(46),modifier=Modifier.clickable{hot=hot.shuffled()})}
+  Spacer(Modifier.height(px(34)))
+  // 热门面板半透明玻璃,透出背景星云(原图面板内有星云流光,不是平底)
+  Column(Modifier.padding(horizontal=px(38)).fillMaxWidth()
+    .background(Brush.linearGradient(listOf(Color(0x592A0B6E),Color(0x401A0B4E),Color(0x593A0B5E))),RoundedCornerShape(px(36)))
+    .border(px(2),Brush.linearGradient(listOf(Cyan.copy(.8f),Color(0xFF8A4DFF),Pink.copy(.9f))),RoundedCornerShape(px(36)))
+    .padding(horizontal=px(42),vertical=px(18))){
   (0 until 5).forEach{ri->
-   Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){
+   Row(horizontalArrangement=Arrangement.spacedBy(px(40))){
    listOf(ri,ri+5).forEach{idx->val s=hot.getOrNull(idx)
     if(s==null){Spacer(Modifier.weight(1f));return@forEach}
-    Row(Modifier.weight(1f).clickable{doSearch(s.name)}.padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
-     if(idx<3)Box(Modifier.size(26.dp).background(Brush.linearGradient(
+    Row(Modifier.weight(1f).height(px(106)).clickable{doSearch(s.name)},verticalAlignment=Alignment.CenterVertically){
+     if(idx<3)Box(Modifier.size(px(58)).background(Brush.linearGradient(
        if(idx==0)listOf(Color(0xFFFF3B7A),Color(0xFFFF5CA8)) else if(idx==1)listOf(Color(0xFFFF8A2A),Color(0xFFFFB03A)) else listOf(Color(0xFF8A4DFF),Color(0xFFB45CFF))),
-       RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center){
-       Text("${idx+1}",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
-     else Text("${idx+1}",color=Color(0xFFB45CFF),fontWeight=FontWeight.Bold,fontSize=17.sp,modifier=Modifier.width(26.dp),textAlign=TextAlign.Center)
-     Spacer(Modifier.width(10.dp))
-     Text(s.name,color=Color.White,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-     if(idx==0)AsyncResImage(R.drawable.search_flame,Modifier.size(width=16.dp,height=17.dp),ContentScale.Fit)
-     if(idx==1)Text("▲热",color=Color(0xFFFF9A2A),fontSize=13.sp,fontWeight=FontWeight.Bold)}}
+       RoundedCornerShape(px(14))),contentAlignment=Alignment.Center){
+       Text("${idx+1}",color=Color.White,fontWeight=FontWeight.Bold,fontSize=fs(40))}
+     else Text("${idx+1}",color=Color(0xFFB45CFF),fontWeight=FontWeight.Bold,fontSize=fs(46),modifier=Modifier.width(px(58)),textAlign=TextAlign.Center)
+     Spacer(Modifier.width(px(30)))
+     Text(s.name,color=Color.White,fontSize=fs(48),maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+     if(idx==0)AsyncResImage(R.drawable.search_flame,Modifier.size(width=px(44),height=px(46)),ContentScale.Fit)
+     if(idx==1)Text("▲热",color=Color(0xFFFF9A2A),fontSize=fs(38),fontWeight=FontWeight.Bold)}}
    }
-   if(ri<4)Divider(color=Color.White.copy(.10f))}}
-  Spacer(Modifier.height(26.dp))
-  Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("◷ 搜索历史",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-    Text("🗑",fontSize=18.sp,modifier=Modifier.clickable{Store.clearHistory(ctx);history=emptyList()})}
-   Spacer(Modifier.height(12.dp))
+   if(ri<4)Divider(color=Color.White.copy(.12f))}}
+  Spacer(Modifier.height(px(72)))
+  Row(Modifier.padding(start=px(48),end=px(52)).onGloballyPositioned{historyY=it.positionInParent().y.toInt();SearchState.historyY=historyY},verticalAlignment=Alignment.CenterVertically){
+    Canvas(Modifier.size(px(54)).offset(y=px(5))){val w=size.width;val h=size.height
+     drawCircle(Color.White,w*0.44f,Offset(w/2,h/2),style=androidx.compose.ui.graphics.drawscope.Stroke(w*0.07f))
+     drawLine(Color.White,Offset(w/2,h/2),Offset(w/2,h*0.28f),w*0.07f,StrokeCap.Round)
+     drawLine(Color.White,Offset(w/2,h/2),Offset(w*0.68f,h*0.60f),w*0.07f,StrokeCap.Round)}
+    Spacer(Modifier.width(px(24)))
+    Text("搜索历史",color=Color.White,fontSize=fs(60),lineHeight=fs(66),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Canvas(Modifier.size(px(52)).offset(y=px(5)).clickable{Store.clearHistory(ctx);history=emptyList()}){
+     val w=size.width;val h=size.height;val sw=w*0.07f
+     val st=androidx.compose.ui.graphics.drawscope.Stroke(sw,cap=StrokeCap.Round)
+     drawLine(Color.White,Offset(w*0.14f,h*0.24f),Offset(w*0.86f,h*0.24f),sw,StrokeCap.Round)
+     drawLine(Color.White,Offset(w*0.38f,h*0.24f),Offset(w*0.38f,h*0.12f),sw,StrokeCap.Round)
+     drawLine(Color.White,Offset(w*0.62f,h*0.24f),Offset(w*0.62f,h*0.12f),sw,StrokeCap.Round)
+     drawLine(Color.White,Offset(w*0.38f,h*0.12f),Offset(w*0.62f,h*0.12f),sw,StrokeCap.Round)
+     val body=Path().apply{moveTo(w*0.22f,h*0.24f);lineTo(w*0.30f,h*0.90f);lineTo(w*0.70f,h*0.90f);lineTo(w*0.78f,h*0.24f)}
+     drawPath(body,Color.White,style=st)
+     drawLine(Color.White,Offset(w*0.42f,h*0.40f),Offset(w*0.44f,h*0.74f),sw,StrokeCap.Round)
+     drawLine(Color.White,Offset(w*0.58f,h*0.40f),Offset(w*0.56f,h*0.74f),sw,StrokeCap.Round)}}
+   Spacer(Modifier.height(px(40)))
    FlowRowChips(history){doSearch(it)}
-   Spacer(Modifier.height(18.dp))
+   Spacer(Modifier.height(px(40)))
   if(searched){
-   Row(Modifier.padding(horizontal=20.dp,vertical=8.dp)){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=14.sp)}
-   results.forEachIndexed{i,s->SongRow(s){Player.playListSimple(ctx,results,i);goPlay()}}
+   Row(Modifier.padding(horizontal=px(52),vertical=px(20))){Text(if(loading)"搜索中…" else "歌曲结果 ♪",color=Color.White,fontSize=fs(54),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));if(!loading)Text("共 ${results.size} 首",color=Color(0xFFB9A8FF),fontSize=fs(38))}
+   results.forEachIndexed{i,s->SongRow(s){SearchState.scroll=(historyY-24).coerceAtLeast(0);Player.playListSimple(ctx,results,i);goPlay()}}
   }
-  Spacer(Modifier.height(152.dp)) // 末项可滚出浮动导航上方
- }}
-}
+  Spacer(Modifier.height(px(440)))
+ }}}}
+
 @Composable fun FlowRowChips(items:List<String>,onClick:(String)->Unit){
- Column(Modifier.padding(horizontal=16.dp)){
-  items.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(vertical=4.dp)){
-   row.forEach{h->Box(Modifier.background(Brush.linearGradient(listOf(Color(0xCC2A0B6E),Color(0xCC1A0B4E))),RoundedCornerShape(22.dp)).border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.6f),Pink.copy(.7f))),RoundedCornerShape(22.dp)).clickable{onClick(h)}.padding(horizontal=18.dp,vertical=9.dp)){
-    Text(h,color=Color.White,fontSize=15.sp)}}}}}}
+ BoxWithConstraints(Modifier.fillMaxWidth()){val u=maxWidth.value/1152f;fun px(v:Int)=(v*u).dp
+ Column(Modifier.padding(horizontal=px(52))){
+  items.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(px(28)),modifier=Modifier.padding(vertical=px(10))){
+   row.forEach{h->Box(Modifier.height(px(92)).background(Brush.linearGradient(listOf(Color(0xCC2A0B6E),Color(0xCC1A0B4E))),RoundedCornerShape(px(46))).border(px(2),Brush.linearGradient(listOf(Cyan.copy(.6f),Pink.copy(.7f))),RoundedCornerShape(px(46))).clickable{onClick(h)}.padding(horizontal=px(48)),contentAlignment=Alignment.Center){
+    Text(h,color=Color.White,fontSize=(46*u).sp,maxLines=1)}}}}}}}
 
 @Composable fun LibraryPage(isDownload:Boolean,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
