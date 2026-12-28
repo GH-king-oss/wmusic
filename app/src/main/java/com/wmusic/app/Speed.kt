@@ -126,40 +126,68 @@ object DiskCache{
    val f=java.io.File(c.filesDir,it);if(f.exists())f.length() else 0L}}
 }
 
-/** 解析记账：源文件 × 平台记成功率 EWMA + 成功耗时 EWMA，排序分=预期出声时间。
- * 旧版只有耗时 EWMA（失败记30秒），慢但稳的源会被误杀、快但常挂的源排前面拖尾。
+/** 解析记账：源文件 × 平台记成功率 EWMA + 真实解析耗时 EWMA，排序分=预期出声时间。
+ * 排序只按真实解析延迟+成功率，不用网站 ping 延迟（ping 快≠解析出歌快）。
+ * 0.3.293：失败也记真实耗时（旧版慢失败不记 lat，快但已过期的源靠旧快成绩
+ * 永远排头，每首先堵它）；过期/账号失效类失败重记账+冷却（冷却期内排序垫底，
+ * 只在无其它线路时才轮到它），连续过期冷却翻倍 2/4/8/15 分钟封顶；
+ * 平台级成绩记在 file="*plat"（跨平台兜底排序与首选平台是否已死都看它）。
  * 成绩存 prefs 跨重启；内存为准、落盘节流，避免每次解析都写 prefs。 */
 object ResolveLedger{
- private data class Stat(var lat:Double=1200.0,var succ:Double=0.85,var n:Int=0)
+ // kind: 0普通失败 1慢/超时/链接失效 2过期/账号失效/无权限
+ private data class Stat(var lat:Double=1200.0,var succ:Double=0.85,var n:Int=0,
+  var deadUntil:Long=0L,var streak:Int=0)
  private val stats=java.util.concurrent.ConcurrentHashMap<String,Stat>()
  @Volatile private var loaded=false;@Volatile private var lastFlush=0L
  private fun k(file:String,platform:String)="$file|$platform"
  private fun load(c:Context){if(loaded)return;synchronized(this){if(loaded)return
   runCatching{val o=JSONObject(Store.getStr(c,"resolve_ledger","{}"))
    o.keys().forEach{key->val v=o.optJSONArray(key)
-    if(v!=null&&v.length()>=3)stats[key]=Stat(v.optDouble(0,1200.0),v.optDouble(1,0.85),v.optInt(2,0))}}
+    if(v!=null&&v.length()>=3)stats[key]=Stat(v.optDouble(0,1200.0),v.optDouble(1,0.85),
+     v.optInt(2,0),if(v.length()>3)v.optLong(3,0L) else 0L,
+     if(v.length()>4)v.optInt(4,0) else 0)}}
   loaded=true}}
- fun record(c:Context,file:String,platform:String,ms:Long,ok:Boolean){
+ fun record(c:Context,file:String,platform:String,ms:Long,ok:Boolean,kind:Int=0){
   load(c);val s=stats.getOrPut(k(file,platform)){Stat()}
-  synchronized(s){s.n++
-   if(ok){s.lat=s.lat*0.6+ms.coerceIn(1,60000)*0.4;s.succ=s.succ*0.7+0.3}
-   else s.succ=s.succ*0.7}
   val now=System.currentTimeMillis()
+  synchronized(s){s.n++
+   if(ok){s.lat=s.lat*0.6+ms.coerceIn(1,60000)*0.4;s.succ=s.succ*0.7+0.3
+    s.streak=0;s.deadUntil=0L}
+   else when(kind){
+    2->{ // 过期/失效：成功率重砍、预期耗时拉满、进冷却，下一首不再先堵它
+     s.succ*=0.25;s.lat=s.lat*0.5+8000.0*0.5;s.streak++
+     val cool=minOf(15*60_000L,2*60_000L*(1L shl minOf(3,s.streak-1)))
+     s.deadUntil=now+cool}
+    1->{ // 慢/超时/链接失效：真实耗时入账（至少按2.5秒记），慢源自然沉底
+     s.lat=s.lat*0.6+ms.coerceIn(2500,9000)*0.4;s.succ*=0.7}
+    else->{if(ms>800)s.lat=s.lat*0.6+ms.coerceIn(1,9000)*0.4;s.succ*=0.7}}}
   if(now-lastFlush>5000){lastFlush=now
    val o=JSONObject();stats.forEach{(key,v)->synchronized(v){
-    o.put(key,JSONArray().put(v.lat).put(v.succ).put(v.n))}}
+    o.put(key,JSONArray().put(v.lat).put(v.succ).put(v.n).put(v.deadUntil).put(v.streak))}}
    Store.putStr(c,"resolve_ledger",o.toString())}}
- /** 排序分越小越先跑。无样本时回退旧逐源耗时分（老用户成绩不丢），
-  * 冷启动新源取中位附近，不排第一也不垫底，几次解析即校准。 */
+ /** 排序分越小越先跑=真实解析耗时EWMA+(1-成功率)*4000，冷却中直接垫底。
+  * 无样本时回退旧逐源耗时分（老用户成绩不丢），冷启动新源取中位附近。 */
  fun score(c:Context,file:String,platform:String):Double{
   load(c);val s=stats[k(file,platform)]
   if(s==null||s.n==0){
    val old=Store.getStr(c,"srchealth_"+file,"").toDoubleOrNull()
    return if(old!=null)old.coerceIn(300.0,20000.0) else 1650.0}
-  return synchronized(s){s.lat+(1.0-s.succ)*3000.0}}
+  return synchronized(s){s.lat+(1.0-s.succ)*4000.0+
+   if(s.deadUntil>System.currentTimeMillis())60000.0 else 0.0}}
+ fun isDead(c:Context,file:String,platform:String):Boolean{
+  load(c);val s=stats[k(file,platform)]?:return false
+  return synchronized(s){s.deadUntil>System.currentTimeMillis()}}
+ /** 平台级：真实解析延迟排序分 / 是否过期冷却中 / 耗时EWMA（无样本返回-1） */
+ fun platformScore(c:Context,platform:String)=score(c,"*plat",platform)
+ fun platformDead(c:Context,platform:String)=isDead(c,"*plat",platform)
+ fun platformLat(c:Context,platform:String):Double{
+  load(c);val s=stats[k("*plat",platform)]
+  if(s==null||s.n==0)return -1.0
+  return synchronized(s){s.lat}}
  fun describe(c:Context,file:String,platform:String):String{
   load(c);val s=stats[k(file,platform)]?:return "无样本"
-  return synchronized(s){"样本${s.n} 成功率${(s.succ*100).toInt()}% 耗时EWMA${s.lat.toInt()}ms"}}
+  return synchronized(s){"样本${s.n} 成功率${(s.succ*100).toInt()}% 耗时EWMA${s.lat.toInt()}ms"+
+   if(s.deadUntil>System.currentTimeMillis())" 过期冷却中" else ""}}
 }
 
 /** 平台自动识别：JS 在 inited 里声明支持什么平台，App 就显示什么平台，不写死。

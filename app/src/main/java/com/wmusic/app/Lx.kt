@@ -29,9 +29,9 @@ data class LxSource(val name:String,val author:String,val version:String,val fil
 object LxEngine{
  // 竞速参数（可调）：双发源数 / 其余源首个加入延迟 / 依次加入间隔 / 加入延迟上限
  @Volatile var raceHead=2
- @Volatile var raceFirstDelayMs=700L
- @Volatile var raceStepMs=250L
- @Volatile var raceMaxDelayMs=1200L
+ @Volatile var raceFirstDelayMs=600L // 0.3.293:头2源慢/过期不回时其余源更早顶上
+ @Volatile var raceStepMs=200L
+ @Volatile var raceMaxDelayMs=1000L
  fun raceDelayMs(index:Int):Long=
   if(index<raceHead)0L else minOf(raceMaxDelayMs,raceFirstDelayMs+(index-raceHead)*raceStepMs)
 
@@ -536,10 +536,11 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      ResolveLedger.record(c,o.src.file,song.source,o.ms,true)
      status="解析成功：${o.src.name}";return o.result}
     if(o.error=="__cancelled__")continue
-    // 失败记账:声明了该平台(或未声明)的才记,电台源拒普通歌不污染成绩
+    // 失败记账:声明了该平台(或未声明)的才记,电台源拒普通歌不污染成绩;
+    // 过期/失效类重记账进冷却(排序垫底),慢/超时记真实耗时沉底,不再每首先堵死线
     val declared=PlatformRegistry.declaredBy(o.src.file)
     if(declared.isEmpty()||song.source in declared)
-     ResolveLedger.record(c,o.src.file,song.source,o.ms,false)
+     ResolveLedger.record(c,o.src.file,song.source,o.ms,false,failKind(o.error,o.ms))
     errs+="${o.src.name}: ${o.error}"
     // 明确失败立即全竞速:还没加入的源全部同时顶上,不再轮流等
     while(started<ordered.size)startNext()
@@ -554,10 +555,19 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   if(r.startsWith("http"))return r
   val o=runCatching{JSONObject(r)}.getOrNull()
   return o?.optString("url")?:""}
- private fun health(c:Context,src:String):Double=Store.getStr(c,"health_$src","5000").toDoubleOrNull()?:5000.0
- private fun recordHealth(c:Context,src:String,ms:Long,ok:Boolean){
-  val cur=health(c,src);val sample=if(ok)ms.toDouble() else 30000.0
-  Store.putStr(c,"health_$src",(cur*0.6+sample*0.4).toString())}
+ /** 失败分类(全平台/全源通用,不只酷我):2=过期/账号失效/无权限(立马换线+冷却),
+  * 1=慢/超时/链接失效(记真实耗时沉底),0=普通失败。链接失效(403)是CDN拒链,
+  * 不算账号过期,只降级不冷却。 */
+ private val expiredRe=Regex("过期|账号|未登录|登录失效|token|cookie|unauthorized|forbidden|"+
+  "\\b401\\b|\\b403\\b|vip|会员|无权限|权限不足|expired|session|auth|"+
+  "invalid[^a-z]*(token|cookie|account)",RegexOption.IGNORE_CASE)
+ private fun failKind(msg:String?,ms:Long):Int{
+  val m=msg?:""
+  return when{
+   m.contains("链接失效")->1
+   expiredRe.containsMatchIn(m)->2
+   m.contains("超时")||ms>=3000->1
+   else->0}}
  @Volatile private var testSongCache:Song?=null
  fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
@@ -565,31 +575,57 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
   val budget=if(prefetch)7000L else if(fast)9000L else 20000L
   val bg=prefetch||token==0 // 预解析/下载/无令牌调用都是后台,前台点播可随时取消让路
-  try{val u=extractUrl(call(c,"musicUrl",song,quality,budget,token=token,background=bg,prefetchRace=prefetch,protect=protect))
-   if(u.startsWith("http")){recordHealth(c,song.source,System.currentTimeMillis()-t0,true)
-    UrlCache.put(song,quality,u,song.source);return u}
-   else errs+="${song.source}/$quality 未返回链接"
-  }catch(e:Exception){if(stale(token))throw e;errs+=e.message?:"解析失败"
-   if((e.message?:"").contains("||"))
-    throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
-  // 跨平台兜底:同名同歌手同音质换平台(时长差过大防串歌),健康平台先拉
+  fun remain()=budget-(System.currentTimeMillis()-t0)
+  // 单次平台尝试:记平台级真实解析延迟+成功率(不是累计等待,不是ping);
+  // 成功返回链接,失败记账后返回null,过期/慢都立刻往下换线不干等。
+  fun attempt(s:Song,capMs:Long):String?{
+   if(capMs<600)return null
+   UrlCache.get(s,quality)?.let{return it}
+   val a0=System.currentTimeMillis()
+   return try{val u=extractUrl(call(c,"musicUrl",s,quality,capMs,token=token,
+     background=bg,prefetchRace=prefetch,protect=protect))
+    val ms=System.currentTimeMillis()-a0
+    if(u.startsWith("http")){ResolveLedger.record(c,"*plat",s.source,ms,true)
+     UrlCache.put(s,quality,u,s.source);u}
+    else{errs+="${s.source}/$quality 未返回链接"
+     ResolveLedger.record(c,"*plat",s.source,ms,false,failKind("未返回链接",ms));null}
+   }catch(e:Exception){if(stale(token))throw e
+    val ms=System.currentTimeMillis()-a0;errs+=e.message?:"解析失败"
+    ResolveLedger.record(c,"*plat",s.source,ms,false,failKind(e.message,ms));null}}
+  // 0.3.293换线策略(旧版:首选平台独占整个9秒预算,烧完才跨平台且剩<2.5秒直接放弃,
+  // 过期/高延迟线路一首堵满9秒还不出歌):
+  // 首选平台只给一档短帽(按其真实解析延迟EWMA定帽,已知过期冷却中直接跳过先换平台),
+  // 过期报错/超时到帽立即跨平台竞速(同名同歌手同音质不降档,按真实解析延迟排序,
+  // 过期冷却中的平台垫底),跨平台无果且还有预算再回首选平台用剩余预算兜底
+  // (只在该平台有的歌不被误杀)。总预算不变,只是不再让死线/慢线独占。
+  val platLat=ResolveLedger.platformLat(c,song.source)
+  val firstCap=when{
+   ResolveLedger.platformDead(c,song.source)->0L // 已知过期:不先堵它,立马换平台
+   fast||prefetch->if(platLat>0)minOf(3200L,maxOf(2200L,(platLat*1.8).toLong())) else 3200L
+   else->if(platLat>0)minOf(6000L,maxOf(3000L,(platLat*1.8).toLong())) else 6000L}
+  if(firstCap>0)attempt(song,minOf(firstCap,remain()))?.let{
+   UrlCache.put(song,quality,it,song.source);return it}
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
-  val remain=budget-(System.currentTimeMillis()-t0)
-  if(remain<2500)throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))
-  val alts=runCatching{MusicApi.search(song.name+" "+song.singer,timeoutMs=minOf(3000L,remain-1500))}.getOrDefault(emptyList())
-   .filter{it.source!=song.source&&it.name==song.name&&it.singer==song.singer&&
-    (song.duration<=0||it.duration<=0||kotlin.math.abs(it.duration-song.duration)<=15)}
-   .distinctBy{it.source}.sortedBy{health(c,it.source)}.take(if(fast||prefetch)1 else 3)
-  for(alt in alts){
-   val left=budget-(System.currentTimeMillis()-t0);if(left<1200)break
-   UrlCache.get(alt,quality)?.let{UrlCache.put(song,quality,it,alt.source);return it}
-   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token,background=bg,prefetchRace=prefetch,protect=protect))
-    if(u.startsWith("http")){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true)
-     UrlCache.put(alt,quality,u,alt.source);UrlCache.put(song,quality,u,alt.source)
-     status="跨平台解析成功：${alt.source}";return u}
-   }catch(e:Exception){if(stale(token))throw e;errs+=e.message?:"解析失败"}
-  }
-  recordHealth(c,song.source,System.currentTimeMillis()-t0,false)
+  // 跨平台:搜索帽1.8秒(旧版3秒且排在9秒烧完之后),候选按真实解析延迟排序取前3
+  if(remain()>=1800){
+   val alts=runCatching{MusicApi.search(song.name+" "+song.singer,
+     timeoutMs=minOf(1800L,maxOf(800L,remain()-1500)))}.getOrDefault(emptyList())
+    .filter{it.source!=song.source&&it.name==song.name&&
+     (it.singer==song.singer||it.singer.isEmpty()||song.singer.isEmpty())&&
+     (song.duration<=0||it.duration<=0||kotlin.math.abs(it.duration-song.duration)<=15)}
+    .distinctBy{it.source}
+    .sortedBy{ResolveLedger.platformScore(c,it.source)}.take(3)
+   for(alt in alts){
+    val left=remain();if(left<1000)break
+    // 每家帽2.8秒:一家慢/过期不拖死后面两家,过期报错本身会更快返回立即下一家
+    attempt(alt,minOf(2800L,left))?.let{
+     UrlCache.put(song,quality,it,alt.source)
+     status="跨平台解析成功：${alt.source}";return it}
+    if(stale(token))throw IllegalStateException("已切歌,旧解析取消")}}
+  // 最后兜底:跨平台无果(或首选平台刚才是已知过期被跳过)且预算还有,
+  // 回首选平台用剩余预算再竞速一次——死源已冷却垫底,活源排头先跑。
+  if(remain()>=1500)attempt(song,remain())?.let{
+   UrlCache.put(song,quality,it,song.source);return it}
   throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
  /** 备用地址预备(第2次):起播后后台用健康序靠前的单源再解析一份不同地址存备用槽,
   * 播放中失效先切备用续播不等重解析。只试前2个声明该平台的源,失败不影响播放。 */
