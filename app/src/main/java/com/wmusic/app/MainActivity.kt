@@ -757,7 +757,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   if(pos!=null){val hit=base.filter(pos);if(hit.size>=8)return hit}
   return base}
  // 分类一批:子目录按批轮换(P0优先)+搜索翻页,续拉永远是本分类新歌;模式只在分类内排序,不加外类歌
- fun fetchCategoryBatch(cat:String,batch:Int,m:String):List<Song>{
+ fun fetchCategoryBatch(cat:String,batch:Int,m:String,onFirst:(List<Song>)->Unit={}):List<Song>{
   val mc=MusicCats.firstOrNull{it.name==cat}?:return emptyList()
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
   if(ordered.isEmpty())return emptyList()
@@ -773,7 +773,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    val budget=if(batch==0)4500L else 9000L;val need=if(batch==0)28 else 36
    val futs=keys.map{k->cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.search(k,page,timeoutMs=budget,minResults=18).take(20)})}+
     if(cat=="抖音"&&batch==0)listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{MusicApi.chart("2250011882",3500).take(30)})) else emptyList()
-   val deadline=System.currentTimeMillis()+budget;val raw=mutableListOf<Song>();var done=0
+   val deadline=System.currentTimeMillis()+budget;val raw=mutableListOf<Song>();var done=0;var firstFired=false
    while(done<futs.size&&raw.distinctBy{it.name+"|"+it.singer}.size<need){
     val left=deadline-System.currentTimeMillis();if(left<=0)break
     val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
