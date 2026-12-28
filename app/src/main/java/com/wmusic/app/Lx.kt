@@ -39,26 +39,54 @@ object LxEngine{
  private val dnsFail=java.util.concurrent.ConcurrentHashMap<String,Long>()
  private val httpSeq=java.util.concurrent.atomic.AtomicInteger(0)
  // 多源竞速时各脚本内部还会扇出请求：线程池放大+队列排队保护，不截断参与源数
- private val httpPool=java.util.concurrent.ThreadPoolExecutor(8,16,30,java.util.concurrent.TimeUnit.SECONDS,
-  java.util.concurrent.ArrayBlockingQueue(96),{r->Thread(r,"lx-http").apply{isDaemon=true}})
+ // 优先级任务:0=前台点播/切歌 1=测试/下载 2=预解析/脚本初始化。
+ // 0.3.290回归根因之一:httpPool核心8+队列96,FIFO排队且取消只断已建连接,
+ // 排队中的败者/预解析/初始化请求从不丢弃(cancelledHttp从未填充),各占线程最长20秒,
+ // 前台新歌请求排在僵尸队列后面,9秒预算耗尽跳歌连环加载20-30秒。
+ // 现:核心=最大16真并发+优先级队列(前台插队到所有后台之前)+取消竞速排队任务出队即丢弃。
+ private class PriTask(val pri:Int,val seq:Long,val body:Runnable):Runnable{
+  override fun run()=body.run()}
+ private val taskSeq=java.util.concurrent.atomic.AtomicLong(0)
+ private fun priQueue()=java.util.concurrent.PriorityBlockingQueue<Runnable>(64,
+  compareBy<Runnable>{(it as? PriTask)?.pri?:1}.thenBy{(it as? PriTask)?.seq?:0L})
+ private val httpPool=java.util.concurrent.ThreadPoolExecutor(16,16,30,java.util.concurrent.TimeUnit.SECONDS,
+  priQueue(),{r->Thread(r,"lx-http").apply{isDaemon=true}})
  // HTTP 真取消注册表：raceId -> 在途连接；令牌 -> raceId 集合
  private val raceConns=java.util.concurrent.ConcurrentHashMap<Int,MutableSet<HttpURLConnection>>()
  private val tokenRaces=java.util.concurrent.ConcurrentHashMap<Int,MutableSet<Int>>()
  private val raceSeq=java.util.concurrent.atomic.AtomicInteger(0)
+ private val cancelledRaces=java.util.Collections.newSetFromMap(
+  java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
+ private val raceCancels=java.util.concurrent.ConcurrentHashMap<Int,java.util.concurrent.atomic.AtomicBoolean>()
+ private val backgroundRaces=java.util.Collections.newSetFromMap(
+  java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
+ private val prefetchRaces=java.util.Collections.newSetFromMap(
+  java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
  private fun registerConn(raceId:Int,conn:HttpURLConnection){
   if(raceId!=0)raceConns.getOrPut(raceId){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(conn)}
  private fun cancelRaceConns(raceId:Int){
+  if(raceId!=0){cancelledRaces.add(raceId)
+   if(cancelledRaces.size>1024)cancelledRaces.clear().also{cancelledRaces.add(raceId)}}
   raceConns.remove(raceId)?.forEach{runCatching{it.disconnect()}}}
  private fun cancelTokenConns(token:Int){
-  tokenRaces.remove(token)?.forEach{cancelRaceConns(it)}}
+  tokenRaces.remove(token)?.forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
+ /** 前台点播/切歌时取消全部后台竞速(预解析/下载/测试):引擎与HTTP队列立刻让给前台,
+  * 不再靠全局令牌递增误杀(预解析曾自己递增令牌,反过来能杀正在解析的前台)。 */
+ fun cancelBackgroundRaces(){
+  // 只取消预解析竞速:新一轮预解析不叠加旧一轮,不误杀用户下载/音源测试
+  prefetchRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
+ private fun cancelAllBackgroundRaces(){
+  backgroundRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
 
  /** 一个源一个引擎：独立 QuickJS 上下文+专用线程（8MB 栈，混淆大脚本）。
   * 线程亲和：创建/执行/关闭只在本引擎线程。卡死毒化后整引擎替换，
   * 旧线程 daemon 泄漏一个，不堵其它源。 */
  private class Engine(val file:String){
-  val executor=java.util.concurrent.Executors.newSingleThreadExecutor{r->
-   Thread(null,r,"lx-js-$file",8L*1024*1024).apply{isDaemon=true}}
+  // 单线程保QuickJS线程亲和,但排队按优先级:前台竞速插队到预热/预解析之前,
+  // 0.3.290是FIFO,前台任务排在预热ensure/预解析后面等它们跑完才开始。
+  val executor=java.util.concurrent.ThreadPoolExecutor(1,1,0L,java.util.concurrent.TimeUnit.MILLISECONDS,
+   priQueue(),{r->Thread(null,r,"lx-js-$file",8L*1024*1024).apply{isDaemon=true}})
   var runtime:JSRuntime?=null;var ctx:JSContext?=null;var loaded=false
   val httpResults=java.util.concurrent.ConcurrentLinkedQueue<Pair<Int,String>>()
   val cancelledHttp=java.util.Collections.newSetFromMap(
@@ -66,22 +94,45 @@ object LxEngine{
   @Volatile var poisoned=false
   @Volatile var currentRaceId=0
   @Volatile var currentToken=0
+  @Volatile var currentPri=2
+  @Volatile var currentDeadlineAt=0L
+  @Volatile var busySince=0L
  }
+ private fun submitEngine(e:Engine,pri:Int,body:()->Unit){
+  e.executor.execute(PriTask(pri,taskSeq.incrementAndGet(),Runnable{body()}))}
  private val engines=java.util.concurrent.ConcurrentHashMap<String,Engine>()
  private fun engineFor(file:String):Engine{
   val e=engines.getOrPut(file){Engine(file)}
   if(e.poisoned){engines.remove(file,e);return engines.getOrPut(file){Engine(file)}}
   return e}
+ /** 前台竞速取引擎:引擎被低优先级任务卡住>2.5秒(JS死循环/同步重活,取消检查进不去)
+  * 直接毒化替换新引擎,不让前台在旧引擎队列里无限等;正常忙碌不替换不重载脚本。 */
+ private fun engineForRace(file:String,pri:Int):Engine{
+  val e=engineFor(file)
+  if(pri==0&&e.currentRaceId!=0&&e.currentPri>0&&e.busySince>0&&
+   System.currentTimeMillis()-e.busySince>2500){
+   e.poisoned=true;engines.remove(file,e);return engines.getOrPut(file){Engine(file)}}
+  return e}
+ private val poisonTimer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor{r->
+  Thread(r,"lx-poison").apply{isDaemon=true}}
+ /** 竞速结束(胜者/超时/取消)后宽限2秒:败者引擎还没退出才毒化替换。
+  * 0.3.290在9秒预算到点立刻毒化全部未回引擎,下一首全部重载脚本更慢,连环超时。 */
+ private fun schedulePoisonCheck(raceId:Int,files:List<String>){
+  runCatching{poisonTimer.schedule({
+   files.forEach{f->val e=engines[f]
+    if(e!=null&&e.currentRaceId==raceId)e.poisoned=true}
+  },2,java.util.concurrent.TimeUnit.SECONDS)}}
  private fun closeEngine(file:String){
   val e=engines.remove(file)?:return
-  runCatching{e.executor.execute{
+  runCatching{submitEngine(e,2){
    runCatching{e.ctx?.close()};e.ctx=null
    runCatching{e.runtime?.close()};e.runtime=null;e.loaded=false
    e.httpResults.clear()}}}
  // 秒播令牌:新切歌/换分类令牌递增,旧解析 HTTP 真断开+JS 结果作废,毫秒级停旧解析
  @Volatile private var resolveToken=0
  fun newResolveToken():Int{val old=resolveToken;resolveToken++
-  cancelTokenConns(old);return resolveToken}
+  cancelTokenConns(old);cancelAllBackgroundRaces();return resolveToken}
+ fun currentToken():Int=resolveToken
  fun invalidatePrefetch(){newResolveToken()}
  private fun stale(token:Int)=token!=0&&token!=resolveToken
  @Volatile private var prewarmed=false
@@ -92,8 +143,8 @@ object LxEngine{
   if(prewarmed)return;prewarmed=true
   Thread{runCatching{sources(c).filter{it.enabled}.forEach{src->
    val e=engineFor(src.file)
-   runCatching{e.executor.execute{runCatching{ensure(c,e,src)}}}
-   Thread.sleep(300)}}}.apply{isDaemon=true;name="lx-prewarm"}.start()}
+   runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
+   Thread.sleep(500)}}}.apply{isDaemon=true;name="lx-prewarm"}.start()}
  /** 内置电台 JS（41台，音乐 JS 格式）：首次自动导入为一个启用源，
   * 之后用户删掉/停用都尊重，不重复塞回。 */
  private fun ensureRadioSource(c:Context){
@@ -150,7 +201,7 @@ object LxEngine{
   closeEngine(f.name) // 同名更新:旧上下文作废,下次竞速加载新脚本
   // 导入即后台加载捕获平台声明:新平台/子目录不用等播一首才识别
   val e=engineFor(f.name)
-  runCatching{e.executor.execute{runCatching{ensure(c,e,src)}}}
+  runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
   status="已导入 $name（$origin）"
   return src}
  fun importOnline(c:Context,url:String):LxSource=importScript(c,Net.getLimited(url.trim(),2_000_000),"在线")
@@ -163,16 +214,25 @@ object LxEngine{
    val o=JSONObject(json);when(o.optString("op")){
     "httpAsync"->{
      val id=httpSeq.incrementAndGet();val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
-     val raceId=engine.currentRaceId
+     val raceId=engine.currentRaceId;val tok=engine.currentToken
+     val pri=if(raceId==0)2 else engine.currentPri
+     val deadlineAt=if(raceId==0)0L else engine.currentDeadlineAt
      val task=Runnable{
+      // 出队先查取消/过期:败者/预解析/旧歌的排队请求直接丢弃,不占线程不发网络,
+      // 这是0.3.290僵尸队列堵死前台的直接修复(cancelledHttp此前从未填充)。
       if(id in engine.cancelledHttp){engine.cancelledHttp.remove(id)}
+      else if(raceId!=0&&(raceId in cancelledRaces||stale(tok)||
+        (deadlineAt>0&&System.currentTimeMillis()>=deadlineAt))){}
       else{val r=try{hostCall(engine,JSONObject().put("op","http").put("url",url)
-         .put("options",opt).put("raceId",raceId).toString())}
+         .put("options",opt).put("raceId",raceId).put("deadlineAt",deadlineAt).toString())}
         catch(e:Throwable){JSONObject().put("error",e.message?:"net").toString()}
        if(id in engine.cancelledHttp)engine.cancelledHttp.remove(id)
-       else engine.httpResults.add(id to r)}}
-     try{httpPool.execute(task)}catch(e:java.util.concurrent.RejectedExecutionException){
-      engine.httpResults.add(id to JSONObject().put("error","too many requests").toString())}
+       else if(raceId==0||raceId !in cancelledRaces)engine.httpResults.add(id to r)}}
+     if(httpPool.queue.size>256)
+      engine.httpResults.add(id to JSONObject().put("error","too many requests").toString())
+     else try{httpPool.execute(PriTask(pri,taskSeq.incrementAndGet(),task))}
+      catch(e:java.util.concurrent.RejectedExecutionException){
+       engine.httpResults.add(id to JSONObject().put("error","too many requests").toString())}
      JSONObject().put("ok",true).put("id",id).toString()}
     "http"->{
      val url=o.optString("url");val opt=o.optJSONObject("options")?:JSONObject()
@@ -184,12 +244,18 @@ object LxEngine{
        opt.has("form")&&opt.opt("form") is JSONObject->{val fo=opt.optJSONObject("form");val sb=StringBuilder();val it=fo.keys()
         while(it.hasNext()){val k=it.next();if(sb.isNotEmpty())sb.append('&');sb.append(Net.enc(k)).append('=').append(Net.enc(fo.optString(k)))};sb.toString()}
        else->opt.optString("body","")}
-     val timeout=opt.optInt("timeout",20000).coerceIn(2000,20000) // 对齐LX:未指定即20秒预算
+     // 单请求超时不许超过本竞速剩余预算:0.3.290败者请求按脚本20秒跑满,
+     // 竞速9秒已结束线程还被死上游占着,下一首继续排队。初始化请求封顶8秒。
+     val deadlineAt=o.optLong("deadlineAt",0L)
+     val remainMs=if(deadlineAt>0)deadlineAt-System.currentTimeMillis() else Long.MAX_VALUE
+     if(raceId!=0&&remainMs<300)throw java.net.SocketTimeoutException("race deadline")
+     val timeout=minOf(opt.optInt("timeout",20000).coerceIn(2000,20000).toLong(),
+      if(raceId==0)8000L else maxOf(800L,remainMs)).toInt()
      val host=runCatching{java.net.URL(url).host}.getOrDefault("")
      val failAt=dnsFail[host]?:0L
      if(failAt>0&&System.currentTimeMillis()-failAt<600_000)
       throw java.net.UnknownHostException("Unable to resolve host \"$host\": No address associated with hostname")
-     val resp=try{Net.requestCancellable(url,method,body,headers,timeout){conn->registerConn(raceId,conn)}}
+     val resp=try{Net.requestCancellable(url,method,body,headers,timeout,deadlineAt){conn->registerConn(raceId,conn)}}
       catch(e:java.net.UnknownHostException){if(host.isNotEmpty())dnsFail[host]=System.currentTimeMillis();throw e}
      val parsed=runCatching{JSONObject(resp.text)}.getOrNull()
        ?:runCatching{JSONArray(resp.text)}.getOrNull()
@@ -320,7 +386,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
 """
 
  /** 必须在引擎自己的线程调用。加载脚本、等 inited、捕获平台声明。 */
- private fun ensure(c:Context,engine:Engine,src:LxSource):JSContext{
+ private fun ensure(c:Context,engine:Engine,src:LxSource,
+   shouldAbort:()->Boolean={false}):JSContext{
   engine.ctx?.let{if(engine.loaded)return it}
   Stage.log(c,"lx ensure ${src.name}")
   val rt=QuickJS.Builder().build().createJSRuntime();val context=rt.createJSContext()
@@ -337,6 +404,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   engine.runtime=rt;engine.ctx=context;engine.loaded=true
   val until=System.currentTimeMillis()+1500
   while(System.currentTimeMillis()<until){
+   if(shouldAbort())break // 已切歌/已取消:不等满1.5秒初始化,引擎立刻让给新解析
    deliver(engine,context)
    runCatching{evalVoid(context,"__lxTick()","tick.js")}
    val has=evalString(context,"globalThis.__lxHandler?'1':''")
@@ -355,13 +423,15 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private class Cancelled:Exception("已切歌,旧解析取消")
  private data class Outcome(val src:LxSource,val result:String?,val error:String?,val ms:Long)
  /** 单源解析,跑在该源引擎线程。取消检查25ms一轮;HTTP由协调方disconnect真断开。 */
- private fun callOnEngine(c:Context,src:LxSource,action:String,song:Song,quality:String,
+ private fun callOnEngine(c:Context,engine:Engine,src:LxSource,action:String,song:Song,quality:String,
    deadlineAt:Long,token:Int,raceId:Int,cancelled:java.util.concurrent.atomic.AtomicBoolean,
-   probeTimeoutMs:Int):String{
-  val engine=engineFor(src.file);engine.currentRaceId=raceId;engine.currentToken=token
+   probeTimeoutMs:Int,pri:Int):String{
+  engine.currentRaceId=raceId;engine.currentToken=token;engine.currentPri=pri
+  engine.currentDeadlineAt=deadlineAt;engine.busySince=System.currentTimeMillis()
   try{
    if(cancelled.get()||stale(token))throw Cancelled()
-   val context=ensure(c,engine,src)
+   val context=ensure(c,engine,src){cancelled.get()||stale(token)}
+   if(cancelled.get()||stale(token))throw Cancelled()
    engine.httpResults.clear()
    val info=JSONObject().apply{
     put("name",song.name);put("singer",song.singer);put("albumName",song.album);put("interval",song.duration)
@@ -396,12 +466,14 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     if(e.isNotEmpty())throw IllegalStateException(e)
     Thread.sleep(25)}
    throw IllegalStateException("超时（接口无响应或已失效）")
-  }finally{engine.currentRaceId=0}}
+  }finally{if(engine.currentRaceId==raceId){engine.currentRaceId=0;engine.currentToken=0
+   engine.currentPri=2;engine.currentDeadlineAt=0L;engine.busySince=0L}}}
  /** 竞速协调:全部启用源按健康分排序参加(声明了该平台的在前,其余随后仍参加,
   * 不写死数量);健康前2双发,其余700ms后每250ms依次加入(延迟上限1200ms);
   * 任一源明确失败立即全竞速;先成功者胜,败者HTTP真断开且不记失败账。 */
  private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,
-   onlyFile:String?=null,token:Int=0):String{
+   onlyFile:String?=null,token:Int=0,background:Boolean=false,prefetchRace:Boolean=false):String{
+  val pri=if(background)2 else if(onlyFile!=null)1 else 0
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
   PlatformRegistry.init(c)
   val all=sources(c).filter{if(onlyFile!=null)it.file==onlyFile else it.enabled}
@@ -414,6 +486,9 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   if(token!=0)tokenRaces.getOrPut(token){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(raceId)
   val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
+  raceCancels[raceId]=cancelled
+  if(background)backgroundRaces.add(raceId)
+  if(prefetchRace)prefetchRaces.add(raceId)
   val outcomes=java.util.concurrent.LinkedBlockingQueue<Outcome>()
   val deadlineAt=System.currentTimeMillis()+deadlineMs
   val probeMs=if(deadlineMs<=9000)450 else 900
@@ -421,10 +496,13 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val t0=System.currentTimeMillis()
   fun startNext(){
    if(started>=ordered.size)return
-   val src=ordered[started++];val srcT0=System.currentTimeMillis()
-   val engine=engineFor(src.file)
-   try{engine.executor.execute{
-     val r=try{Outcome(src,callOnEngine(c,src,action,song,quality,deadlineAt,token,raceId,cancelled,probeMs),null,
+   val src=ordered[started++]
+   val engine=engineForRace(src.file,pri)
+   try{submitEngine(engine,pri){
+     // 记账耗时从引擎真正开始算,不含排队等待:0.3.290把队列堵的时间记到源头上,
+     // 健康排序被堵出来的慢污染,快源沉底慢源打头。
+     val srcT0=System.currentTimeMillis()
+     val r=try{Outcome(src,callOnEngine(c,engine,src,action,song,quality,deadlineAt,token,raceId,cancelled,probeMs,pri),null,
         System.currentTimeMillis()-srcT0)}
       catch(e:Cancelled){Outcome(src,null,"__cancelled__",System.currentTimeMillis()-srcT0)}
       catch(e:Throwable){Outcome(src,null,e.message?:"音源异常",System.currentTimeMillis()-srcT0)}
@@ -432,16 +510,15 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    catch(e:Throwable){outcomes.put(Outcome(src,null,"引擎不可用",0))}}
   try{
    while(true){
-    if(stale(token)){cancelled.set(true);cancelRaceConns(raceId)
+    if(stale(token)||cancelled.get()){cancelled.set(true);cancelRaceConns(raceId)
      throw IllegalStateException("已切歌,旧解析取消")}
     val now=System.currentTimeMillis()
     // 按档位延迟加入:前2双发,其余700ms起每250ms一个,上限1200ms;7-8个以上全参加
     while(started<ordered.size&&now-t0>=raceDelayMs(started))startNext()
     if(finished>=ordered.size)break
     if(now>=deadlineAt){
-     // 到总预算还没回来的引擎可能卡在JS死循环:毒化替换,不堵后续解析
-     ordered.drop(finished).forEach{src->
-      val e=engines[src.file];if(e!=null&&e.currentRaceId==raceId)e.poisoned=true}
+     // 不立刻毒化:正常等HTTP到预算的引擎取消后25ms就退出,毒化只会让下一首重载脚本。
+     // 宽限2秒还没退出的才是真卡死,那时再毒化替换(见schedulePoisonCheck)。
      errs+="总预算超时";break}
     val waitMs=minOf(25L,maxOf(1L,deadlineAt-now))
     val o=outcomes.poll(waitMs,java.util.concurrent.TimeUnit.MILLISECONDS)?:continue
@@ -460,6 +537,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     while(started<ordered.size)startNext()
    }
   }finally{cancelled.set(true);cancelRaceConns(raceId)
+   schedulePoisonCheck(raceId,ordered.map{it.file})
+   raceCancels.remove(raceId);backgroundRaces.remove(raceId);prefetchRaces.remove(raceId)
    if(token!=0)tokenRaces[token]?.remove(raceId)}
   throw IllegalStateException(if(errs.isEmpty())"音源解析失败" else errs.distinct().joinToString("；"))}
  private fun extractUrl(r:String):String{
@@ -476,7 +555,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   UrlCache.get(song,quality)?.let{return it}
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
   val budget=if(prefetch)7000L else if(fast)9000L else 20000L
-  try{val u=extractUrl(call(c,"musicUrl",song,quality,budget,token=token))
+  val bg=prefetch||token==0 // 预解析/下载/无令牌调用都是后台,前台点播可随时取消让路
+  try{val u=extractUrl(call(c,"musicUrl",song,quality,budget,token=token,background=bg,prefetchRace=prefetch))
    if(u.startsWith("http")){recordHealth(c,song.source,System.currentTimeMillis()-t0,true)
     UrlCache.put(song,quality,u,song.source);return u}
    else errs+="${song.source}/$quality 未返回链接"
@@ -494,7 +574,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   for(alt in alts){
    val left=budget-(System.currentTimeMillis()-t0);if(left<1200)break
    UrlCache.get(alt,quality)?.let{UrlCache.put(song,quality,it,alt.source);return it}
-   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token))
+   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token,background=bg,prefetchRace=prefetch))
     if(u.startsWith("http")){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true)
      UrlCache.put(alt,quality,u,alt.source);UrlCache.put(song,quality,u,alt.source)
      status="跨平台解析成功：${alt.source}";return u}
@@ -514,7 +594,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     ?.also{testSongCache=it}
     ?:return "测试失败:测试歌曲搜索无结果(网络?)"
   return try{
-   val u=extractUrl(call(c,"musicUrl",song,"128k",20000,src.file))
+   val u=extractUrl(call(c,"musicUrl",song,"128k",20000,src.file,background=true))
    val ms=System.currentTimeMillis()-t0
    if(!u.startsWith("http"))"不可用:未返回链接(${ms}ms)"
    else{val code=Net.probe(u,900)
@@ -524,7 +604,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    val m=e.message?:"失败"
    if(ms>=19000||m.contains("超时"))"超时 ✕ ${ms}ms(20秒预算) $m" else "不可用 ✕ ${ms}ms $m"}}
  fun lyric(c:Context,song:Song):String{
-  val r=runCatching{call(c,"lyric",song,"128k")}.getOrDefault("")
+  val r=runCatching{call(c,"lyric",song,"128k",background=true)}.getOrDefault("")
   if(r.contains("["))return r
   val o=runCatching{JSONObject(r)}.getOrNull();return o?.optString("lyric")?:""}
 }

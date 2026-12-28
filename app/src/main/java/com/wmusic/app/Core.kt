@@ -73,7 +73,7 @@ object Net{
    while(sb.length<=4_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,4_000_001-sb.length))};sb.toString()}?:""
  }
  @Volatile var lastContentType:String=""
- fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null,timeoutMs:Int=12000,readTimeoutMs:Int=30000):ByteArray{
+ fun bytes(url:String,headers:Map<String,String> =emptyMap(),max:Int=100*1024*1024,range:String?=null,timeoutMs:Int=12000,readTimeoutMs:Int=30000,shouldContinue:()->Boolean={true}):ByteArray{
   val c=URL(url).openConnection() as HttpURLConnection
   try{
   c.connectTimeout=timeoutMs;c.readTimeout=readTimeoutMs;c.instanceFollowRedirects=true
@@ -83,7 +83,8 @@ object Net{
   val code=c.responseCode;lastContentType=c.contentType?:"";require(code in 200..299){"HTTP $code"}
   if(range==null&&c.contentLengthLong>max)throw IllegalStateException("文件过大（超过${max/1024/1024}MB）")
   val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
-  c.inputStream.use{ins->while(true){val n=ins.read(buf);if(n<0)break
+  c.inputStream.use{ins->while(true){if(!shouldContinue())throw IllegalStateException("cancelled")
+   val n=ins.read(buf);if(n<0)break
    // 超上限明确报错而非静默截断：下载截断文件会播残曲/报错循环
    require(out.size()+n<=max){"文件过大（超过${max/1024/1024}MB）"}
    out.write(buf,0,n)}}
@@ -102,7 +103,7 @@ object Net{
     runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()}
     if(code!=206)0L else cr.substringAfterLast('/').toLongOrNull()?:0L
    }finally{c.disconnect()}}.getOrDefault(0L)
-  if(total<=1024*1024||total>max)return bytes(url,max=max)
+  if(total<=1024*1024||total>max)return bytes(url,max=max,shouldContinue=shouldContinue)
   val n=parts.coerceIn(2,6);val seg=(total+n-1)/n
   val pool=java.util.concurrent.Executors.newFixedThreadPool(n)
   try{
@@ -123,7 +124,7 @@ object Net{
    val b=out.toByteArray();require(b.size.toLong()==total){"multi size mismatch"};return b
   }catch(e:Exception){
    if(!shouldContinue())throw e
-   return bytes(url,max=max) // 多链失败回退单链,不因加速反而播不了
+   return bytes(url,max=max,shouldContinue=shouldContinue) // 多链失败回退单链,不因加速反而播不了;切歌后不许回退成僵尸整首下载抢带宽
   }finally{pool.shutdownNow()}
  }
  data class Resp(val code:Int,val text:String,val headers:Map<String,String>,val url:String="")
@@ -131,10 +132,13 @@ object Net{
   requestCancellable(url,method,body,headers,timeout){}
  // 真取消版:连接一建好就回调注册,切歌/竞速败者可直接disconnect断开,不等返回堵连接池
  fun requestCancellable(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int,
-   onConn:(HttpURLConnection)->Unit):Resp{
+   deadlineAt:Long=0L,onConn:(HttpURLConnection)->Unit):Resp{
   val c=URL(url).openConnection() as HttpURLConnection
   runCatching{onConn(c)}
-  c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
+  // 总时限:readTimeout只是单次读不活跃超时,慢滴响应能把线程占远超竞速预算;
+  // 有deadline时连接/读超时与读循环都按剩余预算封顶。
+  val remain=if(deadlineAt>0)(deadlineAt-System.currentTimeMillis()).coerceIn(300,timeout.toLong()).toInt() else timeout
+  c.connectTimeout=remain;c.readTimeout=remain;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   headers.forEach{(k,v)->runCatching{c.setRequestProperty(k,v)}}
   if(method=="head")c.requestMethod="HEAD"
@@ -147,7 +151,10 @@ object Net{
   val text=if(method=="head")"" else{
    val ins=if(code in 200..299)c.inputStream else c.errorStream
    ins?.bufferedReader(Charsets.UTF_8)?.use{r->val sb=StringBuilder();val buf=CharArray(16384)
-    while(sb.length<=2_000_000){val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""}
+    while(sb.length<=2_000_000){
+     if(deadlineAt>0&&System.currentTimeMillis()>=deadlineAt){runCatching{c.disconnect()}
+      throw java.net.SocketTimeoutException("race deadline")}
+     val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""}
   val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
   return Resp(code,text,hm,c.url.toString())}
  fun probe(url:String,timeoutMs:Int=900):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1；秒播探活不许拖2.5秒

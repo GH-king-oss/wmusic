@@ -198,9 +198,10 @@ object Player{
   val gen=playGen.get()
   val targets=list.take(6).filter{cachedUrl(it)==null&&!memCached(it.key)}
   if(targets.isEmpty())return
-  scope.launch{delay(200)
+  scope.launch{delay(800)
    if(gen!=playGen.get()||loading)return@launch
-   val token=LxEngine.newResolveToken()
+   LxEngine.cancelBackgroundRaces()
+   val token=LxEngine.currentToken() // 捕获不递增,点歌时前台令牌递增+取消后台统一让路
    for(s in targets){
     if(gen!=playGen.get()||loading)return@launch
     if(cachedUrl(s)!=null)continue
@@ -249,12 +250,19 @@ object Player{
   return if(radioGen==gen)nextBatch.size else 0}
  private fun downRemaining()=maxOf(0,queue.size-1-index)
  /** 当前批不足100先补满;满100后只在剩<=10首时隐藏预拉下一批,队列始终只显示当前100首 */
+ private var refillDeferJob:Job?=null
  private fun ensureRefill(){
   val provider=refillProvider?:return
   if(refilling||System.currentTimeMillis()-refillFailAt<5000)return
   val needFill=queue.size<radioBatchSize
   val needNext=!needFill&&downRemaining()<=10&&nextBatch.size<radioBatchSize
   if(!needFill&&!needNext)return
+  // 前台首歌/切歌解析加载中,补批的5路搜索x4平台不许齐发抢带宽CPU(0.3.290回归叠加项);
+  // 起播READY/prepared会再调ensureRefill,这里再兜底延后重试,队列快见底(剩<=2)不延后。
+  if(loading&&downRemaining()>2){
+   if(refillDeferJob?.isActive!=true)refillDeferJob=scope.launch{delay(5000)
+    withContext(Dispatchers.Main){ensureRefill()}}
+   return}
   refilling=true;scope.launch{try{
    val got=if(needFill)fillCurrentBatch(provider) else collectNextBatch(provider)
    val done=withContext(Dispatchers.Main){if(needFill)queue.size>=radioBatchSize else nextBatch.size>=radioBatchSize}
@@ -286,12 +294,13 @@ object Player{
   watchdogJob?.cancel();watchdogJob=scope.launch{delay(12000)
    if(gen==playGen.get()&&loading){Stage.log(c,"watchdog loading>12s skip")
     withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&!skipFailed(gen,"加载超时")){loading=false;error="加载超时,请切下一首"}}}}
+  runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()} // 切歌立即停旧歌:新歌解析再慢也不让旧歌继续播冒充没切
   loading=true;error="";lyricText=MusicApi.lyricCached(song)?:"";position=0;duration=0; // 歌词内存命中立马呈现,不清屏等网络
   playing=false;pendingLabel="";currentStartedAt=System.currentTimeMillis();currentListenedMs=0;lastTickAt=0;listenFlushMs=0
   scope.launch{Brain.recordStart(c,song,radioModeName,queueCats[song.key]?:radioCategory,queueSlots[song.key]?:"")}
   Stage.log(c,"tap ${song.source} ${song.name}")
   // 歌词内存未命中才并行取（平台多源，不占 QuickJS 队列），不等起播才显示
-  if(lyricText.isEmpty())scope.launch{delay(700);if(gen!=playGen.get())return@launch // 先让音频起播,歌词跨源搜索不抢首缓冲带宽
+  if(lyricText.isEmpty())scope.launch{delay(3000);if(gen!=playGen.get())return@launch // 先让音频起播,歌词跨源搜索不抢首缓冲带宽(0.3.290竞速+补批+歌词三路齐发)
    val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}}
   playJob=scope.launch{
@@ -340,8 +349,15 @@ object Player{
    val ts=listOfNotNull(queue.getOrNull(first),queue.getOrNull(first+1)).distinctBy{it.key}
    ts.forEach{s->launch{runCatching{prefetchCoverMemory(s)}}
     launch{if(MusicApi.lyricCached(s)==null)runCatching{MusicApi.lyric(s)}}}}
-  prefetchJob?.cancel();prefetchJob=scope.launch{delay(600);if(gen!=playGen.get())return@launch
-   val ptoken=LxEngine.newResolveToken()
+  prefetchJob?.cancel();prefetchJob=scope.launch{
+   // 等当前歌真正出声再预解析下一首:0.3.290起播600ms就全源竞速预解析2首,
+   // 与当前歌缓冲/用户切歌的前台解析抢引擎+HTTP队列。最多等8秒,暂停/加载中不预解析。
+   var waited=0L
+   while(gen==playGen.get()&&(loading||!playing)&&waited<8000){delay(250);waited+=250}
+   if(gen!=playGen.get()||loading||!playing)return@launch
+   delay(1200);if(gen!=playGen.get()||loading||!playing)return@launch
+   LxEngine.cancelBackgroundRaces() // 新一轮预解析先取消上一轮后台竞速,不叠加
+   val ptoken=LxEngine.currentToken() // 只捕获令牌不递增:递增会把前台解析判 stale 误杀
    val targets=listOfNotNull(queue.getOrNull(first),
     if(refillProvider!=null)queue.getOrNull(first+1) else null)
    for((ti,next) in targets.withIndex()){if(gen!=playGen.get())return@launch
@@ -484,7 +500,8 @@ object Player{
    if(n>=0){shuffleHistory.add(index);index=n;predeterminedShuffle=-1;playCurrent();ensureRefill();return}
    // 当前100首播完:整批换隐藏预拉的新100首;还没拉到就等预拉/现场拉,拉不到5秒重试,绝不回旧批
    if(switchToNextBatch())return
-   loading=true;error="正在拉新歌…";val provider=refillProvider
+   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
+   loading=true;playing=false;error="正在拉新歌…";val provider=refillProvider
    refillRetryJob?.cancel();refillRetryJob=scope.launch{
     while(refillProvider===provider&&provider!=null){
      val advanced=withContext(Dispatchers.Main){if(refillProvider===provider&&index+1<queue.size){index++;predeterminedShuffle=-1;error="";playCurrent();ensureRefill();true}else false}
@@ -615,6 +632,7 @@ object Player{
     withContext(Dispatchers.Main){onDone("已下载到 Wmusic：${song.name}")}}
    catch(e:Throwable){Stage.log(c,"download fail ${(e.message?:"").take(300)}")
     withContext(Dispatchers.Main){onDone(when{
+     (e.message?:"").contains("旧解析取消")->"下载被切歌打断，请重试下载"
      e is SecurityException->"下载文件夹授权已失效，请重新授权 Music 文件夹（首目录本身不能授权）"
      (e.message?:"").any{it in '\u4e00'..'\u9fff'}->"下载失败：${e.message}"
      else->"下载失败，请检查网络后重试"})}}}}
