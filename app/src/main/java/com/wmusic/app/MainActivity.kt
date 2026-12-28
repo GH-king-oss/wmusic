@@ -959,7 +959,13 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
 }
 
 // 搜索页状态跨播放页保留:从搜索进播放,系统返回回搜索历史置顶位置,结果/滚动不丢
-object SearchState{var query="";var results:List<Song>=emptyList();var searched=false;var scroll=0;var historyY=0}
+object SearchState{
+ var query=""
+ var results:List<Song> = emptyList()
+ var searched=false
+ var scroll=0
+ var historyY=0
+}
 @Composable fun SearchPage(onBack:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
  var query by remember{mutableStateOf(SearchState.query)}
