@@ -973,42 +973,68 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
   val t=r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
   if(!t.isNullOrBlank())doSearch(t)}
- Box{StarfieldBg()
+ Box{AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.FillBounds)
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())){
-  // 热门搜索最顶部，与搜索框拉开距离
-  Row(Modifier.padding(start=20.dp,end=20.dp,top=16.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("🔥 热门搜索",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-    Text("换一批 ⟳",color=Color(0xFFB9A8FF),fontSize=16.sp,modifier=Modifier.clickable{hot=hot.shuffled()})}
-   Spacer(Modifier.height(12.dp))
-  (0 until 5).forEach{ri->Row(Modifier.padding(horizontal=16.dp,vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-   listOf(ri,ri+5).forEach{idx->val s=hot.getOrNull(idx)
-    if(s==null){Spacer(Modifier.weight(1f));return@forEach}
-    Row(Modifier.weight(1f).clickable{doSearch(s.name)}.padding(horizontal=6.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-     Text("${idx+1}",color=if(idx==0)Color(0xFFFF3B5C) else if(idx==1)Color(0xFFFF7A3B) else if(idx<5)Pink else Color(0xFF8A7DFF),fontWeight=FontWeight.Bold,fontSize=18.sp,modifier=Modifier.width(28.dp))
-     Text(s.name+(if(idx==0)" 🔥" else if(idx==1)" ▲热" else ""),color=Color.White,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}}
-   }}
-  Spacer(Modifier.height(36.dp)) // 拉开距离
-   Row(Modifier.padding(horizontal=16.dp).fillMaxWidth()
-    .background(Brush.linearGradient(listOf(Color(0xFF1A0E4E),Color(0xFF3A0E4E))),RoundedCornerShape(30.dp)).border(2.dp,Brush.linearGradient(listOf(Cyan,Pink)),RoundedCornerShape(30.dp)).padding(horizontal=8.dp,vertical=4.dp),
+  // 定稿:星光音符+搜索 SEARCH 标题
+  Row(Modifier.padding(start=18.dp,end=20.dp,top=22.dp),verticalAlignment=Alignment.CenterVertically){
+   AsyncResImage(R.drawable.search_note,Modifier.size(width=76.dp,height=57.dp),ContentScale.Fit)
+   Spacer(Modifier.width(6.dp))
+   Text("搜索",color=Color.White,fontSize=36.sp,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.width(8.dp))
+   Text("S E A R C H",color=Color(0xFFB9A8FF),fontSize=11.sp,modifier=Modifier.padding(top=14.dp))}
+  Spacer(Modifier.height(16.dp))
+  // 定稿搜索框:深紫玻璃胶囊+青粉渐变描边,单行
+  Row(Modifier.padding(horizontal=16.dp).fillMaxWidth()
+    .background(Brush.linearGradient(listOf(Color(0xE61E0B5E),Color(0xE63A0B6E))),RoundedCornerShape(32.dp))
+    .border(1.5.dp,Brush.linearGradient(listOf(Cyan,Color(0xFF8A4DFF),Pink)),RoundedCornerShape(32.dp))
+    .padding(start=16.dp,end=6.dp,top=4.dp,bottom=4.dp),
     verticalAlignment=Alignment.CenterVertically){
-    Text("🔍",fontSize=20.sp)
+    SearchGlyph()
     TextField(value=query,onValueChange={query=it},modifier=Modifier.weight(1f).focusRequester(focus),
-     placeholder={Text("搜索歌曲、歌手、专辑",color=Color.Gray,maxLines=1,overflow=TextOverflow.Ellipsis)},singleLine=true,
+     placeholder={Text("搜索歌曲、歌手、专辑",color=Color(0xFFC9A8FF),maxLines=1,overflow=TextOverflow.Ellipsis)},singleLine=true,
      colors=TextFieldDefaults.colors(focusedContainerColor=Color.Transparent,unfocusedContainerColor=Color.Transparent,
       focusedTextColor=Color.White,unfocusedTextColor=Color.White,focusedIndicatorColor=Color.Transparent,unfocusedIndicatorColor=Color.Transparent))
-    Text("🎤",fontSize=20.sp,modifier=Modifier.clip(CircleShape).background(Pink.copy(.85f),CircleShape).padding(8.dp).clickable{
+    Box(Modifier.clip(CircleShape).clickable{
      runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-      putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}})
-    Spacer(Modifier.width(8.dp))
-    Box(Modifier.background(Brush.linearGradient(listOf(Pink,Color(0xFF8A4DFF))),RoundedCornerShape(16.dp))
-     .clickable{doSearch(query)}.padding(horizontal=20.dp,vertical=10.dp)){
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}}
+     .padding(8.dp)){MicGlyph()}
+    Box(Modifier.background(Brush.linearGradient(listOf(Color(0xFF8A4DFF),Pink)),RoundedCornerShape(26.dp))
+     .clickable{doSearch(query)}.padding(horizontal=22.dp,vertical=11.dp)){
      Text("搜索",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}}
-   Spacer(Modifier.height(16.dp))
+  Spacer(Modifier.height(26.dp))
+  Row(Modifier.padding(start=18.dp,end=20.dp),verticalAlignment=Alignment.CenterVertically){
+    AsyncResImage(R.drawable.search_flame,Modifier.size(width=24.dp,height=26.dp),ContentScale.Fit)
+    Spacer(Modifier.width(6.dp))
+    Text("热门搜索",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Text("换一批 ⟳",color=Color(0xFFD8B8FF),fontSize=16.sp,modifier=Modifier.clickable{hot=hot.shuffled()})}
+  Spacer(Modifier.height(12.dp))
+  // 定稿热门面板:深紫玻璃+渐变描边,两列,前三排名牌
+  Column(Modifier.padding(horizontal=16.dp).fillMaxWidth()
+    .background(Brush.linearGradient(listOf(Color(0xB31A0B4E),Color(0xB32A0B5E))),RoundedCornerShape(20.dp))
+    .border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.7f),Color(0xFF8A4DFF),Pink.copy(.8f))),RoundedCornerShape(20.dp))
+    .padding(horizontal=14.dp,vertical=8.dp)){
+  (0 until 5).forEach{ri->
+   Row(horizontalArrangement=Arrangement.spacedBy(14.dp)){
+   listOf(ri,ri+5).forEach{idx->val s=hot.getOrNull(idx)
+    if(s==null){Spacer(Modifier.weight(1f));return@forEach}
+    Row(Modifier.weight(1f).clickable{doSearch(s.name)}.padding(vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
+     if(idx<3)Box(Modifier.size(26.dp).background(Brush.linearGradient(
+       if(idx==0)listOf(Color(0xFFFF3B7A),Color(0xFFFF5CA8)) else if(idx==1)listOf(Color(0xFFFF8A2A),Color(0xFFFFB03A)) else listOf(Color(0xFF8A4DFF),Color(0xFFB45CFF))),
+       RoundedCornerShape(7.dp)),contentAlignment=Alignment.Center){
+       Text("${idx+1}",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
+     else Text("${idx+1}",color=Color(0xFFB45CFF),fontWeight=FontWeight.Bold,fontSize=17.sp,modifier=Modifier.width(26.dp),textAlign=TextAlign.Center)
+     Spacer(Modifier.width(10.dp))
+     Text(s.name,color=Color.White,fontSize=16.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
+     if(idx==0)AsyncResImage(R.drawable.search_flame,Modifier.size(width=16.dp,height=17.dp),ContentScale.Fit)
+     if(idx==1)Text("▲热",color=Color(0xFFFF9A2A),fontSize=13.sp,fontWeight=FontWeight.Bold)}}
+   }
+   if(ri<4)Divider(color=Color.White.copy(.10f))}}
+  Spacer(Modifier.height(26.dp))
   Row(Modifier.padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically){
-    Text("◷ 搜索历史",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+    Text("◷ 搜索历史",color=Color.White,fontSize=21.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
     Text("🗑",fontSize=18.sp,modifier=Modifier.clickable{Store.clearHistory(ctx);history=emptyList()})}
-   Spacer(Modifier.height(10.dp))
+   Spacer(Modifier.height(12.dp))
    FlowRowChips(history){doSearch(it)}
    Spacer(Modifier.height(18.dp))
   if(searched){
@@ -1021,8 +1047,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
 @Composable fun FlowRowChips(items:List<String>,onClick:(String)->Unit){
  Column(Modifier.padding(horizontal=16.dp)){
   items.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.padding(vertical=4.dp)){
-   row.forEach{h->Box(Modifier.background(Color(0xFF1A1440),RoundedCornerShape(18.dp)).border(1.dp,Color(0xFF6A5ACD),RoundedCornerShape(18.dp)).clickable{onClick(h)}.padding(horizontal=16.dp,vertical=8.dp)){
-    Text(h,color=Color.LightGray,fontSize=15.sp)}}}}}}
+   row.forEach{h->Box(Modifier.background(Brush.linearGradient(listOf(Color(0xCC2A0B6E),Color(0xCC1A0B4E))),RoundedCornerShape(22.dp)).border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.6f),Pink.copy(.7f))),RoundedCornerShape(22.dp)).clickable{onClick(h)}.padding(horizontal=18.dp,vertical=9.dp)){
+    Text(h,color=Color.White,fontSize=15.sp)}}}}}}
 
 @Composable fun LibraryPage(isDownload:Boolean,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current
