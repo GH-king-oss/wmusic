@@ -480,7 +480,7 @@ object MusicApi{
   synchronized(chartCache){chartCache.clear()}}
  private val lyricFailAt=mutableMapOf<String,Long>()
  fun lyricCached(song:Song):String?=synchronized(lyricCache){lyricCache[song.key]}
-  ?:DiskCache.lyricText(song.key)?.also{synchronized(lyricCache){lyricCache[song.key]=it}}}
+  ?:DiskCache.lyricText(song.key)?.also{synchronized(lyricCache){lyricCache[song.key]=it}}
  fun lyric(song:Song):String{
   lyricCached(song)?.let{return it}
   synchronized(lyricFailAt){val t=lyricFailAt[song.key]?:0L;if(System.currentTimeMillis()-t<5*60*1000L)return ""}
