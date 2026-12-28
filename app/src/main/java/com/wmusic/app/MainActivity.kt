@@ -194,19 +194,22 @@ object RadioEngine{
  // 选歌秒出(0.3.277,照搜索流式优化):旧版need=220/260候选根本凑不满(分类5路x30=150上限),
  // 且种子每次递增几乎永远走9000ms慢档=每次为你选歌等满预算。改够量即播:首批回来够fastNeed
  // 且已等满fastMs立即起播,不等最慢一路;不足100首由Player后台补满(fillCurrentBatch)续拉。
- private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int,fastNeed:Int=36,fastMs:Long=1000):List<Reco.Candidate>{
+ private fun parallel(tasks:List<()->List<Reco.Candidate>>,budgetMs:Long,need:Int,fastNeed:Int=36,fastMs:Long=1000,
+  onFirst:(List<Reco.Candidate>)->Unit={}):List<Reco.Candidate>{
   if(tasks.isEmpty())return emptyList()
   val ex=java.util.concurrent.Executors.newFixedThreadPool(minOf(8,tasks.size))
   val cs=java.util.concurrent.ExecutorCompletionService<List<Reco.Candidate>>(ex)
   try{val futs=tasks.map{t->cs.submit(java.util.concurrent.Callable<List<Reco.Candidate>>{runCatching{t()}.getOrDefault(emptyList())})}
-   val t0=System.currentTimeMillis();val deadline=t0+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0
+   val t0=System.currentTimeMillis();val deadline=t0+budgetMs;val raw=mutableListOf<Reco.Candidate>();var done=0;var firstFired=false
    while(done<futs.size){
     val distinct=raw.distinctBy{Reco.workKey(it.song)}.size
     if(distinct>=need)break
     if(done>=1&&distinct>=fastNeed&&System.currentTimeMillis()-t0>=fastMs)break
     val left=deadline-System.currentTimeMillis();if(left<=0)break
     val f=runCatching{cs.poll(minOf(left,200L),java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:continue
-    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
+    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())
+    if(!firstFired&&raw.isNotEmpty()){firstFired=true
+     runCatching{onFirst(raw.toList())}}} // 首路回来即暂定首歌预解析,与剩余选歌重叠
    futs.forEach{it.cancel(true)};return raw}
   finally{ex.shutdownNow()}}
  // 选歌预热(0.3.277):启动后后台备齐榜单+主页4分类首路搜索进10分钟缓存,点模式/分类命中缓存秒出,
@@ -215,13 +218,27 @@ object RadioEngine{
  fun prewarm(){
   if(!prewarmed.compareAndSet(false,true))return
   val tasks=mutableListOf<()->Unit>()
-  chartIds.take(5).forEach{id->tasks+={runCatching{MusicApi.chart(id,4000)}}}
+  chartIds.take(5).forEach{id->tasks+={runCatching{MusicApi.chart(id,3000)}}}
   listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台").forEach{cat->
    MusicCats.firstOrNull{it.name==cat}?.subs?.firstOrNull()?.let{sub->tasks+={
     runCatching{MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),1,timeoutMs=5000,minResults=18)}}}}
   val ex=java.util.concurrent.Executors.newFixedThreadPool(6){r->Thread(r,"radio-prewarm").apply{isDaemon=true}}
   tasks.forEach{t->ex.submit{runCatching{t()}}};ex.shutdown()}
- fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String):Reco.Result{
+ // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
+ // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
+ const val FIRST_CAT=20;const val FIRST_MODE=30
+ private fun frontProvisional(result:Reco.Result,prov:List<Song>,cat:String):Reco.Result{
+  if(prov.isEmpty()||result.songs.isEmpty())return result
+  val inResult=prov.filter{p->result.songs.any{it.key==p.key}}
+  val head=if(inResult.isNotEmpty())inResult.first() else prov.first()
+  val rest=result.songs.filter{it.key!=head.key}
+  val songs=(listOf(head)+rest).take(maxOf(result.songs.size,1))
+  return Reco.Result(songs,
+   result.reasons+(head.key to (result.reasons[head.key]?:"风格接近")),
+   result.categories+(head.key to (result.categories[head.key]?:cat)),
+   result.slots+(head.key to (result.slots[head.key]?:"fit")))}
+ fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String,
+  onProvisional:(List<Song>)->Unit={}):Reco.Result{
   val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
   fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
@@ -231,19 +248,32 @@ object RadioEngine{
   val tasks=mutableListOf<() -> List<Reco.Candidate>>()
   picked.forEachIndexed{idx,sub->tasks.add{
    val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
-   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=5000,minResults=18).take(30))
+   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=3500,minResults=12).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
   if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
    .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
-  val raw=parallel(tasks,4500,90,fastNeed=36,fastMs=1000)
-  return Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode())}
- fun fetchMode(ctx:android.content.Context,mode:String,batch:Long):Reco.Result{
+  var prov=emptyList<Song>()
+  val raw=parallel(tasks,3500,26,fastNeed=26,fastMs=0,onFirst={partial->
+   prov=runCatching{Brain.decide(ctx,partial,mode,cat,
+    seed=batch*1000003L+cat.hashCode(),target=3).songs}.getOrDefault(emptyList())
+   if(prov.isNotEmpty())onProvisional(prov)})
+  val result=Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
+  return frontProvisional(result,prov,cat)}
+ fun fetchMode(ctx:android.content.Context,mode:String,batch:Long,
+  onProvisional:(List<Song>)->Unit={}):Reco.Result{
+  var prov=emptyList<Song>()
+  // 熟悉/默认:本地熟歌种子零网络先暂定预解析,网络候选回来再定版置首
+  if(mode=="熟悉"||mode=="默认"){
+   prov=runCatching{Brain.decide(ctx,
+    Brain.familiarSeed(ctx,80).mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)},
+    mode,"",seed=batch*1000003L+mode.hashCode(),target=3).songs}.getOrDefault(emptyList())
+   if(prov.isNotEmpty())onProvisional(prov)}
   val tasks=mutableListOf<()->List<Reco.Candidate>>()
   // 榜单轮换
   List(4){chartIds[((batch*4+it)%chartIds.size).toInt()]}.forEach{id->tasks+={
-   MusicApi.chart(id,4000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
+   MusicApi.chart(id,3000).mapIndexed{r,song->Reco.Candidate(song,"chart","",r)}}}
   // 新歌
-  tasks+={MusicApi.chart("3779629",4000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
+  tasks+={MusicApi.chart("3779629",3000).mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
   tasks+={MusicApi.search("新歌",(batch%5+1).toInt(),timeoutMs=5000,minResults=24)
    .mapIndexed{r,song->Reco.Candidate(song,"new","",r)}}
   // 搜索长尾：53分类子目录轮换
@@ -251,7 +281,7 @@ object RadioEngine{
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
    tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
-     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=5000,minResults=18).take(30))
+     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=3500,minResults=12).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
   // 常听歌手其他歌
   val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
@@ -260,12 +290,17 @@ object RadioEngine{
   // 分类探索：低亲和分类抽1个
   val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
   tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
-    1,timeoutMs=5000,minResults=18).take(30))
+    1,timeoutMs=3500,minResults=12).take(30))
    .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
-  val raw=parallel(tasks,5000,120,fastNeed=48,fastMs=1000).toMutableList()
+  val raw=parallel(tasks,4000,39,fastNeed=39,fastMs=0,onFirst={partial->
+   if(prov.isEmpty()){
+    prov=runCatching{Brain.decide(ctx,partial,mode,"",
+     seed=batch*1000003L+mode.hashCode(),target=3).songs}.getOrDefault(emptyList())
+    if(prov.isNotEmpty())onProvisional(prov)}}).toMutableList()
   if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
-  return Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode())}
+  val result=Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode(),target=FIRST_MODE)
+  return frontProvisional(result,prov,"")}
 }
 
 @Composable fun App(){
@@ -337,8 +372,8 @@ object RadioEngine{
      val m=Store.getStr(ctx,"home_mode","默认");val cat=Store.getStr(ctx,"home_cat","")
      Player.beginPending(m+"模式");scope.launch{
       val result=withContext(Dispatchers.IO){runCatching{
-       if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"))
-       else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)}.getOrNull()}
+       if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m")){Player.preResolveProvisional(ctx,it)}
+       else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m){Player.preResolveProvisional(ctx,it)}}.getOrNull()}
       if(result!=null&&result.songs.isNotEmpty())
        Player.playListV2(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
         reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)
@@ -591,8 +626,36 @@ object ResImageCache{
 // 平台名自动识别:JS声明什么平台显示什么(含咪咕/汽水/电台等未知平台),默认名只兜底
 fun srcLabel(s:String)=PlatformRegistry.label(s)
 fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%60)}
-val coverCache=object:LinkedHashMap<String,androidx.compose.ui.graphics.ImageBitmap>(32,0.75f,true){
- override fun removeEldestEntry(e:MutableMap.MutableEntry<String,androidx.compose.ui.graphics.ImageBitmap>)=size>120}
+// 封面双档(第2次分仓):大图512px/12MiB(播放页) + 小图150px/12MiB(列表),
+// 字节封顶LRU;旧版120张不限字节理论120MiB。磁盘层80MB杀进程不重下。
+class CoverLru(private val capBytes:Int){
+ private val map=LinkedHashMap<String,androidx.compose.ui.graphics.ImageBitmap>(32,0.75f,true)
+ private fun bytes(b:androidx.compose.ui.graphics.ImageBitmap)=
+  runCatching{b.asAndroidBitmap().byteCount}.getOrDefault(b.width*b.height*4)
+ @Synchronized operator fun get(k:String)=map[k]
+ @Synchronized fun contains(k:String)=map.containsKey(k)
+ @Synchronized operator fun set(k:String,v:androidx.compose.ui.graphics.ImageBitmap){
+  map[k]=v
+  while(map.values.sumOf{bytes(it)}>capBytes&&map.size>1)map.remove(map.keys.first())}
+ @Synchronized fun clear(){map.clear()}
+ @Synchronized fun totalBytes()=map.values.sumOf{bytes(it)}}
+val coverCache=CoverLru(MemoryBudget.COVER_LARGE)
+val coverCacheSmall=CoverLru(MemoryBudget.COVER_SMALL)
+fun clearCoverCaches(){coverCache.clear();coverCacheSmall.clear()
+ synchronized(coverUrlCache){coverUrlCache.clear()}}
+fun decodeCover(bytes:ByteArray,maxPx:Int):androidx.compose.ui.graphics.ImageBitmap?{
+ val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+ var sample=1;while(bounds.outWidth/sample>maxPx||bounds.outHeight/sample>maxPx)sample*=2
+ return android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size,
+  android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()}
+fun loadCoverBytes(url:String,large:Boolean):ByteArray{
+ DiskCache.coverBytes(url)?.let{return it}
+ val u=if(url.contains("music.126.net")&&!url.contains("param="))
+  url+(if(large)"?param=500y500" else "?param=200y200") else url
+ val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
+ if(large)DiskCache.putCover(url,b) // 磁盘只存大图原字节,小图由大图采样
+ return b}
 val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>300}
 // 封面并发限流:搜索结果几十行同时补封面(酷我还要跨源搜索)形成网络风暴,抢搜索与点播解析带宽=搜索慢/加载中主因之一
@@ -610,17 +673,10 @@ fun prefetchCoverMemory(song:Song){
   try{u=runCatching{MusicApi.cover(song)}.getOrDefault("")}finally{coverFillSemaphore.release()}
   if(u.isNotEmpty())synchronized(coverUrlCache){coverUrlCache[song.key]=u}
   else synchronized(coverFailCache){coverFailCache[song.key]=System.currentTimeMillis()}}
- if(u.isEmpty()||synchronized(coverCache){coverCache.containsKey(u)})return
+ if(u.isEmpty()||coverCache.contains(u))return
  if(!coverDlSemaphore.tryAcquire())return
- try{runCatching{
-  val uu=if(u.contains("music.126.net")&&!u.contains("param="))u+"?param=500y500" else u
-  val b=Net.bytes(uu,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
-  val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
-  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
-  var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
-  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
-   android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
-   ?.also{synchronized(coverCache){coverCache[u]=it}}}}finally{coverDlSemaphore.release()}}
+ try{runCatching{decodeCover(loadCoverBytes(u,true),512)?.also{coverCache[u]=it}}}
+  finally{coverDlSemaphore.release()}}
 @Composable fun CoverImage(url:String,modifier:Modifier,song:Song?=null){
  // 封面为空（酷狗搜索/酷我榜单无字段）时自动补图，列表封面饱满显示不留占位
  var realUrl by remember(url,song?.key){mutableStateOf(
@@ -633,20 +689,11 @@ fun prefetchCoverMemory(song:Song){
     finally{coverFillSemaphore.release()}}
    if(u.isNotEmpty()){synchronized(coverUrlCache){coverUrlCache[s.key]=u};realUrl=u}
    else synchronized(coverFailCache){coverFailCache[s.key]=System.currentTimeMillis()}}}
- var bmp by remember(realUrl){mutableStateOf(synchronized(coverCache){coverCache[realUrl]})}
+ var bmp by remember(realUrl){mutableStateOf(coverCacheSmall[realUrl])}
  LaunchedEffect(realUrl){if(realUrl.isNotEmpty()&&bmp==null){
   val url=realUrl
   bmp=withContext(Dispatchers.IO){coverDlSemaphore.acquire();try{runCatching{
-   // 网易原图可超 600KB，旧上限截断 JPEG 导致解码失败无图；取 500 缩略图，上限放宽 2MB
-   val u=if(url.contains("music.126.net")&&!url.contains("param="))url+"?param=500y500" else url
-   val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
-   // 先量尺寸再采样解码：2MB 压缩图可解出上亿像素位图 OOM
-   val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
-   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
-   var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
-   android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
-    android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
-    ?.also{synchronized(coverCache){coverCache[url]=it}}
+   decodeCover(loadCoverBytes(url,false),150)?.also{coverCacheSmall[url]=it}
   }.getOrNull()}finally{coverDlSemaphore.release()}}}}
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
@@ -730,7 +777,9 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    while(done<futs.size&&raw.distinctBy{it.name+"|"+it.singer}.size<need){
     val left=deadline-System.currentTimeMillis();if(left<=0)break
     val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
-    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())}
+    done++;raw+=runCatching{f.get()}.getOrDefault(emptyList())
+    if(!firstFired&&raw.isNotEmpty()){firstFired=true
+     runCatching{onFirst(raw.toList())}}} // 首路回来即暂定首歌预解析,与剩余选歌重叠
    futs.forEach{it.cancel(true)}
    return Brain.rank(ctx,strictCatFilter(cat,raw.distinctBy{it.name+"|"+it.singer}),m)}
   finally{ex.shutdownNow()}}
@@ -739,8 +788,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   Player.beginPending(m+" · "+cat);goPlay()
   radioScope.launch{
    val result=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat)
-    var r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)
-    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m)
+    var r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m){Player.preResolveProvisional(ctx,it)}
+    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m){Player.preResolveProvisional(ctx,it)}
     r}.getOrNull()}
    catTick++
    if(gen!=pickGen.get())return@launch
@@ -753,8 +802,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   if(cat.isNotEmpty()){playCategory(cat);return} // 已选分类时点模式=新模式+原分类
   val gen=pickGen.incrementAndGet();Player.beginPending(m+"模式");goPlay();radioScope.launch{
    val result=withContext(Dispatchers.IO){runCatching{
-    var r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"))
-    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"))
+    var r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m")){Player.preResolveProvisional(ctx,it)}
+    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m")){Player.preResolveProvisional(ctx,it)}
     r}.getOrNull()}
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
@@ -1433,12 +1482,77 @@ object SearchState{
       .padding(horizontal=18.dp,vertical=9.dp)){
       Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
      if(brainBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}}}
+  item{var showClean by remember{mutableStateOf(false)}
+   MineRow("缓存清理","分类勾选 · 大脑/收藏/下载/歌单不清理"){showClean=true}
+   if(showClean){
+    var sizes by remember{mutableStateOf<Map<String,Long>>(emptyMap())}
+    var checked by remember{mutableStateOf(setOf("audio","cover","search","address","logs","navframes"))}
+    var confirm by remember{mutableStateOf(false)}
+    val cleanScope=rememberCoroutineScope()
+    fun fmtMb(b:Long)=if(b>=1024*1024)"%.1f MB".format(b/1048576.0) else "%.0f KB".format(b/1024.0)
+    LaunchedEffect(Unit){sizes=withContext(Dispatchers.IO){mapOf(
+     "audio" to DiskCache.sizeOf("audio"),"cover" to DiskCache.sizeOf("cover"),
+     "lyric" to DiskCache.sizeOf("lyric"),"navframes" to DiskCache.sizeOf("navframes"),
+     "logs" to DiskCache.logSize(),"search" to 0L,"address" to 0L)}}
+    val cats=listOf("audio" to "音频缓存","cover" to "封面缓存","lyric" to "歌词缓存（默认不勾）",
+     "search" to "搜索与榜单","address" to "地址缓存","navframes" to "导航动画帧","logs" to "日志")
+    androidx.compose.ui.window.Dialog(onDismissRequest={showClean=false}){
+     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF160B38))
+      .border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp)).padding(20.dp)){
+      Text("缓存清理",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+      Text("AI大脑、收藏、下载歌曲、歌单不在清理列表，绝不删除。",
+       color=Color(0xFFB9A8FF),fontSize=13.sp)
+      Spacer(Modifier.height(10.dp))
+      cats.forEach{(key,label)->
+       Row(Modifier.fillMaxWidth().clickable{
+        checked=if(key in checked)checked-key else checked+key}.padding(vertical=7.dp),
+        verticalAlignment=Alignment.CenterVertically){
+        Checkbox(checked=key in checked,onCheckedChange={v->
+         checked=if(v)checked+key else checked-key},
+         colors=CheckboxDefaults.colors(checkedColor=Pink,uncheckedColor=Color.Gray))
+        Text(label,color=Color.White,fontSize=15.sp,modifier=Modifier.weight(1f))
+        Text(fmtMb(sizes[key]?:0),color=Cyan,fontSize=14.sp)}}
+      Spacer(Modifier.height(14.dp))
+      if(!confirm)Row(Modifier.align(Alignment.End)){
+       Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+        .clickable{showClean=false}.padding(horizontal=20.dp,vertical=8.dp)){
+        Text("取消",color=Color.LightGray,fontSize=15.sp)}
+       Spacer(Modifier.width(10.dp))
+       Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+        .clickable{if(checked.isNotEmpty())confirm=true}
+        .padding(horizontal=22.dp,vertical=8.dp)){
+        Text("清理所选",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}
+      else Column{
+       Text("确认清理所选 ${checked.size} 类？约释放 "+
+        fmtMb(checked.sumOf{sizes[it]?:0})+"，清理后重新播放会重新缓存。",
+        color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
+       Spacer(Modifier.height(14.dp))
+       Row(Modifier.align(Alignment.End)){
+        Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+         .clickable{confirm=false}.padding(horizontal=20.dp,vertical=8.dp)){
+         Text("返回",color=Color.LightGray,fontSize=15.sp)}
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+         .clickable{cleanScope.launch{
+          val freed=withContext(Dispatchers.IO){var f=0L
+           checked.forEach{key->f+=when(key){
+            "audio"->{Player.clearMemCache();DiskCache.clearCategory("audio")}
+            "cover"->{clearCoverCaches();DiskCache.clearCategory("cover")}
+            "lyric"->{MusicApi.clearLyricCache();DiskCache.clearCategory("lyric")}
+            "search"->{MusicApi.clearSearchChartCache();0L}
+            "address"->{UrlCache.clear();0L}
+            "navframes"->DiskCache.clearCategory("navframes")
+            "logs"->DiskCache.clearLogs()
+            else->0L}};f}
+          showClean=false;showToast("已清理，释放 "+fmtMb(freed))}}
+         .padding(horizontal=22.dp,vertical=8.dp)){
+         Text("确认清理",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}}}
   item{var crash by remember{mutableStateOf("")};var stage by remember{mutableStateOf("")}
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.256"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.256\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.292"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.292\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
@@ -1474,16 +1588,9 @@ fun parseLyric(raw:String):List<LyricLine>{
  return plain.map{LyricLine(Long.MAX_VALUE,it)}}
 
 @Composable fun CoverImage(url:String,alpha:Float=1f){
- var bmp by remember(url){mutableStateOf(synchronized(coverCache){coverCache[url]})}
- LaunchedEffect(url){if(bmp==null)bmp=withContext(Dispatchers.IO){runCatching{
-  val u=if(url.contains("music.126.net")&&!url.contains("param="))url+"?param=500y500" else url
-  val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
-  val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
-  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,bounds)
-  var sample=1;while(bounds.outWidth/sample>512||bounds.outHeight/sample>512)sample*=2
-  android.graphics.BitmapFactory.decodeByteArray(b,0,b.size,
-   android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()
-   ?.also{synchronized(coverCache){coverCache[url]=it}}}.getOrNull()}}
+ var bmp by remember(url){mutableStateOf(coverCache[url])}
+ LaunchedEffect(url){if(bmp==null&&url.isNotEmpty())bmp=withContext(Dispatchers.IO){runCatching{
+  decodeCover(loadCoverBytes(url,true),512)?.also{coverCache[url]=it}}.getOrNull()}}
  if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
  else Image(painterResource(R.drawable.cover_placeholder),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
 }

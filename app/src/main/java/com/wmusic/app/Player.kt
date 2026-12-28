@@ -88,29 +88,45 @@ object Player{
  private var appCtx:Context?=null
  // 统一地址缓存400条(Speed.kt UrlCache):播放/预解析/搜索预解析/下载共用,
  // 键含音质档不串档,15分钟过期。旧Player私有32条已撤。
- private var reResolvedGen=-1
+ private var reResolveLevelGen=-1;private var reResolveLevel=0
  private fun quality()=Store.getStr(ctx(),"quality","320k")
  private fun cachedUrl(song:Song):String?=UrlCache.get(song,quality())
  private fun putUrl(song:Song,u:String){UrlCache.put(song,quality(),u,song.source)}
  private fun invalidateUrl(song:Song){UrlCache.invalidate(song,quality())}
- // 播放中链接过期（403/410等报错）：清缓存同音质重解析一次，续播原进度，不降音质
+ // 失效三级切换(第2次):1备用地址秒切续播 -> 2同音质竞速重解析 -> 3跨平台同名同歌手
+ // (resolveUrl内含跨平台兜底);三级都失败才skipFailed跳下一首,不降音质。
  private fun reResolve(song:Song,gen:Int):Boolean{
-  if(reResolvedGen==gen||!lastUrl.startsWith("http"))return false
-  reResolvedGen=gen;invalidateUrl(song);val pos=position
-  Stage.log(ctx(),"link expired, re-resolve same quality pos=$pos")
-  scope.launch{try{val u=LxEngine.resolveUrl(ctx(),song,Store.getStr(ctx(),"quality","320k"));putUrl(song,u)
+  if(!lastUrl.startsWith("http"))return false
+  if(reResolveLevelGen!=gen){reResolveLevelGen=gen;reResolveLevel=0}
+  val pos=position
+  if(reResolveLevel==0){
+   val bak=UrlCache.getBackup(song,quality())
+   if(bak!=null&&bak!=lastUrl){reResolveLevel=1
+    Stage.log(ctx(),"link expired, switch backup pos=$pos")
+    putUrl(song,bak);startMedia(bak,song,gen);if(pos>0)seekTo(pos);return true}
+   reResolveLevel=1}
+  if(reResolveLevel>=2)return false
+  reResolveLevel=2;invalidateUrl(song)
+  Stage.log(ctx(),"link expired, re-resolve race+cross pos=$pos")
+  scope.launch{try{val u=LxEngine.resolveUrl(ctx(),song,quality(),fast=true);putUrl(song,u)
    withContext(Dispatchers.Main){if(gen==playGen.get()){startMedia(u,song,gen);if(pos>0)seekTo(pos)}}}
-   catch(e:Throwable){withContext(Dispatchers.Main){if(gen==playGen.get()){loading=false;playing=false;error="链接过期重解析失败"}}}}
+   catch(e:Throwable){withContext(Dispatchers.Main){
+    if(gen==playGen.get()&&!skipFailed(gen,"失效三级全失败")){
+     loading=false;playing=false;error="链接失效，切换失败"}}}}
   return true}
  @Volatile var prefetchedHeadBytes=0
- // 最近5首整首内存缓存（总量封顶50MB，LRU淘汰）：回切/上一首秒播，不走网络不重新解析
- private val memCache=LinkedHashMap<String,ByteArray>(8,0.75f,true)
- private fun memPut(k:String,b:ByteArray){synchronized(memCache){memCache[k]=b
-  while(memCache.size>5||memCache.values.sumOf{it.size}>64*1024*1024){
-   val first=memCache.keys.firstOrNull()?:break;if(first==k&&memCache.size<=5)break;memCache.remove(first)}}}
+ // 音频内存仓16MiB/2首(第2次分仓72MiB):整首改走磁盘缓存300MB,内存只留当前+上一首;
+ // 回切命中磁盘同样秒播,不再内存囤5首64MiB挤封面/引擎。
+ private val memCache=LinkedHashMap<String,ByteArray>(4,0.75f,true)
+ private fun memPut(k:String,b:ByteArray){if(b.size>MemoryBudget.AUDIO)return
+  synchronized(memCache){memCache[k]=b
+  while(memCache.size>2||memCache.values.sumOf{it.size}>MemoryBudget.AUDIO){
+   val first=memCache.keys.firstOrNull()?:break;if(first==k&&memCache.size<=2)break;memCache.remove(first)}}}
+ fun memCacheBytes()=synchronized(memCache){memCache.values.sumOf{it.size}}
+ fun clearMemCache(){synchronized(memCache){memCache.clear()}}
  fun memCached(key:String)=synchronized(memCache){memCache.containsKey(key)}
 
- fun init(c:Context){appCtx=c.applicationContext;Net.preheat()
+ fun init(c:Context){appCtx=c.applicationContext;DiskCache.appCtx=c.applicationContext;Net.preheat()
   effect=runCatching{Effect.valueOf(Store.getStr(c,"effect","NONE"))}.getOrDefault(Effect.NONE)
   // 旧存档SAMSUNG槽位迁移到SONY(Sony XM5),已选预设不丢
   headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE").replace("SAMSUNG","SONY"))}.getOrDefault(Headphone.NONE)
@@ -130,8 +146,20 @@ object Player{
  private fun ctx()=appCtx!!
 
  /** 点模式/分类立即停旧歌进加载态:旧版选歌期间旧歌继续播十几秒,像没切过去 */
+ // 暂定首歌预解析(第2次重叠):选歌首路回来即挑暂定首3首后台解析(保护竞速不被
+ // playCurrent新令牌取消),定版置首后playCurrent直接等它结果,不串行等选满再解析。
+ private val provisionalJobs=java.util.concurrent.ConcurrentHashMap<String,Deferred<String?>>()
+ fun preResolveProvisional(c:Context,songs:List<Song>){
+  init(c)
+  songs.take(3).forEach{song->
+   if(cachedUrl(song)!=null||memCached(song.key))return@forEach
+   if(provisionalJobs.containsKey(song.key))return@forEach
+   provisionalJobs[song.key]=scope.async{
+    runCatching{LxEngine.resolveUrl(c,song,quality(),fast=true,protect=true)
+     .also{putUrl(song,it)}}.getOrNull()}}}
  fun beginPending(label:String){
   playGen.incrementAndGet();LxEngine.newResolveToken()
+  LxEngine.cancelProtectedRaces();provisionalJobs.clear()
   playJob?.cancel();prefetchJob?.cancel();watchdogJob?.cancel();refillRetryJob?.cancel()
   refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
@@ -166,18 +194,22 @@ object Player{
  fun updateRadioContext(modeName:String,category:String,provider:(()->Reco.Result)?){
   radioModeName=modeName;radioCategory=category;if(provider!=null){refillProvider=provider;radio=true;radioMode=true;queueType="radio";nextBatch=emptyList();radioGen++}
   persistQueue()}
- /** 换一批：整批换新100首，无限不循环；失败保留旧队列；连点防抖 */
+ /** 换一批(第2次):预备批已备好就整批秒换(首歌已预解析);没备好只拉先出20/30首
+  * 立即换,后台补满100+再预备下一批。旧版等满100首才换=真机13秒。失败保留旧队列。 */
  fun changeBatch(onDone:(Boolean)->Unit){
   val provider=refillProvider;if(provider==null||changingBatch){onDone(false);return}
+  if(nextBatch.isNotEmpty()){
+   val acc=nextBatch;nextBatch=emptyList();radioGen++;radioRemember(acc)
+   queue=acc;index=0;playedIdx.clear();playedOrder.clear();shuffleHistory.clear()
+   predeterminedShuffle=-1;error="";persistQueue();playCurrent();ensureRefill()
+   onDone(true);return}
   changingBatch=true;val oldQueue=queue;val oldIndex=index
   scope.launch{try{
-   val acc=mutableListOf<Song>();var zero=0;var tries=0
-   while(acc.size<radioBatchSize&&tries<8&&zero<3){tries++
-    val res=runCatching{provider()}.getOrNull();val more=res?.songs.orEmpty();if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
-    if(more.isEmpty())break
-    val add=more.filter{it.key !in radioHistoryKeys&&Reco.workKey(it) !in radioHistoryNames}
-     .distinctBy{Reco.workKey(it)}.take(radioBatchSize-acc.size)
-    if(add.isEmpty())zero++ else{zero=0;acc+=add}}
+   val res=runCatching{provider()}.getOrNull()
+   val acc=res?.songs.orEmpty()
+    .filter{it.key !in radioHistoryKeys&&Reco.workKey(it) !in radioHistoryNames}
+    .distinctBy{Reco.workKey(it)}
+   if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
    withContext(Dispatchers.Main){
     if(acc.isEmpty()){queue=oldQueue;index=oldIndex;error="换一批失败，已保留当前队列";onDone(false)}
     else{queue=acc;index=0;nextBatch=emptyList();radioGen++;radioRemember(acc)
@@ -227,7 +259,7 @@ object Player{
  /** 后台补满当前批到100首:provider每调一次换一批/翻一页,连拉到够100或连续3批无新歌为止。IO协程里调 */
  private suspend fun fillCurrentBatch(provider:()->Reco.Result):Int{
   var total=0;var zero=0;var tries=0
-  while(refillProvider===provider&&tries<8&&zero<3){
+  while(refillProvider===provider&&tries<10&&zero<3){
    val size=withContext(Dispatchers.Main){queue.size};if(size>=radioBatchSize)break
    tries++;val res=runCatching{provider()}.getOrNull();val more=res?.songs.orEmpty();if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
    if(more.isEmpty())break
@@ -235,18 +267,24 @@ object Player{
    total+=added;if(added==0)zero++ else zero=0}
   return total}
  /** 预拉下一批100首(隐藏不上屏):与本次电台全部历史去重,新批绝不含已显示/已播旧歌。IO协程里调 */
+ private val preparedBatchSize=30 // 预备批先备30首:换一批/播完秒换,换后后台补满100
  private suspend fun collectNextBatch(provider:()->Reco.Result):Int{
-  if(nextBatch.size>=radioBatchSize)return nextBatch.size
+  if(nextBatch.size>=preparedBatchSize)return nextBatch.size
   val gen=radioGen;val acc=nextBatch.toMutableList();var zero=0;var tries=0
-  while(refillProvider===provider&&radioGen==gen&&acc.size<radioBatchSize&&tries<8&&zero<3){
+  while(refillProvider===provider&&radioGen==gen&&acc.size<preparedBatchSize&&tries<4&&zero<3){
    tries++;val res=runCatching{provider()}.getOrNull();val more=res?.songs.orEmpty();if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
    if(more.isEmpty())break
    val accKeys=acc.map{it.key}.toHashSet();val accNames=acc.map{Reco.workKey(it)}.toHashSet()
    val add=more.filter{it.key !in radioHistoryKeys&&it.key !in accKeys&&Reco.workKey(it) !in radioHistoryNames&&Reco.workKey(it) !in accNames}
     .distinctBy{Reco.workKey(it)}
-    .take(radioBatchSize-acc.size)
+    .take(preparedBatchSize-acc.size)
    if(add.isEmpty())zero++ else{zero=0;acc+=add}}
-  if(refillProvider===provider&&radioGen==gen&&acc.isNotEmpty()){nextBatch=acc;radioRemember(nextBatch)}
+  if(refillProvider===provider&&radioGen==gen&&acc.isNotEmpty()){nextBatch=acc;radioRemember(nextBatch)
+   // 预备批首2首预解析:换一批点下即命中地址缓存秒出声
+   val ptoken=LxEngine.currentToken()
+   nextBatch.take(2).forEach{song->if(cachedUrl(song)==null)scope.launch{
+    runCatching{putUrl(song,LxEngine.resolveUrl(ctx(),song,quality(),
+     prefetch=true,fast=true,token=ptoken))}}}}
   return if(radioGen==gen)nextBatch.size else 0}
  private fun downRemaining()=maxOf(0,queue.size-1-index)
  /** 当前批不足100先补满;满100后只在剩<=10首时隐藏预拉下一批,队列始终只显示当前100首 */
@@ -255,7 +293,9 @@ object Player{
   val provider=refillProvider?:return
   if(refilling||System.currentTimeMillis()-refillFailAt<5000)return
   val needFill=queue.size<radioBatchSize
-  val needNext=!needFill&&downRemaining()<=10&&nextBatch.size<radioBatchSize
+  // 第2次:当前批满后就后台预备下一批30首(不等剩10首),换一批随时秒换;
+  // 预备走先出量级小批搜索,起播READY后才启动不抢首歌解析/缓冲。
+  val needNext=!needFill&&nextBatch.size<preparedBatchSize
   if(!needFill&&!needNext)return
   // 前台首歌/切歌解析加载中,补批的5路搜索x4平台不许齐发抢带宽CPU(0.3.290回归叠加项);
   // 起播READY/prepared会再调ensureRefill,这里再兜底延后重试,队列快见底(剩<=2)不延后。
@@ -264,8 +304,9 @@ object Player{
     withContext(Dispatchers.Main){ensureRefill()}}
    return}
   refilling=true;scope.launch{try{
+   if(!needFill)delay(4000) // 预备下一批延后:首歌缓冲/滚动窗口先跑,不齐发抢带宽
    val got=if(needFill)fillCurrentBatch(provider) else collectNextBatch(provider)
-   val done=withContext(Dispatchers.Main){if(needFill)queue.size>=radioBatchSize else nextBatch.size>=radioBatchSize}
+   val done=withContext(Dispatchers.Main){if(needFill)queue.size>=radioBatchSize else nextBatch.size>=preparedBatchSize}
    if(!done)refillFailAt=System.currentTimeMillis() // 没补满/没拉满先冷却,下一首起播再续拉,不连环打源
   }finally{refilling=false}}}
  /** 当前100首播完整批换新批:旧批整批下屏,新批从第1首往下播,绝不绕回旧批第一首。须在主线程调 */
@@ -312,15 +353,25 @@ object Player{
     val local=Store.downloadFile(c,song);val rawLocalUri=Store.downloadUri(c,song)
     val localUri=if(rawLocalUri.isNotEmpty()&&Store.canReadDownload(c,rawLocalUri))rawLocalUri
      else{if(rawLocalUri.isNotEmpty())Store.clearDownloadUri(c,song);""}
+    val disk=DiskCache.audioFile(song) // 音频磁盘缓存命中:回切/重播秒播不解析不走网
+    // 暂定首歌预解析已在选歌期间并行跑:直接等它的结果(重叠),不等到才从零解析
+    val provisional=provisionalJobs.remove(song.key)
     val url=if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
-     else cachedUrl(song)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"),fast=true,token=token).also{putUrl(song,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
+     else if(disk!=null)disk.absolutePath
+     else cachedUrl(song)?:provisional?.let{runCatching{
+       withTimeoutOrNull(9000){it.await()}}.getOrNull()}
+      ?:LxEngine.resolveUrl(c,song,quality(),fast=true,token=token).also{putUrl(song,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
     Stage.log(c,"resolved gen=$gen")
     if(gen!=playGen.get())return@launch
     withContext(Dispatchers.Main){if(gen==playGen.get())startMedia(url,song,gen)}
     Store.addHeard(c,song);Brain.onPlay(c,song)
-    if(url.startsWith("http")&&song.source!="dt"){memJob?.cancel();memJob=scope.launch{delay(10000);if(gen!=playGen.get())return@launch;runCatching{
-     // 当前首多链叠加进内存(4链Range),回切秒播;切歌立即放弃不抢新歌带宽
-     val b=Net.bytesMulti(url,max=24*1024*1024){gen==playGen.get()};if(b.size>100000)memPut(song.key,b)}}}
+    if(url.startsWith("http")&&song.source!="dt"){memJob?.cancel();memJob=scope.launch{
+     // 起播稳了再落磁盘缓存+预备备用地址:不抢首缓冲;切歌立即放弃
+     delay(12000);if(gen!=playGen.get()||!playing)return@launch
+     launch{runCatching{LxEngine.resolveBackup(c,song,quality())}}
+     if(DiskCache.audioFile(song)==null)runCatching{
+      val b=Net.bytesMulti(url,max=24*1024*1024){gen==playGen.get()}
+      if(b.size>100000){DiskCache.putAudio(song,b);memPut(song.key,b)}}}}
     prefetchNext(gen)
    }catch(e:Throwable){if((e.message?:"").contains("旧解析取消"))return@launch
     Stage.log(c,"play fail ${(e.message?:"").take(500)}")
@@ -339,35 +390,40 @@ object Player{
    cand=queue.indices.filter{it!=index}}
   predeterminedShuffle=cand.randomOrNull()?:-1
   return predeterminedShuffle}
+ private var lastPlayStartAt=0L;private var fastCut=false
  private fun prefetchNext(gen:Int){
-  // 预解析提前到起播后1.5秒(旧版等20秒,手动切歌时根本没预取=切歌慢主因之一);
-  // 目标与next()实际下一首一致(随机模式预定下一首),连预解析2首,链接进缓存切歌直拉;
-  // 不再下载512KB头部(旧版下完从未使用,白抢带宽)
-  val first=nextIndexPreview();if(first<0){ensureRefill();return}
+  // 滚动预解析窗口后5前2(第2次):并发3,顺序+1..+5/-1/-2,地址进统一缓存;
+  // 临过期(>=10分钟)刷新;快切(<10秒一首)收缩只保+1,停稳恢复窗口。
+  val now=System.currentTimeMillis()
+  fastCut=lastPlayStartAt>0&&now-lastPlayStartAt<10000;lastPlayStartAt=now
+  val first=nextIndexPreview()
   scope.launch{delay(1500)
-   // 封面+歌词进内存:目标=实际下一首(随机预定首)+再下一首,两首并行拉,不再只拉顺序位
-   val ts=listOfNotNull(queue.getOrNull(first),queue.getOrNull(first+1)).distinctBy{it.key}
+   val ts=if(first<0)emptyList() else listOfNotNull(queue.getOrNull(first),queue.getOrNull(first+1)).distinctBy{it.key}
    ts.forEach{s->launch{runCatching{prefetchCoverMemory(s)}}
     launch{if(MusicApi.lyricCached(s)==null)runCatching{MusicApi.lyric(s)}}}}
   prefetchJob?.cancel();prefetchJob=scope.launch{
-   // 等当前歌真正出声再预解析下一首:0.3.290起播600ms就全源竞速预解析2首,
-   // 与当前歌缓冲/用户切歌的前台解析抢引擎+HTTP队列。最多等8秒,暂停/加载中不预解析。
    var waited=0L
    while(gen==playGen.get()&&(loading||!playing)&&waited<8000){delay(250);waited+=250}
    if(gen!=playGen.get()||loading||!playing)return@launch
-   delay(1200);if(gen!=playGen.get()||loading||!playing)return@launch
-   LxEngine.cancelBackgroundRaces() // 新一轮预解析先取消上一轮后台竞速,不叠加
-   val ptoken=LxEngine.currentToken() // 只捕获令牌不递增:递增会把前台解析判 stale 误杀
-   val targets=listOfNotNull(queue.getOrNull(first),
-    if(refillProvider!=null)queue.getOrNull(first+1) else null)
-   for((ti,next) in targets.withIndex()){if(gen!=playGen.get())return@launch
-    val u=cachedUrl(next)?:runCatching{
-     LxEngine.resolveUrl(ctx(),next,Store.getStr(ctx(),"quality","320k"),prefetch=true,fast=true,token=ptoken)
-      .also{putUrl(next,it)}}.getOrNull()
-    // 下一首音乐多链叠加进内存:切歌命中整首缓存直播,不等CDN首缓冲;只拉第一目标防抢带宽
-    if(ti==0&&u!=null&&u.startsWith("http")&&next.source!="dt"&&!memCached(next.key))scope.launch{runCatching{
-     val b=Net.bytesMulti(u,max=24*1024*1024){gen==playGen.get()}
-     if(b.size>100000)memPut(next.key,b)}}}}}
+   delay(800);if(gen!=playGen.get()||loading||!playing)return@launch
+   LxEngine.cancelBackgroundRaces()
+   val ptoken=LxEngine.currentToken()
+   val offsets=if(fastCut)listOf(1) else listOf(1,2,3,4,5,-1,-2)
+   val targets=offsets.mapNotNull{off->
+     if(off==1&&first>=0)queue.getOrNull(first) else queue.getOrNull(index+off)}
+    .distinctBy{it.key}.filter{it.key!=current?.key}
+   val sem=java.util.concurrent.Semaphore(3) // 并发2-3定版取3
+   val jobs=targets.map{next->launch(Dispatchers.IO){
+    sem.acquire();try{
+     if(gen!=playGen.get())return@launch
+     val age=UrlCache.ageMs(next,quality())
+     if(age<10*60*1000L)return@launch // 窗口内新鲜地址不重复解析
+     if(age!=Long.MAX_VALUE)invalidateUrl(next) // 临过期刷新,播到时不失效
+     if(memCached(next.key)||DiskCache.audioFile(next)!=null)return@launch
+     runCatching{putUrl(next,LxEngine.resolveUrl(ctx(),next,quality(),
+      prefetch=true,fast=true,token=ptoken))}
+    }finally{sem.release()}}}
+   jobs.forEach{it.join()}}}
  private fun startMedia(url:String,song:Song,gen:Int){
   lastUrl=url;Stage.log(ctx(),"startExo dsp=${effect.name}")
   try{startExo(url,song,gen)}catch(e:Throwable){Stage.log(ctx(),"exo fail ${e.message}")

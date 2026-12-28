@@ -62,6 +62,12 @@ object LxEngine{
   java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
  private val prefetchRaces=java.util.Collections.newSetFromMap(
   java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
+ // 第2次:暂定首歌保护竞速——选歌未完就预解析,切到播放页playCurrent的新令牌
+ // 不许把它当后台取消(否则重叠白做);用户改选别的分类/模式时显式取消。
+ private val protectedRaces=java.util.Collections.newSetFromMap(
+  java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
+ fun cancelProtectedRaces(){
+  protectedRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
  private fun registerConn(raceId:Int,conn:HttpURLConnection){
   if(raceId!=0)raceConns.getOrPut(raceId){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(conn)}
@@ -472,7 +478,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   * 不写死数量);健康前2双发,其余700ms后每250ms依次加入(延迟上限1200ms);
   * 任一源明确失败立即全竞速;先成功者胜,败者HTTP真断开且不记失败账。 */
  private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,
-   onlyFile:String?=null,token:Int=0,background:Boolean=false,prefetchRace:Boolean=false):String{
+   onlyFile:String?=null,token:Int=0,background:Boolean=false,prefetchRace:Boolean=false,
+   protect:Boolean=false):String{
   val pri=if(background)2 else if(onlyFile!=null)1 else 0
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
   PlatformRegistry.init(c)
@@ -487,8 +494,9 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(raceId)
   val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
   raceCancels[raceId]=cancelled
-  if(background)backgroundRaces.add(raceId)
-  if(prefetchRace)prefetchRaces.add(raceId)
+  if(protect)protectedRaces.add(raceId)
+  else{if(background)backgroundRaces.add(raceId)
+   if(prefetchRace)prefetchRaces.add(raceId)}
   val outcomes=java.util.concurrent.LinkedBlockingQueue<Outcome>()
   val deadlineAt=System.currentTimeMillis()+deadlineMs
   val probeMs=if(deadlineMs<=9000)450 else 900
@@ -539,6 +547,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   }finally{cancelled.set(true);cancelRaceConns(raceId)
    schedulePoisonCheck(raceId,ordered.map{it.file})
    raceCancels.remove(raceId);backgroundRaces.remove(raceId);prefetchRaces.remove(raceId)
+   protectedRaces.remove(raceId)
    if(token!=0)tokenRaces[token]?.remove(raceId)}
   throw IllegalStateException(if(errs.isEmpty())"音源解析失败" else errs.distinct().joinToString("；"))}
  private fun extractUrl(r:String):String{
@@ -550,13 +559,13 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val cur=health(c,src);val sample=if(ok)ms.toDouble() else 30000.0
   Store.putStr(c,"health_$src",(cur*0.6+sample*0.4).toString())}
  @Volatile private var testSongCache:Song?=null
- fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0):String{
+ fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
   UrlCache.get(song,quality)?.let{return it}
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
   val budget=if(prefetch)7000L else if(fast)9000L else 20000L
   val bg=prefetch||token==0 // 预解析/下载/无令牌调用都是后台,前台点播可随时取消让路
-  try{val u=extractUrl(call(c,"musicUrl",song,quality,budget,token=token,background=bg,prefetchRace=prefetch))
+  try{val u=extractUrl(call(c,"musicUrl",song,quality,budget,token=token,background=bg,prefetchRace=prefetch,protect=protect))
    if(u.startsWith("http")){recordHealth(c,song.source,System.currentTimeMillis()-t0,true)
     UrlCache.put(song,quality,u,song.source);return u}
    else errs+="${song.source}/$quality 未返回链接"
@@ -574,7 +583,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   for(alt in alts){
    val left=budget-(System.currentTimeMillis()-t0);if(left<1200)break
    UrlCache.get(alt,quality)?.let{UrlCache.put(song,quality,it,alt.source);return it}
-   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token,background=bg,prefetchRace=prefetch))
+   try{val u=extractUrl(call(c,"musicUrl",alt,quality,left,token=token,background=bg,prefetchRace=prefetch,protect=protect))
     if(u.startsWith("http")){recordHealth(c,alt.source,System.currentTimeMillis()-t0,true)
      UrlCache.put(alt,quality,u,alt.source);UrlCache.put(song,quality,u,alt.source)
      status="跨平台解析成功：${alt.source}";return u}
@@ -582,6 +591,20 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   }
   recordHealth(c,song.source,System.currentTimeMillis()-t0,false)
   throw IllegalStateException("播放解析失败："+errs.distinct().joinToString("；"))}
+ /** 备用地址预备(第2次):起播后后台用健康序靠前的单源再解析一份不同地址存备用槽,
+  * 播放中失效先切备用续播不等重解析。只试前2个声明该平台的源,失败不影响播放。 */
+ fun resolveBackup(c:Context,song:Song,quality:String):String?{
+  val cur=UrlCache.get(song,quality)
+  val ordered=sources(c).filter{it.enabled}.sortedWith(compareBy(
+   {src:LxSource->val d=PlatformRegistry.declaredBy(src.file)
+    if(d.isEmpty()||song.source in d)0 else 1},
+   {src:LxSource->ResolveLedger.score(c,src.file,song.source)}))
+  for(src in ordered.take(2)){
+   val u=runCatching{extractUrl(call(c,"musicUrl",song,quality,7000,
+    onlyFile=src.file,background=true,prefetchRace=true))}.getOrNull()
+   if(u!=null&&u.startsWith("http")&&u!=cur){
+    UrlCache.putBackup(song,quality,u,src.file);return u}}
+  return null}
  /** 音源测试:指定单源解析,测速/可用/超时(20秒对齐LX)。电台源用台名测直播流。 */
  fun testSource(c:Context,src:LxSource):String{
   val t0=System.currentTimeMillis()

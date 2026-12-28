@@ -465,14 +465,26 @@ object MusicApi{
   return ""
  }
  // 歌词内存LRU(与封面同级120首):切歌/预取进内存,切到立马呈现不等待网络;失败负缓存5分钟防反复打接口
+ // 歌词仓2MiB(第2次分仓):条数200+字节封顶双限;磁盘层20MB杀进程不丢
  private val lyricCache=object:LinkedHashMap<String,String>(64,0.75f,true){
-  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>120}
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>200}
+ private fun lyricPut(key:String,text:String){synchronized(lyricCache){
+  lyricCache[key]=text
+  while(lyricCache.values.sumOf{it.length*2}>MemoryBudget.LYRIC&&lyricCache.size>1)
+   lyricCache.remove(lyricCache.keys.first())}
+  DiskCache.putLyric(key,text)}
+ fun clearLyricCache(){synchronized(lyricCache){lyricCache.clear()}
+  synchronized(lyricFailAt){lyricFailAt.clear()}}
+ fun lyricCacheBytes()=synchronized(lyricCache){lyricCache.values.sumOf{it.length*2}}
+ fun clearSearchChartCache(){synchronized(searchCache){searchCache.clear()}
+  synchronized(chartCache){chartCache.clear()}}
  private val lyricFailAt=mutableMapOf<String,Long>()
  fun lyricCached(song:Song):String?=synchronized(lyricCache){lyricCache[song.key]}
+  ?:DiskCache.lyricText(song.key)?.also{synchronized(lyricCache){lyricCache[song.key]=it}}}
  fun lyric(song:Song):String{
-  synchronized(lyricCache){lyricCache[song.key]?.let{return it}}
+  lyricCached(song)?.let{return it}
   synchronized(lyricFailAt){val t=lyricFailAt[song.key]?:0L;if(System.currentTimeMillis()-t<5*60*1000L)return ""}
-  val direct=lyricDirect(song);if(direct.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=direct};return direct}
+  val direct=lyricDirect(song);if(direct.isNotBlank()){lyricPut(song.key,direct);return direct}
   // 跨源兜底：同名同歌手换平台取歌词；时长接近优先，最多试 4 首
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
   for(q in queries){
@@ -480,7 +492,7 @@ object MusicApi{
     .filter{it.key!=song.key&&(it.name==song.name||cleanName(it.name)==cleanName(song.name))}
     .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
     .distinctBy{it.key}.take(4)
-   for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank()){synchronized(lyricCache){lyricCache[song.key]=t};return t}}
+   for(alt in cands){val t=lyricDirect(alt);if(t.isNotBlank()){lyricPut(song.key,t);return t}}
   }
   synchronized(lyricFailAt){lyricFailAt[song.key]=System.currentTimeMillis()}
   return ""

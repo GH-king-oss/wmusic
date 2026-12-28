@@ -22,6 +22,108 @@ object UrlCache{
   synchronized(map){map[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)}}
  fun invalidate(song:Song,quality:String){synchronized(map){map.remove(key(song,quality))}}
  fun size()=synchronized(map){map.size}
+ // 第2次:地址年龄(滚动窗口临过期刷新)+备用地址槽(失效三级切换第一级)+清理
+ fun ageMs(song:Song,quality:String):Long=synchronized(map){
+  val e=map[key(song,quality)]?:return Long.MAX_VALUE
+  System.currentTimeMillis()-e.at}
+ private val backup=object:LinkedHashMap<String,Entry>(32,0.75f,true){
+  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Entry>)=size>200}
+ fun putBackup(song:Song,quality:String,url:String,from:String=""){
+  if(!url.startsWith("http"))return
+  synchronized(backup){backup[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)}}
+ fun getBackup(song:Song,quality:String):String?=synchronized(backup){
+  val k=key(song,quality);val e=backup[k]
+  if(e==null)null else if(System.currentTimeMillis()-e.at>TTL){backup.remove(k);null}else e.url}
+ fun clear(){synchronized(map){map.clear()};synchronized(backup){backup.clear()}}
+}
+
+/** 内存分仓(第2次,企划4.6):总上限72MiB,每仓独立LRU不挤占别仓。
+ * 音频16+封面大12+封面小12+歌词2+小缓存4+JS引擎18+Exo/DSP8=72。 */
+object MemoryBudget{
+ const val AUDIO=16*1024*1024;const val COVER_LARGE=12*1024*1024
+ const val COVER_SMALL=12*1024*1024;const val LYRIC=2*1024*1024
+ const val SMALL=4*1024*1024;const val JS=18*1024*1024;const val EXO=8*1024*1024
+ const val TOTAL=AUDIO+COVER_LARGE+COVER_SMALL+LYRIC+SMALL+JS+EXO // 72MiB
+}
+
+/** 磁盘缓存(第2次,企划4.7):只认cacheDir下白名单子目录,物理碰不到
+ * AI大脑/收藏/下载/歌单(filesDir/prefs)。总量封顶500MB,分类LRU淘汰。 */
+object DiskCache{
+ const val AUDIO_CAP=300L*1024*1024;const val COVER_CAP=80L*1024*1024
+ const val LYRIC_CAP=20L*1024*1024;const val TOTAL_CAP=500L*1024*1024
+ @Volatile var appCtx:Context?=null
+ private fun dir(name:String):java.io.File?{
+  val c=appCtx?:RadioStations.appCtxRef?:return null
+  return java.io.File(c.cacheDir,name).apply{mkdirs()}}
+ private fun file(cat:String,key:String,ext:String):java.io.File?{
+  val d=dir(cat)?:return null;return java.io.File(d,Net.md5(key)+ext)}
+ fun audioFile(song:Song):java.io.File?{
+  val f=file("audio",song.key,".bin")?:return null
+  return if(f.exists()&&f.length()>100000){f.setLastModified(System.currentTimeMillis());f}else null}
+ fun putAudio(song:Song,bytes:ByteArray){
+  val f=file("audio",song.key,".bin")?:return
+  runCatching{val tmp=java.io.File(f.parentFile,f.name+".tmp")
+   tmp.writeBytes(bytes);if(!tmp.renameTo(f)){f.writeBytes(bytes);tmp.delete()}
+   trim("audio",AUDIO_CAP);trimTotal()}}
+ fun coverBytes(url:String):ByteArray?{
+  val f=file("cover",url,".img")?:return null
+  if(!f.exists()||f.length()==0L)return null
+  f.setLastModified(System.currentTimeMillis())
+  return runCatching{f.readBytes()}.getOrNull()}
+ fun putCover(url:String,bytes:ByteArray){
+  val f=file("cover",url,".img")?:return
+  runCatching{if(!f.exists()){f.writeBytes(bytes);trim("cover",COVER_CAP)}}}
+ fun lyricText(key:String):String?{
+  val f=file("lyric",key,".txt")?:return null
+  if(!f.exists()||f.length()==0L)return null
+  f.setLastModified(System.currentTimeMillis())
+  return runCatching{f.readText()}.getOrNull()?.ifBlank{null}}
+ fun putLyric(key:String,text:String){
+  val f=file("lyric",key,".txt")?:return
+  runCatching{f.writeText(text);trim("lyric",LYRIC_CAP)}}
+ fun sizeOf(cat:String):Long{
+  val c=appCtx?:RadioStations.appCtxRef?:return 0
+  val d=java.io.File(c.cacheDir,cat);if(!d.isDirectory)return 0
+  return d.walkTopDown().filter{it.isFile}.sumOf{it.length()}}
+ fun countOf(cat:String):Int{
+  val c=appCtx?:RadioStations.appCtxRef?:return 0
+  val d=java.io.File(c.cacheDir,cat);if(!d.isDirectory)return 0
+  return d.walkTopDown().count{it.isFile}}
+ fun trim(cat:String,cap:Long){
+  val c=appCtx?:RadioStations.appCtxRef?:return
+  val d=java.io.File(c.cacheDir,cat);if(!d.isDirectory)return
+  val files=d.walkTopDown().filter{it.isFile}.sortedBy{it.lastModified()}.toList()
+  var total=files.sumOf{it.length()}
+  for(f in files){if(total<=cap)break;val len=f.length()
+   if(runCatching{f.delete()}.getOrDefault(false))total-=len}}
+ fun trimTotal(){
+  // 总量封顶:先砍音频(最大仓)再封面/歌词,直到<=500MB
+  var guard=0
+  while(guard++<6){
+   val total=sizeOf("audio")+sizeOf("cover")+sizeOf("lyric")+sizeOf("navframes")
+   if(total<=TOTAL_CAP)return
+   val over=total-TOTAL_CAP
+   trim("audio",maxOf(0L,sizeOf("audio")-over))
+   if(sizeOf("audio")+sizeOf("cover")+sizeOf("lyric")+sizeOf("navframes")<=TOTAL_CAP)return
+   trim("cover",maxOf(0L,sizeOf("cover")-over/2))}}
+ /** 分类清理:只删白名单缓存目录;大脑/收藏/下载/歌单不在cacheDir,绝不进此列表。 */
+ fun clearCategory(cat:String):Long{
+  val before=sizeOf(cat)
+  val c=appCtx?:RadioStations.appCtxRef?:return 0
+  val d=java.io.File(c.cacheDir,cat)
+  if(d.isDirectory)d.walkTopDown().filter{it.isFile}.forEach{runCatching{it.delete()}}
+  return before}
+ fun clearLogs():Long{
+  val c=appCtx?:RadioStations.appCtxRef?:return 0
+  var freed=0L
+  listOf("stage.log","crash.log").forEach{name->
+   val f=java.io.File(c.filesDir,name)
+   if(f.exists()){freed+=f.length();runCatching{f.delete()}}}
+  return freed}
+ fun logSize():Long{
+  val c=appCtx?:RadioStations.appCtxRef?:return 0
+  return listOf("stage.log","crash.log").sumOf{
+   val f=java.io.File(c.filesDir,it);if(f.exists())f.length() else 0L}}
 }
 
 /** 解析记账：源文件 × 平台记成功率 EWMA + 成功耗时 EWMA，排序分=预期出声时间。
