@@ -127,8 +127,13 @@ object Net{
   }finally{pool.shutdownNow()}
  }
  data class Resp(val code:Int,val text:String,val headers:Map<String,String>,val url:String="")
- fun request(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int):Resp{
+ fun request(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int):Resp=
+  requestCancellable(url,method,body,headers,timeout){}
+ // 真取消版:连接一建好就回调注册,切歌/竞速败者可直接disconnect断开,不等返回堵连接池
+ fun requestCancellable(url:String,method:String,body:String,headers:Map<String,String>,timeout:Int,
+   onConn:(HttpURLConnection)->Unit):Resp{
   val c=URL(url).openConnection() as HttpURLConnection
+  runCatching{onConn(c)}
   c.connectTimeout=timeout;c.readTimeout=timeout;c.instanceFollowRedirects=true
   c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
   headers.forEach{(k,v)->runCatching{c.setRequestProperty(k,v)}}
@@ -305,6 +310,10 @@ object MusicApi{
     val a=JSONArray(parts[1]);List(a.length()){val o=a.getJSONObject(it);o.optString("n") to o.optString("i")}}
    else emptyList()}.getOrDefault(emptyList())
    if(cached.isNotEmpty())return cached}
+  // 自动识别的新平台(咪咕/汽水/电台等):子目录来自JS声明/电台分类,不写死
+  val declared=PlatformRegistry.all(c).firstOrNull{it.code==source}
+  if(source !in listOf("wy","tx","kg","kw"))
+   return declared?.charts?:emptyList()
   val list=runCatching{when(source){
    "wy"->catalogWy()
    "tx"->catalogTx()
@@ -312,7 +321,8 @@ object MusicApi{
    "kw"->catalogKw()
    else->emptyList()}}.getOrDefault(emptyList())
    .filter{it.first.isNotBlank()&&it.second.isNotBlank()}.distinctBy{it.second}
-  if(list.isEmpty())return chartSources.firstOrNull{it.first==source}?.third?:emptyList()
+  if(list.isEmpty())return declared?.charts?.ifEmpty{null}
+   ?:chartSources.firstOrNull{it.first==source}?.third?:emptyList()
   val sorted=list.sortedBy{when{
    it.first.contains("热歌")||it.first=="TOP500"->0
    it.first.contains("新歌")->1
@@ -363,8 +373,16 @@ object MusicApi{
    "tx"->chartTx(id)
    "kg"->chartKg(id)
    "kw"->chartKw(id)
-   else->chart(id)}
+   "dt"->RadioStations.songs(id) // 电台子目录=分类,点播直播流
+   "wy"->chart(id)
+   else->emptyList()} // 未知平台歌曲走chartByCtx读JS声明
   putChartCache("$source|$id",list);return list}
+ fun chartByCtx(c:Context,source:String,id:String):List<Song>{
+  if(source=="dt"){RadioStations.stations(c);return chartBy(source,id)}
+  if(source in listOf("wy","tx","kg","kw"))return chartBy(source,id)
+  // JS声明带songs的新平台子目录直接显示;没带歌曲列表的只显示目录,点开为空如实提示
+  return PlatformRegistry.all(c).firstOrNull{it.code==source}
+   ?.chartSongs?.get(id)?:emptyList()}
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()

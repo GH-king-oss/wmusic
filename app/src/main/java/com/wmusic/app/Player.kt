@@ -86,26 +86,22 @@ object Player{
  private var reverb:PresetReverb?=null;private var loud:LoudnessEnhancer?=null
  private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
  private var appCtx:Context?=null
- // 内存缓存：已解析链接 + 下一首头部字节（秒播预取）
- private val urlCache=object:LinkedHashMap<String,String>(16,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,String>)=size>32}
- private val urlCacheAt=mutableMapOf<String,Long>()
+ // 统一地址缓存400条(Speed.kt UrlCache):播放/预解析/搜索预解析/下载共用,
+ // 键含音质档不串档,15分钟过期。旧Player私有32条已撤。
  private var reResolvedGen=-1
- // 过期链接自动重解析：缓存链接15分钟过期，过期不用旧链直接同音质重解析
- // LinkedHashMap 非线程安全，IO 协程并发读写会 ConcurrentModification 闪退，统一加锁
- private fun cachedUrl(key:String):String?=synchronized(urlCache){val u=urlCache[key]?:return null
-  if(System.currentTimeMillis()-(urlCacheAt[key]?:0)>15*60*1000){urlCache.remove(key);urlCacheAt.remove(key);null}else u}
- private fun putUrl(key:String,u:String){synchronized(urlCache){urlCache[key]=u;urlCacheAt[key]=System.currentTimeMillis()}}
- private fun invalidateUrl(key:String){synchronized(urlCache){urlCache.remove(key);urlCacheAt.remove(key)}}
+ private fun quality()=Store.getStr(ctx(),"quality","320k")
+ private fun cachedUrl(song:Song):String?=UrlCache.get(song,quality())
+ private fun putUrl(song:Song,u:String){UrlCache.put(song,quality(),u,song.source)}
+ private fun invalidateUrl(song:Song){UrlCache.invalidate(song,quality())}
  // 播放中链接过期（403/410等报错）：清缓存同音质重解析一次，续播原进度，不降音质
  private fun reResolve(song:Song,gen:Int):Boolean{
   if(reResolvedGen==gen||!lastUrl.startsWith("http"))return false
-  reResolvedGen=gen;invalidateUrl(song.key);val pos=position
+  reResolvedGen=gen;invalidateUrl(song);val pos=position
   Stage.log(ctx(),"link expired, re-resolve same quality pos=$pos")
-  scope.launch{try{val u=LxEngine.resolveUrl(ctx(),song,Store.getStr(ctx(),"quality","320k"));putUrl(song.key,u)
+  scope.launch{try{val u=LxEngine.resolveUrl(ctx(),song,Store.getStr(ctx(),"quality","320k"));putUrl(song,u)
    withContext(Dispatchers.Main){if(gen==playGen.get()){startMedia(u,song,gen);if(pos>0)seekTo(pos)}}}
    catch(e:Throwable){withContext(Dispatchers.Main){if(gen==playGen.get()){loading=false;playing=false;error="链接过期重解析失败"}}}}
   return true}
- private val headCache=object:LinkedHashMap<String,ByteArray>(8,0.75f,true){override fun removeEldestEntry(e:MutableMap.MutableEntry<String,ByteArray>)=size>4}
  @Volatile var prefetchedHeadBytes=0
  // 最近5首整首内存缓存（总量封顶50MB，LRU淘汰）：回切/上一首秒播，不走网络不重新解析
  private val memCache=LinkedHashMap<String,ByteArray>(8,0.75f,true)
@@ -200,16 +196,16 @@ object Player{
  fun prefetchSearchResults(c:Context,list:List<Song>){
   init(c);if(loading)return
   val gen=playGen.get()
-  val targets=list.take(6).filter{cachedUrl(it.key)==null&&!memCached(it.key)}
+  val targets=list.take(6).filter{cachedUrl(it)==null&&!memCached(it.key)}
   if(targets.isEmpty())return
   scope.launch{delay(200)
    if(gen!=playGen.get()||loading)return@launch
    val token=LxEngine.newResolveToken()
    for(s in targets){
     if(gen!=playGen.get()||loading)return@launch
-    if(cachedUrl(s.key)!=null)continue
+    if(cachedUrl(s)!=null)continue
     runCatching{val u=LxEngine.resolveUrl(c,s,Store.getStr(c,"quality","320k"),prefetch=true,fast=true,token=token)
-     putUrl(s.key,u)}}}}
+     putUrl(s,u)}}}}
  /** 队列页点歌:保留电台续拉(旧版走playList无refill,点一次队列无限续播就丢了,播到尾绕回第一首) */
  fun playAt(i:Int){if(i !in queue.indices||i==index)return
   val target=queue[i]
@@ -308,12 +304,12 @@ object Player{
     val localUri=if(rawLocalUri.isNotEmpty()&&Store.canReadDownload(c,rawLocalUri))rawLocalUri
      else{if(rawLocalUri.isNotEmpty())Store.clearDownloadUri(c,song);""}
     val url=if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
-     else cachedUrl(song.key)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"),fast=true,token=token).also{putUrl(song.key,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
+     else cachedUrl(song)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"),fast=true,token=token).also{putUrl(song,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
     Stage.log(c,"resolved gen=$gen")
     if(gen!=playGen.get())return@launch
     withContext(Dispatchers.Main){if(gen==playGen.get())startMedia(url,song,gen)}
     Store.addHeard(c,song);Brain.onPlay(c,song)
-    if(url.startsWith("http")){memJob?.cancel();memJob=scope.launch{delay(10000);if(gen!=playGen.get())return@launch;runCatching{
+    if(url.startsWith("http")&&song.source!="dt"){memJob?.cancel();memJob=scope.launch{delay(10000);if(gen!=playGen.get())return@launch;runCatching{
      // 当前首多链叠加进内存(4链Range),回切秒播;切歌立即放弃不抢新歌带宽
      val b=Net.bytesMulti(url,max=24*1024*1024){gen==playGen.get()};if(b.size>100000)memPut(song.key,b)}}}
     prefetchNext(gen)
@@ -349,11 +345,11 @@ object Player{
    val targets=listOfNotNull(queue.getOrNull(first),
     if(refillProvider!=null)queue.getOrNull(first+1) else null)
    for((ti,next) in targets.withIndex()){if(gen!=playGen.get())return@launch
-    val u=cachedUrl(next.key)?:runCatching{
+    val u=cachedUrl(next)?:runCatching{
      LxEngine.resolveUrl(ctx(),next,Store.getStr(ctx(),"quality","320k"),prefetch=true,fast=true,token=ptoken)
-      .also{putUrl(next.key,it)}}.getOrNull()
+      .also{putUrl(next,it)}}.getOrNull()
     // 下一首音乐多链叠加进内存:切歌命中整首缓存直播,不等CDN首缓冲;只拉第一目标防抢带宽
-    if(ti==0&&u!=null&&u.startsWith("http")&&!memCached(next.key))scope.launch{runCatching{
+    if(ti==0&&u!=null&&u.startsWith("http")&&next.source!="dt"&&!memCached(next.key))scope.launch{runCatching{
      val b=Net.bytesMulti(u,max=24*1024*1024){gen==playGen.get()}
      if(b.size>100000)memPut(next.key,b)}}}}}
  private fun startMedia(url:String,song:Song,gen:Int){
@@ -398,7 +394,11 @@ object Player{
    val ds=DefaultHttpDataSource.Factory().setConnectTimeoutMs(4000).setReadTimeoutMs(8000)
     .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
     .setAllowCrossProtocolRedirects(true)
-   player.setMediaSource(ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(url)))}
+   // 电台直播多为m3u8(HLS),渐进式源播不了;按地址识别走HLS源,普通歌曲不变
+   if(url.substringBefore('?').endsWith(".m3u8",true))
+    player.setMediaSource(androidx.media3.exoplayer.hls.HlsMediaSource.Factory(ds)
+     .createMediaSource(MediaItem.fromUri(url)))
+   else player.setMediaSource(ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(url)))}
   else player.setMediaItem(MediaItem.fromUri(
    if(url.startsWith("content://")||url.startsWith("file://"))android.net.Uri.parse(url)
    else android.net.Uri.fromFile(File(url))))
@@ -587,9 +587,9 @@ object Player{
   if(!Store.hasDownloadDir(c)){onDone("请先选择下载文件夹：授权 Music 文件夹，App 会自动建 Wmusic，不用手动新建");return}
   scope.launch{
    try{val dir=Store.ensureDownloadDir(c) // 先确保Wmusic存在,建不了立刻中文报错,不白下载
-    var url=cachedUrl(song.key)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{putUrl(song.key,it)}
-    val bytes=try{Net.bytesMulti(url,max=100*1024*1024)}catch(e:Throwable){invalidateUrl(song.key)
-     url=LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"));putUrl(song.key,url);Net.bytesMulti(url,max=100*1024*1024)}
+    var url=cachedUrl(song)?:LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k")).also{putUrl(song,it)}
+    val bytes=try{Net.bytesMulti(url,max=100*1024*1024)}catch(e:Throwable){invalidateUrl(song)
+     url=LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"));putUrl(song,url);Net.bytesMulti(url,max=100*1024*1024)}
     val tree=Uri.parse(Store.downloadDirUri(c))
     // 真实格式命名:文件头魔数优先,其次URL/Content-Type;识别不了不落.audio假扩展名
     val ext=Store.detectAudioExt(bytes.copyOf(minOf(16,bytes.size)),url,Net.lastContentType)

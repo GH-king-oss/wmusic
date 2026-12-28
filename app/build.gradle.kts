@@ -12,8 +12,8 @@ android {
         applicationId = "com.wmusic.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 588
-        versionName = "0.3.288"
+        versionCode = 590
+        versionName = "0.3.290"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { isMinifyEnabled = false } }
@@ -34,6 +34,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-datasource:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1") // 电台直播m3u8
     // seven332 库带 executePendingJob：旧 taoweiji 库不推进 Promise 微任务，async handler 永远不返回
     implementation("com.github.seven332:quickjs-android:20a00380ed")
     // 0.3.6 隔离闪退：暂时不打包/不加载 mpv .so，先保证能播；后续带 Surface 再接回

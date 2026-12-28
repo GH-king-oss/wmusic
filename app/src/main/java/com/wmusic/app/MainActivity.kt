@@ -588,7 +588,8 @@ object ResImageCache{
   trailing?.invoke()
  }
 }
-fun srcLabel(s:String)=when(s){"wy"->"网易";"tx"->"QQ";"kg"->"酷狗";"kw"->"酷我";"mg"->"咪咕";else->s}
+// 平台名自动识别:JS声明什么平台显示什么(含咪咕/汽水/电台等未知平台),默认名只兜底
+fun srcLabel(s:String)=PlatformRegistry.label(s)
 fun fmt(ms:Long):String{val s=(ms/1000).toInt();return "%d:%02d".format(s/60,s%60)}
 val coverCache=object:LinkedHashMap<String,androidx.compose.ui.graphics.ImageBitmap>(32,0.75f,true){
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,androidx.compose.ui.graphics.ImageBitmap>)=size>120}
@@ -883,22 +884,26 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  var songs by remember{mutableStateOf<List<Song>>(emptyList())}
  var loading by remember{mutableStateOf(false)}
  val commonCats=listOf("热歌榜","新歌榜","飙升榜","电音榜","说唱榜")
+ // 平台自动识别:默认四平台兜底+JS声明的新平台(咪咕/汽水/电台等)与子目录自动出现,不写死
+ var platforms by remember{mutableStateOf<List<PlatformInfo>>(emptyList())}
+ LaunchedEffect(Unit){platforms=withContext(Dispatchers.IO){
+  runCatching{PlatformRegistry.chartPlatforms(ctx)}.getOrDefault(emptyList())}}
  var catalog by remember{mutableStateOf<List<Pair<String,String>>>(MusicApi.chartSources[0].third)}
- val srcLabels=listOf("全部","网易云","QQ音乐","酷狗音乐","酷我音乐")
- LaunchedEffect(srcIdx){chartIdx=0
+ val srcLabels=listOf("全部")+platforms.map{it.name}
+ LaunchedEffect(srcIdx,platforms){chartIdx=0
   if(srcIdx==0){catalog=commonCats.map{it to it}}
-  else{val src=MusicApi.chartSources[srcIdx-1];catalog=src.third
-   val cat=withContext(Dispatchers.IO){runCatching{MusicApi.chartCatalog(ctx,src.first)}.getOrDefault(emptyList())}
+  else{val src=platforms.getOrNull(srcIdx-1)?:return@LaunchedEffect;catalog=src.charts
+   val cat=withContext(Dispatchers.IO){runCatching{MusicApi.chartCatalog(ctx,src.code)}.getOrDefault(emptyList())}
    if(cat.isNotEmpty())catalog=cat}}
- LaunchedEffect(srcIdx,catalog,chartIdx){if(catalog.isEmpty())return@LaunchedEffect;loading=true
+ LaunchedEffect(srcIdx,catalog,chartIdx,platforms){if(catalog.isEmpty()||platforms.isEmpty())return@LaunchedEffect;loading=true
   val catName=catalog[chartIdx.coerceIn(0,catalog.size-1)].first
   songs=withContext(Dispatchers.IO){runCatching{
    if(srcIdx==0){
     // 全部：各源同名类目聚合，去重交错
-    val perSource=MusicApi.chartSources.map{src->
-     val cat=runCatching{MusicApi.chartCatalog(ctx,src.first)}.getOrDefault(src.third)
+    val perSource=platforms.filter{it.code!="dt"}.map{src->
+     val cat=runCatching{MusicApi.chartCatalog(ctx,src.code)}.getOrDefault(src.charts)
      val hit=cat.firstOrNull{it.first.contains(catName.removeSuffix("榜"))}?:cat.firstOrNull()
-     if(hit==null)emptyList() else runCatching{MusicApi.chartBy(src.first,hit.second)}.getOrDefault(emptyList())}
+     if(hit==null)emptyList() else runCatching{MusicApi.chartByCtx(ctx,src.code,hit.second)}.getOrDefault(emptyList())}
     val merged=mutableListOf<Song>();val seen=mutableSetOf<String>()
     // 排行榜源是多少首是多少:不截断不补齐,各源原数交错去重后全列
     val maxN=perSource.maxOfOrNull{it.size}?:0
@@ -906,8 +911,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
      val s=list[i];if(seen.add(s.name+"|"+s.singer))merged+=s}
     merged
    }else{
-    val src=MusicApi.chartSources[srcIdx-1]
-    MusicApi.chartBy(src.first,catalog[chartIdx.coerceIn(0,catalog.size-1)].second)
+    val src=platforms[srcIdx-1]
+    MusicApi.chartByCtx(ctx,src.code,catalog[chartIdx.coerceIn(0,catalog.size-1)].second)
    }}.getOrDefault(emptyList())}
   loading=false;if(songs.isEmpty())showToast("排行榜加载失败")}
  Column{
@@ -1162,7 +1167,6 @@ object SearchState{
       .padding(vertical=13.dp),contentAlignment=Alignment.Center){
       Text("还原收藏",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}
      if(favBusy){Spacer(Modifier.height(10.dp));Text("处理中…",color=Cyan,fontSize=14.sp)}}}}
-  }
   Spacer(Modifier.height(12.dp))
   TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp),
    placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
