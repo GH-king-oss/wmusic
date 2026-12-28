@@ -134,7 +134,7 @@ object PlatformRegistry{
   // 落盘重写走 declare 的同一路径：借空声明触发不了，直接删键
   runCatching{val o=JSONObject(Store.getStr(c,"lx_platforms","{}"));o.remove(file)
    Store.putStr(c,"lx_platforms",o.toString())}}
- fun declaredBy(file:String):Set<String>=byFile[file]?.keys?:emptySet()
+ fun declaredBy(file:String):Set<String> = byFile[file]?.keys?:emptySet()
  /** 全部平台：默认四平台兜底在前（带内置榜单），JS 新声明的平台随后自动出现。 */
  fun all(c:Context):List<PlatformInfo>{
   init(c)
@@ -180,7 +180,7 @@ object RadioStations{
   if(list.isNotEmpty())cache=list
   return list}
  @Volatile var appCtxRef:Context?=null
- fun categories():List<String>=stations().map{it.first}.distinct()
- fun songs(category:String):List<Song>=stations().filter{it.first==category}
+ fun categories():List<String> = stations().map{it.first}.distinct()
+ fun songs(category:String):List<Song> = stations().filter{it.first==category}
   .map{(cat,name,_)->Song(name,name,"直播电台",cat,"dt",0,"","128k",cat)}
 }
