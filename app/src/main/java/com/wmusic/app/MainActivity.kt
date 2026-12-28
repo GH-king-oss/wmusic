@@ -279,7 +279,7 @@ object RadioEngine{
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
   launch{delay(2500);runCatching{RadioEngine.prewarm()}} // 首帧后预热选歌缓存,不抢启动
-  listOf(R.drawable.fav_card,R.drawable.down_card,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
+  listOf(R.drawable.fav_top,R.drawable.down_top,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
  BackHandler(enabled=overlay!=Overlay.NONE||tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.HOME;mineReturn=false}} // 我的/收藏/下载系统返回秒显示主页不退出App;二级页返回上一页(音源/歌单回我的,搜索/榜单回主页)
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
@@ -1112,31 +1112,23 @@ object SearchState{
   if(isDownload)Store.scanDownloads(ctx) else Store.fav(ctx)}}
  var query by remember{mutableStateOf("")}
  var batch by remember{mutableStateOf(false)}
+ var favMenu by remember{mutableStateOf(false)}
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
  Column{
-  Row(Modifier.padding(start=16.dp,end=8.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
-   Column(Modifier.weight(1f)){
-    Row(verticalAlignment=Alignment.CenterVertically){
-     Text(if(isDownload)"下载" else "收藏",color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Bold)
-     Text("  ●",color=Pink,fontSize=10.sp)}
-    Text(if(isDownload)"本地已下载歌曲" else "本地收藏歌曲",color=Color(0xFFB9A8FF),fontSize=13.sp)}
-   Box(Modifier.size(38.dp).clip(CircleShape).border(1.dp,Color.White.copy(.35f),CircleShape)
-    .clickable{if(isDownload)batch=!batch},contentAlignment=Alignment.Center){
-    Text("···",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)}}
-  Spacer(Modifier.height(12.dp))
-  Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().height(138.dp).clip(RoundedCornerShape(16.dp))
-   .border(1.dp,Pink.copy(.65f),RoundedCornerShape(16.dp))){
-   AsyncResImage(if(isDownload)R.drawable.down_card else R.drawable.fav_card,Modifier.fillMaxSize())
-   Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xFF12082E),Color(0x8812082E),Color.Transparent))))
-   Column(Modifier.padding(18.dp)){
-    Box(Modifier.size(38.dp).clip(CircleShape).background(Pink.copy(.25f),CircleShape)
-     .border(1.dp,Pink.copy(.7f),CircleShape),contentAlignment=Alignment.Center){
-     Text(if(isDownload)"↓" else "♡",color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)}
-    Spacer(Modifier.height(8.dp))
-    Text(if(isDownload)"我的下载" else "我的收藏",color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Bold)
-    Text("${songs.size} 首",color=Color.White.copy(.9f),fontSize=14.sp)
-    Text(if(isDownload)"把喜欢的歌，下载到本地" else "把喜欢的歌，留在这里",color=Color(0xFFE8D9FF),fontSize=13.sp)}}
-  Spacer(Modifier.height(14.dp))
+  // 收藏/下载定稿图(2026-12-28):上部分整段原图素材(玻璃图标+标题+银河大卡,无全部/随机标签),
+  // 顶部下移避状态栏(statusBarsPadding外再加18dp),整体按宽等比适配手机;首数动态叠真实数
+  Spacer(Modifier.height(18.dp))
+  BoxWithConstraints(Modifier.fillMaxWidth()){
+   val tw=maxWidth.value; val iw=if(isDownload)1152f else 1076f; val ih=if(isDownload)884f else 792f
+   val u=tw/iw
+   Box(Modifier.fillMaxWidth().height((ih*u).dp)){
+    AsyncResImage(if(isDownload)R.drawable.down_top else R.drawable.fav_top,Modifier.fillMaxSize(),ContentScale.FillBounds)
+    Text("${songs.size} 首",color=Color(0xFFF0B4FF),fontSize=(46*u).sp,
+     modifier=Modifier.offset(x=((if(isDownload)68 else 62)*u).dp,y=((if(isDownload)470 else 420)*u).dp))
+    // 右上···透明热区:下载=批量删除开关,收藏=备份/还原菜单(功能保留,界面按定稿图)
+    Box(Modifier.align(Alignment.TopEnd).offset(x=(-6*u).dp,y=(34*u).dp).size((120*u).dp)
+     .clickable{if(isDownload)batch=!batch else favMenu=true})}}
+  Spacer(Modifier.height(2.dp))
   if(!isDownload){val favScope=rememberCoroutineScope();var favBusy by remember{mutableStateOf(false)}
    val favExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
     if(uri!=null){favBusy=true;favScope.launch{
@@ -1154,21 +1146,27 @@ object SearchState{
       Brain.importFavorites(ctx,text)}}
      if(r.isSuccess)songs=withContext(Dispatchers.IO){Store.fav(ctx)}
      favBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
-   Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-    Box(Modifier.background(Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(16.dp))
-     .clickable(enabled=!favBusy){favExporter.launch("wmusic-favorites-backup.json")}
-     .padding(horizontal=18.dp,vertical=9.dp)){
-     Text("备份收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
-    Box(Modifier.background(Color(0xFF241A4D),RoundedCornerShape(16.dp))
-     .border(1.dp,Color.White.copy(.25f),RoundedCornerShape(16.dp))
-     .clickable(enabled=!favBusy){favImporter.launch(arrayOf("application/json","*/*"))}
-     .padding(horizontal=18.dp,vertical=9.dp)){
-     Text("还原收藏",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}
-    if(favBusy)Text("处理中…",color=Cyan,fontSize=14.sp,modifier=Modifier.align(Alignment.CenterVertically))}
-   Spacer(Modifier.height(12.dp))}
-  TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth(),
+   if(favMenu)androidx.compose.ui.window.Dialog(onDismissRequest={favMenu=false}){
+    Column(Modifier.background(Brush.verticalGradient(listOf(Color(0xFF2A1160),Color(0xFF160A38))),RoundedCornerShape(20.dp))
+     .border(1.dp,Pink.copy(.6f),RoundedCornerShape(20.dp)).padding(22.dp)){
+     Text("收藏备份还原",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)
+     Spacer(Modifier.height(16.dp))
+     Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Pink,Cyan)),RoundedCornerShape(14.dp))
+      .clickable(enabled=!favBusy){favMenu=false;favExporter.launch("wmusic-favorites-backup.json")}
+      .padding(vertical=13.dp),contentAlignment=Alignment.Center){
+      Text("备份收藏",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}
+     Spacer(Modifier.height(12.dp))
+     Box(Modifier.fillMaxWidth().background(Color(0xFF241A4D),RoundedCornerShape(14.dp))
+      .border(1.dp,Color.White.copy(.25f),RoundedCornerShape(14.dp))
+      .clickable(enabled=!favBusy){favMenu=false;favImporter.launch(arrayOf("application/json","*/*"))}
+      .padding(vertical=13.dp),contentAlignment=Alignment.Center){
+      Text("还原收藏",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}
+     if(favBusy){Spacer(Modifier.height(10.dp));Text("处理中…",color=Cyan,fontSize=14.sp)}}}}
+  }
+  Spacer(Modifier.height(12.dp))
+  TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp),
    placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
-   colors=TextFieldDefaults.colors(focusedContainerColor=Card,unfocusedContainerColor=Card,focusedTextColor=Color.White,unfocusedTextColor=Color.White,
+   shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
   if(batch&&isDownload)Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Button(onClick={val all=songs;songs=emptyList();batch=false
@@ -1274,7 +1272,7 @@ object SearchState{
   Spacer(Modifier.height(12.dp))
   TextField(value=url,onValueChange={url=it},modifier=Modifier.padding(horizontal=16.dp).fillMaxWidth(),
    placeholder={Text("在线导入：粘贴音源脚本链接",color=Color.Gray)},singleLine=true,
-   colors=TextFieldDefaults.colors(focusedContainerColor=Card,unfocusedContainerColor=Card,focusedTextColor=Color.White,unfocusedTextColor=Color.White,
+   shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
   Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Button(enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
