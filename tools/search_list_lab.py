@@ -13,7 +13,7 @@ def checks():
  ck('bar margin45 h125','padding(horizontal=px(45)).fillMaxWidth().height(px(125))' in kt)
  ck('button original 248x91 grad','px(248)' in kt and '0xFF731DFC' in kt and '0xFFF737DA' in kt)
  ck('magnifier original asset','R.drawable.search_magnifier' in kt)
- ck('mic original small','R.drawable.search_mic' in kt and 'width=px(52),height=px(65)' in kt)
+ ck('mic original small','R.drawable.search_mic' in kt and 'width=px(48),height=px(63)' in kt)
  ck('no hand glyph in search bar','SearchGlyph(px(56))' not in kt and 'MicGlyph(px(46))' not in kt)
  for n in ['search_note','search_flame','search_magnifier','search_mic']:
   im=asset(n).convert('RGBA'); a=np.asarray(im)[:,:,3]
@@ -21,9 +21,9 @@ def checks():
   ck(f'{n} icon visible',(a>180).mean()>(0.008 if n=='search_mic' else 0.02))
  # 弧线提亮位置不动:背景底部亮度>原图同区*0.95(提亮后)
  bg=np.asarray(asset('search_bg').convert('RGB')).astype(float)
- src=np.asarray(Image.open('/home/hatch/workspace/user/files/1000503412_20_ozep.jpg').convert('RGB').resize((864,1536))).astype(float)
- ck('arc brighter',bg[1250:1500].mean()>src[1250:1500].mean()*1.05)
- ck('bg size',asset('search_bg').size==(864,1536))
+ src=np.asarray(Image.open('/home/hatch/workspace/user/files/1000503412_20_ozep.jpg').convert('RGB')).astype(float)
+ ck('arc original sharp',np.abs(bg[60:170,80:700]-src[60:170,80:700]).mean()<12)
+ ck('bg size',asset('search_bg').size==(1152,2560))
  # 历史对齐
  ck('history icon offset align','size(px(54)).offset(y=px(5))' in kt and 'lineHeight=fs(66)' in kt)
  # 滚动置顶模拟
@@ -36,7 +36,7 @@ def checks():
  ck('SearchState object','object SearchState' in kt)
  ck('results saved','SearchState.results=part' in kt)
  ck('scroll saved','snapshotFlow{scrollState.value}' in kt)
- ck('no autofocus on return','if(!searched)launch{repeat(6)' in kt)
+ ck('home search autofocus only via flag','SearchState.autoKeyboard=true' in kt and 'if(autoKb)launch{repeat(6)' in kt)
  # 播放返回来源
  for src_name in ['search','chart','playlists','download','fav','home']:
   ck(f'playReturn {src_name}',f'playReturn="{src_name}"' in kt)
@@ -47,7 +47,7 @@ def checks():
  ck('keyboard nav hide','searchKeyboardOpen=overlay==Overlay.SEARCH&&imeBottom>0' in kt)
  ck('fav redesign not in','fav_hero' not in kt and 'fav_heart' not in kt)
  ck('brace balance',kt.count('{')==kt.count('}'))
- ck('version 285','"0.3.285"' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
+ ck('version 286','"0.3.286"' in open('/home/hatch/workspace/wmusic/app/build.gradle.kts').read())
  return c
 for r in range(1,4):
  c=checks(); bad=[n for n,ok in c if not ok]

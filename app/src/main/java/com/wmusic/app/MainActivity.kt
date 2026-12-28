@@ -295,7 +295,7 @@ object RadioEngine{
     overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={playReturn="chart";overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.PLAYLISTS->PlaylistsPage(showToast=::showToast,goPlay={playReturn="playlists";overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.SOURCES->SourcesPage(showToast=::showToast)
-    tab==Tab.HOME->HomePage(openSearch={overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={playReturn="home";tab=Tab.PLAY})
+    tab==Tab.HOME->HomePage(openSearch={SearchState.autoKeyboard=true;SearchState.scroll=0;overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={playReturn="home";tab=Tab.PLAY})
     tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){playReturn="download";tab=Tab.PLAY}
     tab==Tab.FAV->LibraryPage(false,::showToast){playReturn="fav";tab=Tab.PLAY}
     tab==Tab.PLAY->PlayPage(::showToast){when(playReturn){
@@ -968,6 +968,7 @@ object SearchState{
  var searched=false
  var scroll=0
  var historyY=0
+ var autoKeyboard=false // 主页点搜索栏直达:进搜索页自动打开输入法;播放页返回不置位,不弹键盘
 }
 @Composable fun SearchPage(onBack:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
@@ -981,7 +982,7 @@ object SearchState{
  var hot by remember{mutableStateOf<List<Song>>(emptyList())}
  var history by remember{mutableStateOf<List<String>>(Store.history(ctx))}
  val focus=remember{FocusRequester()};val keyboard=LocalSoftwareKeyboardController.current
- LaunchedEffect(Unit){if(!searched)launch{repeat(6){delay(if(it==0)120 else 250);runCatching{focus.requestFocus()};keyboard?.show()}}
+ LaunchedEffect(Unit){val autoKb=SearchState.autoKeyboard;SearchState.autoKeyboard=false;if(autoKb)launch{repeat(6){delay(if(it==0)120 else 250);runCatching{focus.requestFocus()};keyboard?.show()}}
   hot=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3778678").take(10)}.getOrDefault(emptyList())}}
  var searchGen by remember{mutableIntStateOf(0)}
  fun doSearch(q:String){if(q.isBlank())return;query=q;loading=true;searched=true;results=emptyList()
@@ -1017,10 +1018,10 @@ object SearchState{
   Row(Modifier.padding(horizontal=px(45)).fillMaxWidth().height(px(125))
     .background(Brush.linearGradient(listOf(Color(0xD91E0B5E),Color(0xD93A0B6E))),RoundedCornerShape(px(62)))
     .border(px(3),Brush.linearGradient(listOf(Cyan,Color(0xFF8A4DFF),Pink)),RoundedCornerShape(px(62)))
-    .padding(start=px(42),end=px(14)),
+    .padding(start=px(55),end=px(14)),
     verticalAlignment=Alignment.CenterVertically){
-    AsyncResImage(R.drawable.search_magnifier,Modifier.size(width=px(64),height=px(66)),ContentScale.Fit)
-    Spacer(Modifier.width(px(30)))
+    AsyncResImage(R.drawable.search_magnifier,Modifier.size(width=px(55),height=px(57)),ContentScale.Fit)
+    Spacer(Modifier.width(px(38)))
     Box(Modifier.weight(1f)){
      if(query.isEmpty())Text("搜索歌曲、歌手、专辑",color=Color(0xFFC9A8FF),fontSize=fs(50),maxLines=1)
      BasicTextField(value=query,onValueChange={query=it;SearchState.query=it},singleLine=true,
@@ -1032,7 +1033,7 @@ object SearchState{
      runCatching{voice.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply{
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
       putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN")})}.onFailure{showToast("语音搜索不可用")}}
-     .padding(horizontal=px(34),vertical=px(24))){AsyncResImage(R.drawable.search_mic,Modifier.size(width=px(52),height=px(65)),ContentScale.Fit)}
+     .padding(horizontal=px(38),vertical=px(24))){AsyncResImage(R.drawable.search_mic,Modifier.size(width=px(48),height=px(63)),ContentScale.Fit)}
     Box(Modifier.width(px(248)).height(px(91))
      .background(Brush.linearGradient(listOf(Color(0xFF731DFC),Color(0xFFC40EDC),Color(0xFFF737DA))),RoundedCornerShape(px(46)))
      .border(px(2),Color(0xFFFFB8F2).copy(.85f),RoundedCornerShape(px(46)))
