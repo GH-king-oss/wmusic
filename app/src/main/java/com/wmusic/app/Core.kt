@@ -170,7 +170,7 @@ object Net{
   // 手动跟重定向(含https->http降级,HttpURLConnection自动跟随跨协议会停在3xx误判false);
   // 3xx带Location即视为可达并跟一跳,最多3跳,跳满仍3xx+Location也算可达不判死。
   // HLS按全串含.m3u8判定(Hit FM代理地址.m3u8在?后),或内容含#EXTM3U,或Content-Type为mpegurl。
-  return try{var cur=url;var hops=0
+  try{var cur=url;var hops=0
    while(true){
     val c=URL(cur).openConnection() as HttpURLConnection
     c.connectTimeout=timeoutMs;c.readTimeout=timeoutMs;c.instanceFollowRedirects=false
@@ -191,7 +191,8 @@ object Net{
     val head=String(buf,0,n,Charsets.UTF_8)
     return if(url.contains(".m3u8",true)||cur.contains(".m3u8",true)||ctype.contains("mpegurl"))
      head.contains("#EXTM3U") else true}
-  }catch(e:Exception){false}}
+  }catch(e:Exception){return false}
+  return false}
  fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
 }

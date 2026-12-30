@@ -11,7 +11,7 @@ import java.io.File
  * 形态类(音乐视频/播客/ASMR/短视频二创/纯人声/乐器翻奏)走同一金池但不混入其它分类首条(按分类隔离)。 */
 object GoldPool{
  // gold_keywords: level1|level2 -> 5金词(槽1锚点/2风格/3场景情绪/4声学/5语种年代桶,权重1.0/0.9/0.8/0.8/0.7)
- val goldKeywords:Map<String,List<String>>=mapOf(
+ val goldKeywords:Map<String,List<String>> by lazy{mapOf(
 "甜美女声|甜歌女声" to listOf("甜歌女声","女声甜歌","治愈女声","清甜女声","轻柔女声"),
 "甜美女声|气声治愈女声" to listOf("气声治愈","治愈女声","气声女声","温柔女声","舒缓女声"),
 "甜美女声|甜美翻唱" to listOf("甜美翻唱","女声翻唱","甜歌翻唱","轻柔翻唱","治愈翻唱"),
@@ -290,7 +290,7 @@ object GoldPool{
 "乐器/翻奏|小提琴" to listOf("小提琴翻奏","小提琴演奏","小提琴音乐","小提琴纯音","小提琴名曲"),
 "乐器/翻奏|架子鼓" to listOf("架子鼓翻奏","架子鼓演奏","架子鼓音乐","鼓演奏","架子鼓"),
 "乐器/翻奏|尤克里里" to listOf("尤克里里翻奏","尤克里里弹唱","尤克里里演奏","尤克里里音乐","尤克里里"),
-"乐器/翻奏|乐器翻奏/伴奏" to listOf("乐器翻奏","乐器伴奏","器乐翻奏","伴奏音乐","纯音乐演奏"))
+"乐器/翻奏|乐器翻奏/伴奏" to listOf("乐器翻奏","乐器伴奏","器乐翻奏","伴奏音乐","纯音乐演奏"))}
  private val slotWeight=listOf(1.0,0.9,0.8,0.8,0.7)
  fun words(cat:String,sub:String):List<String> =
   goldKeywords["$cat|$sub"]?:listOf(sub)
