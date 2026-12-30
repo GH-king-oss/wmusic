@@ -522,7 +522,7 @@ object Player{
      DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(dsp)).build()}
    val loadControl=DefaultLoadControl.Builder()
      .setBufferDurationsMs(if(exoIsLive)30000 else 15000,if(exoIsLive)60000 else 30000,
-      if(exoIsLive)500 else 250,if(exoIsLive)3000 else 600).build()
+      if(exoIsLive)3000 else 250,if(exoIsLive)5000 else 600).build()
      // 歌曲:小缓冲先出声后台补满(不变);电台:大缓冲抗抖,断续重缓冲等3秒不频繁卡
    ExoPlayer.Builder(c,renderers).setLoadControl(loadControl).build().also{pl->
     pl.addListener(object:androidx.media3.common.Player.Listener{
@@ -564,7 +564,7 @@ object Player{
    val ds=DefaultHttpDataSource.Factory()
     .setConnectTimeoutMs(if(isLive(song))15000 else 4000) // 电台慢台等15秒连接,歌曲4秒不变
     .setReadTimeoutMs(if(isLive(song))20000 else 8000) // 电台读超时20秒,歌曲8秒不变
-    .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+    .setUserAgent(if(isLive(song))"Lavf/60.16.100" else "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36") // 电台隔离:StreamTheWorld对浏览器UA 32KB断流,歌曲UA不变
     .setAllowCrossProtocolRedirects(true)
    // 电台直播多为m3u8(HLS),渐进式源播不了;按地址识别走HLS源,普通歌曲不变
    // 全串含.m3u8即HLS(Hit FM代理地址.m3u8在?后,只看?前误判渐进源必失败)+显式M3U8 mime
@@ -588,7 +588,7 @@ object Player{
   val player=MediaPlayer()
   player.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
   if(url.startsWith("http"))player.setDataSource(ctx(),android.net.Uri.parse(url),
-   mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"))
+   mapOf("User-Agent" to if(isLive(song))"Lavf/60.16.100" else "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"))
   else if(url.startsWith("content://")||url.startsWith("file://"))player.setDataSource(ctx(),android.net.Uri.parse(url))
   else if(url.startsWith("mem://"))throw IllegalStateException("内存缓存播放失败")
   else player.setDataSource(url)

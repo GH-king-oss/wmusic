@@ -36,7 +36,7 @@ check('SubCat只留name/pri','data class SubCat(val name:String,val pri:String)'
 check('点击读索引', 'GoldPool.first(ctx,cat,mode)' in main and 'GoldPool.candidates(ctx,cat)' in main)
 check('800ms硬超时', 'while(System.currentTimeMillis()-t0<800)' in main)
 check('fallback链', 'GoldPool.fallbackSongs(ctx,cat,30)' in main)
-check('不全量预热(只主页4类)', 'listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")' in main)
+check('主页4类先行其余错峰', 'gold-prewarm-rest' in main)
 check('造池后台单飞', 'building.add(cat)' in gold and 'newFixedThreadPool(2)' in gold)
 check('准金/动态冻结', 'quasi' not in gold.lower().replace('准金/补量/动态词冻结','') and 'dynamic' not in gold.lower())
 check('失败冷却+跳3fallback', 'markFailed' in gold and 'skip3 fallback' in player and 'consecutiveFails>=3' in player)
@@ -44,7 +44,7 @@ check('备选不同歌曲/音源', 'usedWork' in gold and 'usedSrc' in gold)
 # 4 音源地址内置+更新
 check('三源地址内置', lx.count('builtinSources')>=2 and 'ensureBuiltinSources(c)' in lx)
 check('删/停用不塞回标记', 'builtin_js_' in lx and 'Store.putStrSync(c,flag,"1")' in lx)
-check('更新音源按钮在全部测试后', main.index('全部测试')<main.index('更新音源'))
+check('更新音源按钮已取消', 'Text("更新音源")' not in main)
 check('更新保留启用/位置', 'old?.enabled?:true' in lx and 'minOf(oldIdx,l.size)' in lx)
 check('在线导入记地址', 'url.trim())' in lx and 'val url:String=""' in lx)
 # 5 时序模拟:索引命中本地组队 vs 冷池800兜底 vs 旧实时搜

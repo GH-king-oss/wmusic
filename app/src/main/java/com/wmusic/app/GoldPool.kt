@@ -322,8 +322,8 @@ object GoldPool{
     if(e.song.name.isNotBlank())byCat.getOrPut(e.level1){mutableListOf()}+=e}
    byCat.forEach{(k,v)->pool[k]=v}}}
  @Synchronized private fun save(c:Context){runCatching{
-  val pa=JSONArray();pool.entries.sortedByDescending{it.value.maxOfOrNull{e->e.at}?:0L}.take(16)
-   .forEach{(_,list)->list.take(150).forEach{e->pa.put(JSONObject()
+  val pa=JSONArray();pool.entries.sortedByDescending{it.value.maxOfOrNull{e->e.at}?:0L}.take(60)
+   .forEach{(_,list)->list.take(80).forEach{e->pa.put(JSONObject()
     .put("pool_id",e.level1+"_"+e.level2+"_gold_v1").put("level1",e.level1).put("level2",e.level2)
     .put("mode","default").put("track_id",e.song.key).put("song",e.song.toJson())
     .put("source_layer","gold").put("source_keyword",e.keyword).put("gold_hit_count",e.hit)

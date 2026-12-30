@@ -174,7 +174,7 @@ object Net{
    while(true){
     val c=URL(cur).openConnection() as HttpURLConnection
     c.connectTimeout=timeoutMs;c.readTimeout=timeoutMs;c.instanceFollowRedirects=false
-    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+    c.setRequestProperty("User-Agent","Lavf/60.16.100")
     val code=c.responseCode
     if(code in 300..399){
      val loc=c.getHeaderField("Location");runCatching{c.disconnect()}

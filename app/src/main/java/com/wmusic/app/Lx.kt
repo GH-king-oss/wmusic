@@ -171,12 +171,13 @@ object LxEngine{
    Store.putStrSync(c,"radio_js_v3","1")
    Store.putStrSync(c,"radio_js_v2","1")
    Store.putStrSync(c,"radio_js_v1","1")}}
- // 内置三源按地址添加(不塞脚本进APK):首次后台按地址下载导入并启用;
+ // 内置四源按地址添加(不塞脚本进APK):首次后台按地址下载导入并启用;
  // 成功/已存在即记标记,之后用户删掉/停用都尊重不塞回;下载失败不记标记下次重试。
  val builtinSources=listOf(
   "六源合一" to "https://hebijunge.github.io/musicfree-plugins/plugins/lx.plugin.js",
   "墨澜聚合音源" to "https://anhe-player.loc.cc/sources/7cbc09c499.js",
-  "星尘音乐源" to "https://anhe-player.loc.cc/sources/6f254c802c.js")
+  "星尘音乐源" to "https://anhe-player.loc.cc/sources/6f254c802c.js",
+  "fish_music" to "https://lx-ms.pages.dev/src/fish/latest.js")
  @Volatile private var builtinStarted=false
  private fun ensureBuiltinSources(c:Context){
   if(builtinStarted)return;builtinStarted=true
@@ -189,6 +190,8 @@ object LxEngine{
      if(exist.url.isBlank())saveSources(c,sources(c).map{
       if(it.file==exist.file)it.copy(url=url) else it})
     }else importOnline(c,url,front=false)
+    // 导入后核验真在列表才记标记;没装上不记,下次启动重试(防真机只有电台源)
+    require(sources(c).any{it.name==name}){"builtin source not installed $name"}
     Store.putStrSync(c,flag,"1")
    }.onFailure{Stage.log(c,"builtin source fail $name ${it.message}")}}
   }.apply{isDaemon=true;name="lx-builtin"}.start()}

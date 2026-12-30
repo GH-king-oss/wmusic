@@ -225,8 +225,12 @@ object RadioEngine{
   chartIds.take(5).forEach{id->Thread{runCatching{MusicApi.chart(id,3000)}}
    .apply{isDaemon=true;name="chart-prewarm"}.start()}
   // 只预造主页4分类金池(默认模式首条),不做53类/三模式全量预热;其余分类点击时后台造+800ms兜底
-  listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台").forEach{cat->
-   GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}
+  val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
+  home4.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
+  // 其余49分类后台错峰造池(8秒一类,只造缺失/过期,buildAsync自带新鲜守卫),不抢启动/点歌
+  Thread{MusicCats.map{it.name}.filter{it !in home4}.forEach{cat->
+   runCatching{Thread.sleep(8000)};runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
+   .apply{isDaemon=true;name="gold-prewarm-rest"}.start()}
  // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
  // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
  const val FIRST_CAT=20;const val FIRST_MODE=30
@@ -1411,11 +1415,7 @@ object SearchState{
     for(src in sources){testing=testing+src.file
      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
      testResults=testResults+(src.file to r);testing=testing-src.file}
-    showToast("音源测试完成") }}){Text("全部测试")}
-   Button(enabled=!busy&&sources.any{it.url.isNotBlank()},onClick={busy=true;scope.launch{
-    val r=withContext(Dispatchers.IO){runCatching{LxEngine.updateSources(ctx)}}
-    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
-    showToast(r.fold({it},{"更新失败：${it.message}"}))}}){Text("更新音源")}}
+    showToast("音源测试完成") }}){Text("全部测试")}}
   if(busy)Text("导入中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp))
   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(sources){s->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp),
@@ -1630,8 +1630,8 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.292"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.292\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.304"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.304\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){

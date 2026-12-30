@@ -1,4 +1,4 @@
-# 0.3.303 电台专属通道实验室:静态核对+竞速/切线模拟+港台线路实测探活(VM网络,非真机)
+# 0.3.304 电台专属通道实验室:静态核对+竞速/切线模拟+港台线路实测探活(VM网络,非真机)
 import json,pathlib,threading,time,urllib.request
 ROOT=pathlib.Path.home()/"workspace/wmusic"
 player=(ROOT/"app/src/main/java/com/wmusic/app/Player.kt").read_text()
@@ -15,7 +15,7 @@ def static_checks():
      "205台内置":len(stations)==205,
      "欧洲整合一类":sum(1 for x in stations if x["category"]=="欧洲")==54,
      "多线路台39":sum(1 for x in stations if len(x.get("urls") or [])>1)==39,
-     "版本0.3.303":'versionName = "0.3.303"' in gradle and "versionCode = 603" in gradle,
+     "版本0.3.304":'versionName = "0.3.304"' in gradle and "versionCode = 604" in gradle,
      "电台直读多线路竞速":"raceLiveLines(song)" in player and "Net.probeLive(u,8000)" in player,
      "探活不淘汰回首选":"fallback first line" in player,
      "单线路不探活":"if(lines.size==1)return lines[0]" in player,
@@ -25,7 +25,7 @@ def static_checks():
      "出错先切备用":"tryNextLiveLine(s0,g,\"exo" in player,
      "dt不淘汰跳台":"if(isLive(current))return false" in player,
      "电台大缓冲":"30000 else 15000" in player and "60000 else 30000" in player,
-     "歌曲缓冲不变":"250 else" not in player and "if(exoIsLive)500 else 250" in player,
+     "歌曲缓冲不变":"250 else" not in player and "if(exoIsLive)3000 else 250" in player,
      "电台长超时":"15000 else 4000" in player and "20000 else 8000" in player,
      "播电台停预解析":"if(isLive(current))return // 播电台停后台预解析" in player
         and "cancelBackgroundRaces();lyricText=" in player,
