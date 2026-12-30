@@ -298,7 +298,7 @@ object RadioEngine{
   val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
   val picked=List(minOf(5,ordered.size)){ordered[((batch*4).toInt()+it)%ordered.size]}
-  val tasks:List<()->List<Reco.Candidate>>=picked.mapIndexed{idx,sub->{
+  val tasks:List<(() -> List<Reco.Candidate>)>=picked.mapIndexed{idx,sub->{
    val key=GoldPool.words(cat,sub.name)[(batch%5).toInt()]
    strictCatFilter(cat,MusicApi.search(key,1,timeoutMs=3500,minResults=12).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
