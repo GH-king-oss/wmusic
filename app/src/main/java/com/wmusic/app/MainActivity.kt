@@ -427,7 +427,7 @@ object RadioEngine{
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
   launch{delay(800);runCatching{RadioEngine.prewarm()}} // 首帧后尽快预热索引,不抢首帧
-  listOf(R.drawable.fav_top,R.drawable.down_top,R.drawable.mine_card_bg,R.drawable.mine_avatar,R.drawable.fx_panel).forEach{
+  listOf(R.drawable.fav_top,R.drawable.down_top,R.drawable.mine_card_bg,R.drawable.mine_avatar,R.drawable.search_bg,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
  BackHandler(enabled=overlay!=Overlay.NONE||tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.HOME;mineReturn=false}} // 我的/收藏/下载系统返回秒显示主页不退出App;二级页返回上一页(音源/歌单回我的,搜索/榜单回主页)
  fun showToast(s:String){toast=s;Toast.makeText(ctx,s,Toast.LENGTH_SHORT).show()}
@@ -1470,58 +1470,65 @@ object SearchState{
 @Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,openFav:()->Unit,openDownload:()->Unit,showToast:(String)->Unit){
  val ctx=LocalContext.current
  var quality by remember{mutableStateOf(AudioQuality.normalize(Store.getStr(ctx,"quality","320k")))}
- LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){
+ // 手机适配(0.3.310):按定稿图1382宽等比缩放全部尺寸字号,不再固定dp/sp大一号;
+ // 页背景铺深紫星空图(此前只有 faint 星点,真机近乎纯黑看不见背景)
+ val u=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp/1382f
+ fun px(v:Int)=(v*u).dp; fun fs(v:Int)=(v*u).sp
+ Box(Modifier.fillMaxSize()){
+ AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.Crop)
+ Box(Modifier.fillMaxSize().background(Color(0xFF0D0624).copy(.45f)))
+ LazyColumn(contentPadding=PaddingValues(bottom=px(520))){
   item{
-   Row(Modifier.padding(start=16.dp,end=14.dp,top=16.dp),verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.padding(start=px(55),end=px(50),top=px(55)),verticalAlignment=Alignment.CenterVertically){
     Column(Modifier.weight(1f)){
-     Text("我的",fontSize=40.sp,fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Cyan,Color(0xFFB98CFF),Pink))))
-     Text("MY MUSIC  ·  音乐让生活更动听",color=Color(0xFFC9B8FF),fontSize=12.sp,letterSpacing=1.sp)}
-    AsyncResImage(R.drawable.mine_icon_settings,Modifier.size(58.dp).clip(CircleShape)
-     .clickable{showToast("设置都在本页：音质、下载、皮肤、AI大脑")},ContentScale.Fit)}
-   Spacer(Modifier.height(14.dp))
+     Text("我的",fontSize=fs(118),fontWeight=FontWeight.Bold,style=TextStyle(brush=Brush.linearGradient(listOf(Cyan,Color(0xFFB98CFF),Pink))))
+     Text("MY MUSIC  ·  音乐让生活更动听",color=Color(0xFFE6DCFF),fontSize=fs(46),fontWeight=FontWeight.Medium,maxLines=1)}
+    Image(painterResource(R.drawable.mine_icon_settings),null,Modifier.size(px(150)).clip(CircleShape)
+     .clickable{showToast("设置都在本页：音质、下载、皮肤、AI大脑")},contentScale=ContentScale.Fit)}
+   Spacer(Modifier.height(px(45)))
    // 我的页定稿(0.3.308):流星方框高清底+头像紫圈散光透明融合+我是歌神居头像中线+
    // 皇冠铂金8个8平齐无胶囊无ID无重影(代码文字)+统计进框内真实动态点击直进
-   Box(Modifier.padding(horizontal=14.dp).fillMaxWidth().aspectRatio(1280f/654f)
-    .clip(RoundedCornerShape(18.dp)).border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.7f),Pink.copy(.7f))),RoundedCornerShape(18.dp))){
+   Box(Modifier.padding(horizontal=px(45)).fillMaxWidth().height(px(640))
+    .clip(RoundedCornerShape(px(55))).border(1.dp,Brush.linearGradient(listOf(Cyan.copy(.7f),Pink.copy(.7f))),RoundedCornerShape(px(55)))){
     AsyncResImage(R.drawable.mine_card_bg,Modifier.fillMaxSize(),ContentScale.FillBounds)
-    Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=14.dp)){
+    Column(Modifier.fillMaxSize().padding(horizontal=px(55),vertical=px(45))){
      Row(verticalAlignment=Alignment.CenterVertically){
-      AsyncResImage(R.drawable.mine_avatar,Modifier.size(94.dp),ContentScale.Fit)
-      Spacer(Modifier.width(14.dp))
+      AsyncResImage(R.drawable.mine_avatar,Modifier.size(px(255)),ContentScale.Fit)
+      Spacer(Modifier.width(px(45)))
       Column{
-       Text("我是歌神",color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Bold)
-       Spacer(Modifier.height(5.dp))
+       Text("我是歌神",color=Color.White,fontSize=fs(72),fontWeight=FontWeight.Bold)
+       Spacer(Modifier.height(px(14)))
        Row(verticalAlignment=Alignment.CenterVertically){
-        CrownDiamondIcon(Color(0xFFE9E2D0),Modifier.size(width=24.dp,height=19.dp))
-        Spacer(Modifier.width(5.dp))
-        Text("88888888",color=Color(0xFFE9E2D0),fontSize=18.sp,fontWeight=FontWeight.Bold,letterSpacing=1.sp)}}}
+        CrownDiamondIcon(Color(0xFFE9E2D0),Modifier.size(width=px(62),height=px(48)))
+        Spacer(Modifier.width(px(12)))
+        Text("88888888",color=Color(0xFFE9E2D0),fontSize=fs(54),fontWeight=FontWeight.Bold)}}}
      Spacer(Modifier.weight(1f))
      Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.28f)))
-     Row(Modifier.fillMaxWidth().padding(top=9.dp),verticalAlignment=Alignment.CenterVertically){
+     Row(Modifier.fillMaxWidth().padding(top=px(26),bottom=px(6)),verticalAlignment=Alignment.CenterVertically){
       var mineStats by remember{mutableStateOf(listOf(
        (Store.favCached()?.size?:0) to "收藏歌曲",(Store.downloadsCached()?.size?:0) to "下载歌曲",
        (Store.playlistsCached()?.size?:0) to "我的歌单"))} // 缓存数字秒出不闪0,随后真实数刷新
       LaunchedEffect(Unit){mineStats=withContext(Dispatchers.IO){listOf(Store.fav(ctx).size to "收藏歌曲",Store.downloads(ctx).size to "下载歌曲",Store.playlists(ctx).size to "我的歌单")}}
       mineStats.forEachIndexed{i,(n,t)->
-       if(i>0)Box(Modifier.width(1.dp).height(38.dp).background(Color.White.copy(.25f)))
+       if(i>0)Box(Modifier.width(1.dp).height(px(105)).background(Color.White.copy(.25f)))
        Column(Modifier.weight(1f).clickable{when(i){0->openFav();1->openDownload();else->openPlaylists()}},horizontalAlignment=Alignment.CenterHorizontally){
-        Text("$n",color=Color.White,fontSize=24.sp,fontWeight=FontWeight.Bold)
-        Text(t,color=Color(0xFFE2D9FF),fontSize=13.sp)}}}}}
-   Spacer(Modifier.height(14.dp))}
+        Text("$n",color=Color.White,fontSize=fs(66),fontWeight=FontWeight.Bold)
+        Text(t,color=Color(0xFFF2ECFF),fontSize=fs(42),maxLines=1)}}}}}
+   Spacer(Modifier.height(px(40)))}
   item{MineRow("音源导入管理","在线 / 本地",R.drawable.mine_icon_source){openSources()}}
-  item{Column(Modifier.padding(horizontal=14.dp,vertical=5.dp).fillMaxWidth()
-    .background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(20.dp))
-    .border(1.dp,Color.White.copy(.14f),RoundedCornerShape(20.dp)).padding(horizontal=16.dp,vertical=16.dp)){
-   Text("播放设置  ·  音质",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold);Spacer(Modifier.height(12.dp))
+  item{Column(Modifier.padding(horizontal=px(45),vertical=px(16)).fillMaxWidth()
+    .background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(px(60)))
+    .border(1.dp,Color.White.copy(.14f),RoundedCornerShape(px(60))).padding(horizontal=px(55),vertical=px(48))){
+   Text("播放设置  ·  音质",color=Color.White,fontSize=fs(56),fontWeight=FontWeight.Bold);Spacer(Modifier.height(px(36)))
    // 五档轨道框定稿:整排深紫轨道,选中内嵌细淡紫边+底部小青光,圆角平滑;选择真发LX源不支持自动降级
-   Row(Modifier.fillMaxWidth().background(Color(0xFF2A1D55),RoundedCornerShape(13.dp)).padding(4.dp),
-    horizontalArrangement=Arrangement.spacedBy(3.dp)){AudioQuality.tiers.forEach{q->val sel=quality==q
-    Box(Modifier.weight(1f).height(44.dp)
-     .then(if(sel)Modifier.background(Color(0xFF3D2C72),RoundedCornerShape(10.dp))
-      .border(1.dp,Color(0xFFCDBDFF).copy(.85f),RoundedCornerShape(10.dp)) else Modifier)
+   Row(Modifier.fillMaxWidth().background(Color(0xFF2A1D55),RoundedCornerShape(px(40))).padding(px(12)),
+    horizontalArrangement=Arrangement.spacedBy(px(8))){AudioQuality.tiers.forEach{q->val sel=quality==q
+    Box(Modifier.weight(1f).height(px(125))
+     .then(if(sel)Modifier.background(Color(0xFF3D2C72),RoundedCornerShape(px(32)))
+      .border(1.dp,Color(0xFFCDBDFF).copy(.85f),RoundedCornerShape(px(32))) else Modifier)
      .clickable{quality=q;Store.putStr(ctx,"quality",q);showToast("音质 ${AudioQuality.label(q)}（源不支持自动降级）")},
      contentAlignment=Alignment.Center){
-     Text(AudioQuality.label(q),color=if(sel)Color.White else Color(0xFFCFC4FF),fontSize=15.sp,
+     Text(AudioQuality.label(q),color=if(sel)Color.White else Color(0xFFCFC4FF),fontSize=fs(46),
       fontWeight=if(sel)FontWeight.Bold else FontWeight.Normal,maxLines=1)
      if(sel)Box(Modifier.align(Alignment.BottomCenter).padding(bottom=2.dp).width(26.dp).height(2.dp)
       .background(Cyan,RoundedCornerShape(1.dp)))}}}}}
@@ -1573,31 +1580,31 @@ object SearchState{
     if(uri!=null){brainBusy=true;scope.launch{
      val r=withContext(Dispatchers.IO){runCatching{Brain.import(ctx,readBackup(uri))}}
      brainBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
-   Column(Modifier.padding(horizontal=16.dp,vertical=8.dp).fillMaxWidth()){
+   Column(Modifier.padding(horizontal=px(55),vertical=px(24)).fillMaxWidth()){
     Row(verticalAlignment=Alignment.CenterVertically){
-     Text("🧠",fontSize=20.sp);Spacer(Modifier.width(8.dp))
-     Text("音乐AI大脑",color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
-     Text("本地保存 · 不上传",color=Color(0xFFB9A8FF),fontSize=12.sp)}
+     Text("🧠",fontSize=fs(56));Spacer(Modifier.width(px(22)))
+     Text("音乐AI大脑",color=Color.White,fontSize=fs(64),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f))
+     Text("本地保存 · 不上传",color=Color(0xFFD8CCFF),fontSize=fs(40))}
     Spacer(Modifier.height(6.dp))
-    Text("私有数据库记忆 · 清缓存不删 · 换机可还原",color=Color(0xFFB9A8FF),fontSize=13.sp)
-    if(brainInfo.isNotEmpty())Text(brainInfo,color=Cyan,fontSize=13.sp,fontWeight=FontWeight.Bold)
+    Text("私有数据库记忆 · 清缓存不删 · 换机可还原",color=Color(0xFFD8CCFF),fontSize=fs(42))
+    if(brainInfo.isNotEmpty())Text(brainInfo,color=Cyan,fontSize=fs(42),fontWeight=FontWeight.Bold)
     Spacer(Modifier.height(10.dp))
-   Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(20.dp))
-    .border(1.dp,Color.White.copy(.16f),RoundedCornerShape(20.dp)).padding(horizontal=14.dp,vertical=8.dp)){
+   Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(px(60)))
+    .border(1.dp,Color.White.copy(.16f),RoundedCornerShape(px(60))).padding(horizontal=px(40),vertical=px(20))){
     var brainDialog by remember{mutableStateOf("")} // backup/restore/clear
     // 清单25/26定版:备份/还原/清理三行(顺序不变),去掉单独我的收藏(收藏在AI大脑内),背景界面原样
     listOf(Triple("备份","收藏、记忆、歌单一起备份","backup"),
      Triple("还原","从备份文件恢复全部数据","restore"),
      Triple("清理","清理AI大脑数据，逐项勾选","clear")).forEach{(t,sub,k)->
      Row(Modifier.fillMaxWidth().clickable(enabled=!brainBusy){brainDialog=k}
-      .padding(horizontal=4.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){
-      AsyncResImage(when(k){"backup"->R.drawable.mine_icon_backup;"restore"->R.drawable.mine_icon_restore;else->R.drawable.mine_icon_clear},
-       Modifier.size(56.dp),ContentScale.Fit)
-      Spacer(Modifier.width(14.dp))
+      .padding(horizontal=px(10),vertical=px(26)),verticalAlignment=Alignment.CenterVertically){
+      Image(painterResource(when(k){"backup"->R.drawable.mine_icon_backup;"restore"->R.drawable.mine_icon_restore;else->R.drawable.mine_icon_clear}),null,
+       Modifier.size(px(150)),contentScale=ContentScale.Fit)
+      Spacer(Modifier.width(px(40)))
       Column(Modifier.weight(1f)){
-       Text(t,color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
-       Text(sub,color=Color(0xFFB9A8FF),fontSize=13.sp)}
-      Text("›",color=Color.LightGray,fontSize=24.sp)}}
+       Text(t,color=Color.White,fontSize=fs(56),fontWeight=FontWeight.Bold)
+       Text(sub,color=Color(0xFFD8CCFF),fontSize=fs(42))}
+      Text("›",color=Color.LightGray,fontSize=fs(64))}}
     if(brainBusy)Text("处理中…",color=Cyan,fontSize=14.sp)
     if(brainDialog=="backup"||brainDialog=="restore"){
      val isBackup=brainDialog=="backup"
@@ -1689,20 +1696,22 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.308"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else "",R.drawable.mine_icon_about){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.308\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
- }
-}
+   MineRow("关于","万律归宗 0.3.310"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else "",R.drawable.mine_icon_about){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.310\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+ }}}
 @Composable fun MineRow(t:String,s:String,icon:Int,onClick:()->Unit){
- Row(Modifier.padding(horizontal=14.dp,vertical=5.dp).fillMaxWidth()
-  .background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(20.dp))
-  .border(1.dp,Color.White.copy(.14f),RoundedCornerShape(20.dp)).clickable{onClick()}
-  .padding(horizontal=14.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
-  AsyncResImage(icon,Modifier.size(62.dp),ContentScale.Fit)
-  Spacer(Modifier.width(14.dp))
-  Column(Modifier.weight(1f)){Text(t,color=Color.White,fontSize=20.sp,fontWeight=FontWeight.Bold)
-   Text(s,color=Color(0xFFB9A8FF),fontSize=13.sp,maxLines=2)}
-  Text("›",color=Color.LightGray,fontSize=26.sp)}}
+ // 与MinePage同一1382宽等比;小图标PNG直载(painterResource)不再异步占位,真机进页即显
+ val u=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp/1382f
+ fun px(v:Int)=(v*u).dp; fun fs(v:Int)=(v*u).sp
+ Row(Modifier.padding(horizontal=px(45),vertical=px(16)).fillMaxWidth()
+  .background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(px(60)))
+  .border(1.dp,Color.White.copy(.14f),RoundedCornerShape(px(60))).clickable{onClick()}
+  .padding(horizontal=px(45),vertical=px(34)),verticalAlignment=Alignment.CenterVertically){
+  Image(painterResource(icon),null,Modifier.size(px(155)),contentScale=ContentScale.Fit)
+  Spacer(Modifier.width(px(42)))
+  Column(Modifier.weight(1f)){Text(t,color=Color.White,fontSize=fs(58),fontWeight=FontWeight.Bold,maxLines=1)
+   Text(s,color=Color(0xFFD8CCFF),fontSize=fs(42),maxLines=2)}
+  Text("›",color=Color.LightGray,fontSize=fs(68))}}
 
 data class LyricLine(val timeMs:Long,val text:String)
 fun parseLyric(raw:String):List<LyricLine>{
