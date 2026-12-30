@@ -522,7 +522,7 @@ object Player{
      DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(dsp)).build()}
    val loadControl=DefaultLoadControl.Builder()
      .setBufferDurationsMs(if(exoIsLive)30000 else 15000,if(exoIsLive)60000 else 30000,
-      if(exoIsLive)3000 else 250,if(exoIsLive)5000 else 600).build()
+      if(exoIsLive)500 else 250,if(exoIsLive)5000 else 600).build()
      // 歌曲:小缓冲先出声后台补满(不变);电台:大缓冲抗抖,断续重缓冲等3秒不频繁卡
    ExoPlayer.Builder(c,renderers).setLoadControl(loadControl).build().also{pl->
     pl.addListener(object:androidx.media3.common.Player.Listener{

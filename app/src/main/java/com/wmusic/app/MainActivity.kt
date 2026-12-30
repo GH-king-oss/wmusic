@@ -1243,9 +1243,9 @@ object SearchState{
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
  Column{
   // 收藏/下载定稿图(2026-12-28):上部分整段原图素材(玻璃图标+标题+银河大卡,无全部/随机标签),
-  // 顶部下移避状态栏(statusBarsPadding外再加18dp),整体按宽等比适配手机;首数动态叠真实数
+  // 顶部贴近状态栏(statusBarsPadding外只加4dp,用户2026-12-30改近),整体按宽等比适配手机;首数动态叠真实数
   // 点搜索框:顶部大图收起,搜索框置顶贴状态栏下(根布局已statusBarsPadding),键盘弹出不顶走/不遮挡
-  if(!searchFocus){Spacer(Modifier.height(18.dp))
+  if(!searchFocus){Spacer(Modifier.height(4.dp))
   BoxWithConstraints(Modifier.fillMaxWidth()){
    val tw=maxWidth.value; val iw=if(isDownload)1152f else 1076f; val ih=if(isDownload)884f else 792f
    val u=tw/iw
@@ -1257,7 +1257,7 @@ object SearchState{
     Box(Modifier.align(Alignment.TopEnd).offset(x=(-6*u).dp,y=(34*u).dp).size((120*u).dp)
      .clickable{if(isDownload)batch=!batch else favMenu=true})}}}
   // 收藏/下载搜索框间距统一:大卡下2dp+菜单区后12dp,两页同一代码同一数值
-  Spacer(Modifier.height(if(searchFocus)8.dp else 2.dp))
+  Spacer(Modifier.height(if(searchFocus)4.dp else 2.dp))
   if(!isDownload){val favScope=rememberCoroutineScope();var favBusy by remember{mutableStateOf(false)}
    val favExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
     if(uri!=null){favBusy=true;favScope.launch{
@@ -1630,8 +1630,8 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.304"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.304\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.305"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.305\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
