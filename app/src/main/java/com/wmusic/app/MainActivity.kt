@@ -1473,7 +1473,8 @@ object SearchState{
  // 手机适配(0.3.310):按定稿图1382宽等比缩放全部尺寸字号,不再固定dp/sp大一号;
  // 页背景铺深紫星空图(此前只有 faint 星点,真机近乎纯黑看不见背景)
  val u=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp/1382f
- fun px(v:Int)=(v*u).dp; fun fs(v:Int)=(v*u).sp
+ fun px(v:Int)=(v*u).dp
+ fun fs(v:Int)=(v*u).sp
  Box(Modifier.fillMaxSize()){
  AsyncResImage(R.drawable.search_bg,Modifier.fillMaxSize(),ContentScale.Crop)
  Box(Modifier.fillMaxSize().background(Color(0xFF0D0624).copy(.45f)))
@@ -1702,7 +1703,8 @@ object SearchState{
 @Composable fun MineRow(t:String,s:String,icon:Int,onClick:()->Unit){
  // 与MinePage同一1382宽等比;小图标PNG直载(painterResource)不再异步占位,真机进页即显
  val u=androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp/1382f
- fun px(v:Int)=(v*u).dp; fun fs(v:Int)=(v*u).sp
+ fun px(v:Int)=(v*u).dp
+ fun fs(v:Int)=(v*u).sp
  Row(Modifier.padding(horizontal=px(45),vertical=px(16)).fillMaxWidth()
   .background(Brush.verticalGradient(listOf(Color(0xFF1D1245),Color(0xFF140A33))),RoundedCornerShape(px(60)))
   .border(1.dp,Color.White.copy(.14f),RoundedCornerShape(px(60))).clickable{onClick()}
