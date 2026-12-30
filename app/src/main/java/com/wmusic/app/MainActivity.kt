@@ -229,7 +229,7 @@ object RadioEngine{
   home4.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
   // 其余49分类后台错峰造池(2秒一类,只造缺失/过期,buildAsync自带新鲜守卫),不抢启动/点歌
   Thread{MusicCats.map{it.name}.filter{it !in home4}.forEach{cat->
-   runCatching{Thread.sleep(2000)} // 0.3.306错峰8s->2s,49类约100s造齐;runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
+   runCatching{Thread.sleep(2000)};runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
    .apply{isDaemon=true;name="gold-prewarm-rest"}.start()}
  // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
  // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
@@ -272,7 +272,7 @@ object RadioEngine{
   fun fromPool():Reco.Result?{
    val idx=GoldPool.first(ctx,cat,mode)
    val poolC=GoldPool.candidates(ctx,cat)
-   // 0.3.306:首条索引命中即起播组队(索引4首并入候选),不因池<8等800ms
+   // 0.3.307:首条索引命中即起播组队(索引4首并入候选),不因池<8等800ms
    val cands=if(poolC.size>=8)poolC else
     (idx.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+poolC)
      .distinctBy{it.song.key}
@@ -323,7 +323,7 @@ object RadioEngine{
   onProvisional:(List<Song>)->Unit={}):Reco.Result{
   // 金池够量时模式点击本地组队秒出,不等网络;不足才走原多路(搜索词全换金词)
   val poolCands=GoldPool.allCandidates(ctx)
-  if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=24){ // 0.3.306门槛48->24,熟歌种子补量,模式点击不等造满池
+  if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=24){ // 0.3.307门槛48->24,熟歌种子补量,模式点击不等造满池
    val prov0=poolCands.take(8).map{it.song}.sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov0.isNotEmpty())onProvisional(prov0)
    val cands=if(mode=="熟悉"||mode=="默认")poolCands+Brain.familiarSeed(ctx,80)
@@ -1246,7 +1246,7 @@ object SearchState{
  var favMenu by remember{mutableStateOf(false)}
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
  Column{
-  // 0.3.306默认页置顶:搜索框贴状态栏下(顶部4dp),默认/搜索两状态同位置同间距,两页同一代码
+  // 0.3.307默认页置顶:搜索框贴状态栏下(顶部4dp),默认/搜索两状态同位置同间距,两页同一代码
   Spacer(Modifier.height(4.dp))
   TextField(value=query,onValueChange={query=it},
    modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp)
@@ -1640,8 +1640,8 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.306"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.306\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.307"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.307\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
