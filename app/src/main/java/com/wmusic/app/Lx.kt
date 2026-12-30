@@ -13,6 +13,20 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+/** 音质五档(0.3.308):用户档128k/320k/flac/atmos/master;LX惯例type为128k/320k/flac/flac24bit,
+ * 部分源另认hires/atmos/master。请求按别名链逐个真发给LX源,源不支持自动降级,绝不因高档播不了:
+ * Master->master/flac24bit/hires/atmos/flac/320k/128k;Atmos->atmos/flac24bit/hires/flac/320k/128k;
+ * flac->flac/320k/128k;320k->320k/128k。缓存键含用户档+实际type双记,不串档。 */
+object AudioQuality{
+ val tiers=listOf("128k","320k","flac","atmos","master")
+ fun normalize(q:String?):String=q?.lowercase()?.takeIf{it in tiers}?:"320k"
+ fun label(q:String)=when(normalize(q)){"atmos"->"Atmos";"master"->"Master";else->normalize(q)}
+ fun candidates(q:String):List<String>=when(normalize(q)){
+  "master"->listOf("master","flac24bit","hires","atmos","flac","320k","128k")
+  "atmos"->listOf("atmos","flac24bit","hires","flac","320k","128k")
+  "flac"->listOf("flac","320k","128k")
+  "320k"->listOf("320k","128k")
+  else->listOf("128k")}}
 data class LxSource(val name:String,val author:String,val version:String,val file:String,var enabled:Boolean=true,val url:String="",
  val id:String="",val builtin:Boolean=false){
  // 源身份(0.3.308):按地址/内容/内置标记唯一化,不按源内名字——同名可共存,
@@ -575,7 +589,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      "mg"->{put("songmid",song.id);put("copyrightId",song.id)}
      else->put("songmid",song.id)}
     val types=JSONArray();val _types=JSONObject()
-    song.qualities.split(",").forEach{q->val t=q.trim();val e=JSONObject().put("type",t).put("size","")
+    (song.qualities.split(",").map{it.trim()}+AudioQuality.candidates(quality)).distinct().forEach{t->val e=JSONObject().put("type",t).put("size","")
      if(song.source=="kg")e.put("hash",song.id);types.put(e);_types.put(t,e)}
     put("types",types);put("_types",_types)}
    val call="__lxCall(${JSONObject.quote(action)},${JSONObject.quote(song.source)},${JSONObject.quote(info.toString())},${JSONObject.quote(quality)})"
@@ -703,6 +717,31 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   return if(expiredRe.containsMatchIn(m))"该线路不可用，已自动换线" else m}
  @Volatile private var testSongCache:Song?=null
  fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false,pinned:Boolean=false,budgetCapMs:Long=0L):String{
+  val tier=AudioQuality.normalize(quality)
+  UrlCache.get(song,tier)?.let{return it}
+  val cands=AudioQuality.candidates(tier)
+  for(t in cands)UrlCache.get(song,t)?.let{UrlCache.put(song,tier,it,song.source);return it}
+  if(cands.size==1)return resolveOne(c,song,tier,prefetch,fast,token,protect,pinned,budgetCapMs)
+  // 降级链预算:总预算同单档,高档别名只给短帽(源不支持通常秒拒),给flac/320k留足兜底,不拖秒播
+  val total=if(budgetCapMs>0)budgetCapMs else if(prefetch)7000L else if(fast)9000L else 20000L
+  val t0=System.currentTimeMillis();var lastErr:Exception?=null
+  // 固定比例分配(实验室最坏模拟:别名全超时也不能挤没flac/320k兜底);前档秒拒的剩余滚给后档
+  val frac=when(tier){"master"->listOf(.16,.16,.12,.12,.20,.16,.08)
+   "atmos"->listOf(.18,.16,.12,.24,.20,.10);"flac"->listOf(.50,.35,.15);else->listOf(.70,.30)}
+  for((i,t) in cands.withIndex()){
+   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+   val left=total-(System.currentTimeMillis()-t0);if(left<700)break
+   val reserve=(frac.drop(i+1).sum()*total).toLong()
+   val cap=if(i==cands.lastIndex)left else maxOf((frac[i]*total).toLong(),left-reserve)
+   if(cap<700)continue
+   try{val u=resolveOne(c,song,t,prefetch,fast,token,protect,pinned,cap)
+    UrlCache.put(song,tier,u,song.source)
+    if(t!=tier)Stage.log(c,"quality degrade $tier->$t ${song.name}")
+    return u}
+   catch(e:Exception){if(stale(token)||(e.message?:"").contains("已切歌"))throw e;lastErr=e
+    Stage.log(c,"quality try $t fail ${(e.message?:"").take(80)}")}}
+  throw lastErr?:IllegalStateException("播放解析失败")}
+ private fun resolveOne(c:Context,song:Song,quality:String,prefetch:Boolean,fast:Boolean,token:Int,protect:Boolean,pinned:Boolean,budgetCapMs:Long):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
   UrlCache.get(song,quality)?.let{return it}
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
@@ -783,11 +822,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    {src:LxSource->val d=PlatformRegistry.declaredBy(src.file)
     if(d.isEmpty()||song.source in d)0 else 1},
    {src:LxSource->ResolveLedger.score(c,src.file,song.source)}))
-  for(src in ordered.take(2)){
-   val u=runCatching{extractUrl(call(c,"musicUrl",song,quality,7000,
+  val tier=AudioQuality.normalize(quality)
+  for(src in ordered.take(2))for(t in AudioQuality.candidates(tier).take(4)){
+   val u=runCatching{extractUrl(call(c,"musicUrl",song,t,3500,
     onlyFile=src.file,background=true,prefetchRace=true))}.getOrNull()
    if(u!=null&&u.startsWith("http")&&u!=cur){
-    UrlCache.putBackup(song,quality,u,src.file);return u}}
+    UrlCache.putBackup(song,tier,u,src.file);return u}}
   return null}
  /** 音源测试:指定单源解析,测速/可用/超时(20秒对齐LX)。电台源用台名测直播流。 */
  fun testSource(c:Context,src:LxSource):String{

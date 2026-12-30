@@ -99,7 +99,7 @@ object Player{
  // 统一地址缓存400条(Speed.kt UrlCache):播放/预解析/搜索预解析/下载共用,
  // 键含音质档不串档,15分钟过期。旧Player私有32条已撤。
  private var reResolveLevelGen=-1;private var reResolveLevel=0
- private fun quality()=Store.getStr(ctx(),"quality","320k")
+ private fun quality()=AudioQuality.normalize(Store.getStr(ctx(),"quality","320k"))
  private fun cachedUrl(song:Song):String?=UrlCache.get(song,quality())
  private fun putUrl(song:Song,u:String){UrlCache.put(song,quality(),u,song.source)}
  private fun invalidateUrl(song:Song){UrlCache.invalidate(song,quality())}

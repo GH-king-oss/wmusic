@@ -388,7 +388,7 @@ object Brain{
    pl.put(JSONObject().put("name",p.name).put("songs",sa))}
   root.put("playlists",pl)
   val heard=JSONArray();Store.heard(c).forEach{heard.put(it.toJson())};root.put("heard",heard)
-  root.put("quality",Store.getStr(c,"quality","320k"))
+  root.put("quality",AudioQuality.normalize(Store.getStr(c,"quality","320k")))
   return root.toString()}
  @Synchronized fun import(c:Context,text:String):String{
   val root=JSONObject(text)
@@ -428,7 +428,7 @@ object Brain{
   // 听过/音质一并还原（旧版只导出不还原，是遗漏）
   root.optJSONArray("heard")?.let{a->if(a.length()<=5000)
    Store.setHeard(c,List(minOf(a.length(),200)){Song.from(a.optJSONObject(it)?:JSONObject())})}
-  root.optString("quality").takeIf{it in listOf("128k","320k","flac")}?.let{Store.putStr(c,"quality",it)}
+  root.optString("quality").lowercase().takeIf{it in AudioQuality.tiers}?.let{Store.putStr(c,"quality",it)}
   root.optJSONObject("settings")?.let{st->
    listOf("home_mode","home_cat","explore_level","pause_learning","time_learning","reco_v2").forEach{k->
     if(st.has(k))Store.putStr(c,k,st.optString(k))}
