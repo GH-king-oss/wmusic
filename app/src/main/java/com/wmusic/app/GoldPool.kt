@@ -306,10 +306,15 @@ object GoldPool{
  private val cooldown=java.util.concurrent.ConcurrentHashMap<String,Long>()
  private val building=java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String,Boolean>())
  @Volatile private var loaded=false
+ @Volatile private var poolLoaded=false // 全量池后台读完才允许写pool文件,防半成品覆盖落盘池
  private val exec=java.util.concurrent.Executors.newFixedThreadPool(2){r->Thread(r,"gold-pool").apply{isDaemon=true}}
- const val FRESH_MS=15*60*1000L // 热池10-15分钟刷新;过期仍可作首条(后台刷新),不阻塞点击
+ private val urgentExec=java.util.concurrent.Executors.newSingleThreadExecutor{r->Thread(r,"gold-urgent").apply{isDaemon=true}} // 点击冷分类插队造索引,不排预热队列
+ private val loadLock=Object()
+ const val FRESH_MS=12*3600*1000L // 索引12小时新鲜,隔夜不全量重造;过期仍可作首条(后台刷新),不阻塞点击
  private fun dir(c:Context)=File(c.filesDir,"goldpool").apply{mkdirs()}
- @Synchronized fun load(c:Context){if(loaded)return;loaded=true
+ private fun atomicWrite(f:File,text:String){val tmp=File(f.parentFile,f.name+".tmp")
+  tmp.writeText(text);if(!tmp.renameTo(f)){f.writeText(text);tmp.delete()}}
+ fun load(c:Context){if(loaded)return;synchronized(loadLock){if(loaded)return
   runCatching{val o=JSONObject(Store.getStr(c,"gold_cooldown","{}"))
    o.keys().forEach{k->cooldown[k]=o.optLong(k)}}
   // 先读首条索引(轻),全量池随后读;两者任一损坏只丢该文件不崩
@@ -318,15 +323,24 @@ object GoldPool{
     val songs=mutableListOf<Song>();val sa=o.optJSONArray("songs")?:JSONArray()
     for(j in 0 until sa.length())songs+=Song.from(sa.getJSONObject(j))
     if(songs.isNotEmpty())index[o.optString("cat")+"|"+o.optString("mode")]=o.optLong("at") to songs}}
-  runCatching{val a=JSONArray(File(dir(c),"pool_tracks.json").readText())
+  loaded=true // 索引读完才放行快路径,防并发点击看到空索引误判冷池
+  // 全量池文件可达2MB+,后台读不堵点击;读完前点击只用首条索引组队(fromPool已合并索引歌)
+  val app=c.applicationContext
+  exec.execute{if(!File(dir(app),"pool_tracks.json").exists())poolLoaded=true // 首装无池文件可直接写
+   runCatching{val a=JSONArray(File(dir(app),"pool_tracks.json").readText())
    val byCat=mutableMapOf<String,MutableList<Entry>>()
    for(i in 0 until a.length()){val o=a.getJSONObject(i)
     val e=Entry(Song.from(o.getJSONObject("song")),o.optString("level1"),o.optString("level2"),
      o.optString("source_keyword"),o.optInt("gold_hit_count",1),o.optDouble("quality_score",0.5),
      o.optDouble("category_match",0.8),o.optLong("generated_at"))
     if(e.song.name.isNotBlank())byCat.getOrPut(e.level1){mutableListOf()}+=e}
-   byCat.forEach{(k,v)->pool[k]=v}}}
- @Synchronized private fun save(c:Context){runCatching{
+   byCat.forEach{(k,v)->val cur=pool[k];if(cur==null||cur.size<v.size)pool[k]=v}
+   poolLoaded=true}}}}
+ @Volatile private var lastSaveMs=0L
+ @Synchronized private fun save(c:Context){
+  val nowMs=System.currentTimeMillis()
+  if(nowMs-lastSaveMs<1500)return // 合并写盘,防造池期间数百次全量序列化
+  lastSaveMs=nowMs;runCatching{
   val pa=JSONArray();pool.entries.sortedByDescending{it.value.maxOfOrNull{e->e.at}?:0L}.take(60)
    .forEach{(_,list)->list.take(80).forEach{e->pa.put(JSONObject()
     .put("pool_id",e.level1+"_"+e.level2+"_gold_v1").put("level1",e.level1).put("level2",e.level2)
@@ -336,12 +350,12 @@ object GoldPool{
     .put("url_cache_key",e.song.key).put("quality_score",e.quality)
     .put("dedup_fingerprint",Reco.workKey(e.song)).put("duration",e.song.duration)
     .put("pool_version","v1").put("generated_at",e.at).put("status","active"))}}
-  File(dir(c),"pool_tracks.json").writeText(pa.toString())
+  if(poolLoaded)atomicWrite(File(dir(c),"pool_tracks.json"),pa.toString())
   val ia=JSONArray();index.forEach{(k,v)->val p=k.split("|",limit=2)
    val sa=JSONArray();v.second.forEach{sa.put(it.toJson())}
    ia.put(JSONObject().put("cat",p[0]).put("mode",p.getOrElse(1){"默认"})
     .put("at",v.first).put("source_layer","gold").put("songs",sa))}
-  File(dir(c),"first_track_index.json").writeText(ia.toString())}}
+  atomicWrite(File(dir(c),"first_track_index.json"),ia.toString())}}
  private fun cooled(song:Song)= (cooldown[song.key]?:0L)>System.currentTimeMillis()
  /** 失败负缓存+冷却30分钟:同一首不重复进首条;Player连跳3首后切fallback */
  fun markFailed(c:Context,song:Song){load(c)
@@ -365,6 +379,14 @@ object GoldPool{
   return pool.values.flatten().filter{!cooled(it.song)}
    .sortedByDescending{it.hit*2.0+it.quality+it.match}.take(300)
    .mapIndexed{r,e->Reco.Candidate(e.song,"search",e.level1,r)}}
+ /** 三模式秒播:全量池后台读完前,53类首条索引歌直接作模式候选(内存Map,毫秒级) */
+ fun indexCandidates(c:Context):List<Reco.Candidate>{load(c)
+  val seen=mutableSetOf<String>();val out=mutableListOf<Reco.Candidate>()
+  index.entries.filter{it.key.endsWith("|默认")}.forEach{(k,v)->
+   val cat=k.substringBefore("|")
+   v.second.filter{!cooled(it)&&seen.add(it.key)}
+    .forEach{song->out+=Reco.Candidate(song,"search",cat,out.size)}}
+  return out}
  /** fallback链:相似分类金池热歌(其它分类池) -> 全局(调用方再接榜单/熟歌);不混入gold池 */
  fun fallbackSongs(c:Context,cat:String,limit:Int=20):List<Song>{load(c)
   return pool.entries.filter{it.key!=cat}.flatMap{it.value}
@@ -386,13 +408,20 @@ object GoldPool{
  private val longOk=setOf("深夜电台","播客/有声内容","ASMR/音效素材","白噪音/环境音","助眠","冥想/瑜伽/正念","胎教/孕产","戏曲/传统曲艺","音乐视频")
  /** 后台造池:每二级5金词并行搜Top20,合并去重/版本分开/质量闸门,Top30/二级入池;
   * 每完成一个二级即更新首条索引(点击800ms等待可命中),全程不占用户链路。单飞+2线程限流。 */
- fun buildAsync(c:Context,cat:String,filter:(String,List<Song>)->List<Song>,force:Boolean=false){
+ fun buildAsync(c:Context,cat:String,filter:(String,List<Song>)->List<Song>,force:Boolean=false,
+  firstSubOnly:Boolean=false){
   load(c);val app=c.applicationContext
-  if(!force&&indexAgeMs(app,cat,"默认")<FRESH_MS&&poolSize(app,cat)>=20)return
-  if(!building.add(cat))return
-  exec.execute{try{
+  // 索引优先两阶段(0.3.307):先53类各造首个P0二级出首条索引(点击秒出),再排队造整池;
+  // 两阶段分开单飞键,整池任务排在索引任务之后由同一队列顺序执行,不互相堵死。
+  val urgent=force&&firstSubOnly
+  val bkey=cat+when{urgent->"#idxU";firstSubOnly->"#idx";else->"#full"}
+  if(!building.add(bkey))return
+  (if(urgent)urgentExec else exec).execute{try{
+   // 执行时再查新鲜度(排队期间可能已造好/落盘池已读入):索引新鲜跳索引阶段,池>=40跳整池
+   if(!force&&((firstSubOnly&&indexAgeMs(app,cat,"默认")<FRESH_MS)||(!firstSubOnly&&poolSize(app,cat)>=40)))return@execute
    val mc=MusicCats.firstOrNull{it.name==cat}?:return@execute
-   val subs=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
+   val subsAll=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
+   val subs=if(firstSubOnly)subsAll.take(1) else subsAll
    val acc=mutableListOf<Entry>()
    for(sub in subs){
     val ws=words(cat,sub.name)
@@ -420,10 +449,14 @@ object GoldPool{
      acc+=byWork.values.sortedByDescending{it.hit*2.0+it.quality}.take(30)
     }finally{ex.shutdownNow()}
     if(acc.isNotEmpty()){ // 增量落索引:首个二级完成点击即可读首条
-     val merged=(acc).distinctBy{Reco.variantKey(it.song)}
-      .sortedByDescending{it.hit*2.0+it.quality+it.match}.take(150)
+     val old=pool[cat].orEmpty()
+     // 索引阶段不缩水已有池、也不把池撑过40冒充整池;整池新结果够量才替换旧池
+     val cap=if(firstSubOnly)maxOf(30,old.size) else 150
+     val src=if(!firstSubOnly&&acc.size>=40)acc else acc+old
+     val merged=src.distinctBy{Reco.variantKey(it.song)}
+      .sortedByDescending{it.hit*2.0+it.quality+it.match}.take(cap)
      pool[cat]=merged;deriveIndex(cat,merged);save(app)}}
-   Stage.log(app,"gold pool built $cat size=${pool[cat]?.size?:0}")
+   Stage.log(app,"gold pool built $cat size=${pool[cat]?.size?:0} idxOnly=$firstSubOnly")
   }catch(e:Throwable){Stage.log(app,"gold pool fail $cat ${e.message}")}
-  finally{building.remove(cat)}}}
+  finally{building.remove(bkey)}}}
 }

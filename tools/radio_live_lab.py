@@ -15,7 +15,7 @@ def static_checks():
      "205台内置":len(stations)==205,
      "欧洲整合一类":sum(1 for x in stations if x["category"]=="欧洲")==54,
      "多线路台39":sum(1 for x in stations if len(x.get("urls") or [])>1)==39,
-     "版本0.3.305":'versionName = "0.3.305"' in gradle and "versionCode = 605" in gradle,
+     "版本0.3.307":'versionName = "0.3.307"' in gradle and "versionCode = 607" in gradle,
      "电台直读多线路竞速":"raceLiveLines(song)" in player and "Net.probeLive(u,8000)" in player,
      "探活不淘汰回首选":"fallback first line" in player,
      "单线路不探活":"if(lines.size==1)return lines[0]" in player,

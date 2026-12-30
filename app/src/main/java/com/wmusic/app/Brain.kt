@@ -104,13 +104,17 @@ object Brain{
    else->scored}}
  /** 熟悉模式种子:收藏+常听/完播多的歌。榜单池里可能一首熟歌都没有,
   *  不注入种子,熟悉模式就只是榜单随机,进不了相应模式 */
+ @Volatile private var familiarCache:Pair<Long,List<Song>>?=null
  @Synchronized fun familiarSeed(c:Context,limit:Int=40):List<Song>{
+  val cached=familiarCache
+  if(cached!=null&&System.currentTimeMillis()-cached.first<30_000)return cached.second.take(limit)
   val out=mutableListOf<Song>();val seen=mutableSetOf<String>()
   fav(c).forEach{if(seen.add(it.key))out+=it}
   runCatching{db(c).rawQuery(
    "SELECT json FROM song_stat ORDER BY completes DESC,plays DESC,last DESC LIMIT 80",null).use{cur->
    while(cur.moveToNext())runCatching{val s=Song.from(JSONObject(cur.getString(0)?:""))
     if(s.name.isNotBlank()&&seen.add(s.key))out+=s}}}
+  familiarCache=System.currentTimeMillis() to out.toList()
   return out.take(limit)}
 
  // ---- 三模式推荐记忆（0.3.237：只加表加字段，user_version保持1）----
@@ -180,7 +184,7 @@ object Brain{
  @Synchronized fun recordComplete(c:Context,s:Song,mode:String,cat:String){
   if(learningOff(c))return;runCatching{val d=db(c);ensureSongRow(d,s);val now=System.currentTimeMillis()
    d.execSQL("UPDATE song_stat SET last_complete=?,early_skips=0,early_level=0,early_guard_until=0 WHERE work_key=?",arrayOf(now,Reco.workKey(s)))}
-  affAdd(c,s,cat,1.0,0.5,complete=true);event(c,s,"complete",0,0,mode,cat)}
+  affAdd(c,s,cat,1.0,0.5,complete=true);event(c,s,"complete",0,0,mode,cat);invalidateDecideCache()}
  @Synchronized fun recordFav(c:Context,s:Song,cat:String){if(learningOff(c))return
   runCatching{val d=db(c);ensureSongRow(d,s)
    d.execSQL("UPDATE song_stat SET early_skips=0,early_level=0,early_guard_until=0 WHERE work_key=?",arrayOf(Reco.workKey(s)))}
@@ -210,7 +214,7 @@ object Brain{
    // 本次事件尚未落盘，distinct+1含本首
    if(sn.isNotEmpty()&&distinctWorks("song_key IN (SELECT key FROM song_stat WHERE singer_norm=?)",sn)+1>=3)affAdd(c,s,"",-1.2,0.0,early=true)
    if(cat.isNotEmpty()&&distinctWorks("category=?",cat)+1>=5)affAdd(c,s,cat,0.0,-0.5,early=true)}
-  event(c,s,"early_skip",0,0,mode,cat);return level}
+  event(c,s,"early_skip",0,0,mode,cat);invalidateDecideCache();return level}
  @Synchronized fun undoEarlySkip(c:Context,s:Song){runCatching{val d=db(c)
   d.execSQL("UPDATE song_stat SET early_skips=MAX(0,COALESCE(early_skips,0)-1),early_level=MAX(0,COALESCE(early_level,0)-1),early_guard_until=0 WHERE work_key=?",arrayOf(Reco.workKey(s)))
   d.execSQL("DELETE FROM play_event WHERE id=(SELECT MAX(id) FROM play_event WHERE work_key=? AND event='early_skip')",arrayOf(Reco.workKey(s)))}}
@@ -221,7 +225,7 @@ object Brain{
    val days=when{mode=="新鲜"->3+((1-ratio)*11).toInt();mode=="默认"->1+((1-ratio)*2).toInt();else->0}
    if(days>0)d.execSQL("UPDATE song_stat SET late_guard_until=? WHERE work_key=?",
     arrayOf(System.currentTimeMillis()+days*24L*3600*1000,Reco.workKey(s)))}
-  affAdd(c,s,cat,-0.2,0.0);event(c,s,"late_skip",0,0,mode,cat)}
+  affAdd(c,s,cat,-0.2,0.0);event(c,s,"late_skip",0,0,mode,cat);invalidateDecideCache()}
  /** 显式反馈，返回撤销凭据JSON */
  @Synchronized fun feedback(c:Context,s:Song,kind:String,cat:String):String{
   val d=db(c);ensureSongRow(d,s);val now=System.currentTimeMillis();val undo=JSONObject()
@@ -235,14 +239,15 @@ object Brain{
    "less_style"->{val target=cat.ifEmpty{"未分类"};undo.put("target",target)
     d.execSQL("INSERT OR REPLACE INTO user_block(kind,target,until,created) VALUES('less_style',?,?,?)",arrayOf(target,now+30L*24*3600*1000,now))
     if(cat.isNotEmpty())affAdd(c,s,cat,0.0,-3.0)}}
-  event(c,s,kind,0,0,"",cat);return undo.toString()}
+  event(c,s,kind,0,0,"",cat);invalidateDecideCache();return undo.toString()}
  @Synchronized fun undoFeedback(c:Context,undoText:String){runCatching{
   val o=JSONObject(undoText);val s=Song.from(o.getJSONObject("song"));val d=db(c)
   when(o.optString("kind")){
    "dislike"->d.execSQL("UPDATE song_stat SET dislike_until=0 WHERE work_key=?",arrayOf(Reco.workKey(s)))
    "less_singer"->{d.execSQL("DELETE FROM user_block WHERE kind='less_singer' AND target=?",arrayOf(o.optString("target")));affAdd(c,s,"",3.0,0.0)}
    "less_style"->{d.execSQL("DELETE FROM user_block WHERE kind='less_style' AND target=?",arrayOf(o.optString("target")))
-    val cat=o.optString("cat");if(cat.isNotEmpty())affAdd(c,s,cat,0.0,3.0)}}}}
+    val cat=o.optString("cat");if(cat.isNotEmpty())affAdd(c,s,cat,0.0,3.0)}}
+  invalidateDecideCache()}}
  @Synchronized fun memoryMap(c:Context):Map<String,Reco.Memory>{
   val favWorks=fav(c).map{Reco.workKey(it)}.toSet();val out=mutableMapOf<String,Reco.Memory>()
   runCatching{db(c).rawQuery("SELECT work_key,json,plays,completes,last,COALESCE(last_complete,0),COALESCE(early_guard_until,0),COALESCE(dislike_until,0),COALESCE(late_guard_until,0),COALESCE(exposures,0),COALESCE(last_exposure,0),COALESCE(listen_ms,0),COALESCE(early_level,0) FROM song_stat",null).use{cur->
@@ -281,14 +286,27 @@ object Brain{
    while(cur.moveToNext()){val h=java.util.Calendar.getInstance().apply{timeInMillis=cur.getLong(1)}.get(java.util.Calendar.HOUR_OF_DAY)
     val b=timeBucket(h);val m=counts.getOrPut(b){mutableMapOf()};m[cur.getString(0)]=(m[cur.getString(0)]?:0)+1}}}
   return counts.mapValues{it.value.entries.sortedByDescending{e->e.value}.take(3).map{e->e.key}}}
+ // 毫秒级索引点击(0.3.307):decide输入(记忆/亲和/屏蔽)缓存30秒,预热时后台填充;
+ // 原每次点击全表扫song_stat两遍+逐条JSON解析。显式反馈立即失效缓存,护栏不延迟。
+ private class DecideInputs(val mem:Map<String,Reco.Memory>,val sa:Map<String,Double>,
+  val ca:Map<String,Double>,val lessS:Set<String>,val lessC:Set<String>,val at:Long)
+ @Volatile private var decideCache:DecideInputs?=null
+ fun invalidateDecideCache(){decideCache=null}
+ @Synchronized fun warmDecideCache(c:Context){decideInputs(c)}
+ private fun decideInputs(c:Context):DecideInputs{
+  val cur=decideCache
+  if(cur!=null&&System.currentTimeMillis()-cur.at<300_000)return cur
+  val (sa,ca)=affinityMaps(c);val (lessS,lessC)=blocks(c)
+  val fresh=DecideInputs(memoryMap(c),sa,ca,lessS,lessC,System.currentTimeMillis())
+  decideCache=fresh;return fresh}
  @Synchronized fun decide(c:Context,cands:List<Reco.Candidate>,mode:String,cat:String,seed:Long,target:Int=100):Reco.Result{
   if(!recoEnabled(c)){val songs=cands.map{it.song}.distinctBy{Reco.workKey(it)}.take(target)
    return Reco.Result(songs,songs.associate{it.key to "风格接近"},songs.associate{it.key to cat},emptyMap())}
-  val (sa,ca)=affinityMaps(c);val (lessS,lessC)=blocks(c)
+  val inp=decideInputs(c);val sa=inp.sa;val ca=inp.ca;val lessS=inp.lessS;val lessC=inp.lessC
   val prefs=if(timeLearning(c))timePrefs(c) else emptyMap()
   val bucket=timeBucket(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
   val preferred=prefs[bucket].orEmpty()
-  val decided=Reco.decide(cands,mode,cat,exploreLevel(c),memoryMap(c),sa,ca,lessS,lessC,
+  val decided=Reco.decide(cands,mode,cat,exploreLevel(c),inp.mem,sa,ca,lessS,lessC,
    timeBonus={cand->if(cat.isEmpty()&&cand.category in preferred)4.0 else 0.0},
    now=System.currentTimeMillis(),seed=seed,target=target)
   return decided}

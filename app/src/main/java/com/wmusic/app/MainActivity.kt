@@ -222,15 +222,15 @@ object RadioEngine{
   val ctx=RadioStations.appCtxRef?:return
   if(!prewarmed.compareAndSet(false,true))return
   GoldPool.load(ctx)
+  Thread{while(true){runCatching{Brain.warmDecideCache(ctx)};runCatching{Thread.sleep(25000)}}}.apply{isDaemon=true;name="brain-warm"}.start() // decide输入预填充+周期刷新,点击毫秒级
   chartIds.take(5).forEach{id->Thread{runCatching{MusicApi.chart(id,3000)}}
    .apply{isDaemon=true;name="chart-prewarm"}.start()}
-  // 只预造主页4分类金池(默认模式首条),不做53类/三模式全量预热;其余分类点击时后台造+800ms兜底
+  // 索引优先(0.3.307):先53类各造首个P0二级出首条索引(主页4类排最前),点击任意分类秒出;
+  // 整池任务随后排队,同一后台队列顺序执行;新鲜索引/够量池在执行时自动跳过,暖启动零网络。
   val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
-  home4.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
-  // 其余49分类后台错峰造池(2秒一类,只造缺失/过期,buildAsync自带新鲜守卫),不抢启动/点歌
-  Thread{MusicCats.map{it.name}.filter{it !in home4}.forEach{cat->
-   runCatching{Thread.sleep(2000)};runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
-   .apply{isDaemon=true;name="gold-prewarm-rest"}.start()}
+  val ordered=home4+MusicCats.map{it.name}.filter{it !in home4}
+  ordered.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter,firstSubOnly=true)}
+  ordered.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}
  // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
  // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
  const val FIRST_CAT=20;const val FIRST_MODE=30
@@ -252,11 +252,10 @@ object RadioEngine{
   ctx:android.content.Context?=null):Reco.Result{
   if(result.songs.isEmpty())return result
   if(prov.isEmpty()&&ctx==null)return result
+  // 首歌只能从decide结果内选,不把被护栏剔除的歌塞回队首(不喜欢/新鲜完播护栏不绕过)
   val head=if(ctx!=null)
-   (prov+result.songs.take(8)).distinctBy{it.key}.minByOrNull{resolveCost(ctx,it)}
-    ?:result.songs.first()
-  else{val inResult=prov.filter{p->result.songs.any{it.key==p.key}}
-   if(inResult.isNotEmpty())inResult.first() else prov.first()}
+   result.songs.take(8).minByOrNull{resolveCost(ctx,it)}?:result.songs.first()
+  else prov.firstOrNull{p->result.songs.any{it.key==p.key}}?:result.songs.first()
   val rest=result.songs.filter{it.key!=head.key}
   val songs=(listOf(head)+rest).take(maxOf(result.songs.size,1))
   return Reco.Result(songs,
@@ -281,13 +280,15 @@ object RadioEngine{
     .sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov.isNotEmpty())onProvisional(prov)
    val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
+   if(result.songs.isEmpty())return null // 护栏全滤空:落到urgent/fallback,不报加载失败
    Stage.log(ctx,"first-track hit cat=$cat mode=$mode pool=${cands.size} ms=${System.currentTimeMillis()-t0}")
    return frontProvisional(result,prov,cat,ctx)}
   fromPool()?.let{
    if(GoldPool.indexAgeMs(ctx,cat,mode)>GoldPool.FRESH_MS)
     GoldPool.buildAsync(ctx,cat,::strictCatFilter)
    return it}
-  GoldPool.buildAsync(ctx,cat,::strictCatFilter,force=true)
+  GoldPool.buildAsync(ctx,cat,::strictCatFilter,force=true,firstSubOnly=true) // 点击插队先出索引
+  GoldPool.buildAsync(ctx,cat,::strictCatFilter) // 整池随后排队补齐
   while(System.currentTimeMillis()-t0<800){
    Thread.sleep(50)
    fromPool()?.let{return it}}
@@ -321,8 +322,9 @@ object RadioEngine{
   return frontProvisional(result,prov,cat,ctx)}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long,
   onProvisional:(List<Song>)->Unit={}):Reco.Result{
-  // 金池够量时模式点击本地组队秒出,不等网络;不足才走原多路(搜索词全换金词)
-  val poolCands=GoldPool.allCandidates(ctx)
+  // 金池/首条索引够量时三模式点击本地组队毫秒出,不等网络;不足才走原多路(搜索词全换金词)
+  val poolCands=(GoldPool.allCandidates(ctx)+GoldPool.indexCandidates(ctx))
+   .distinctBy{it.song.key}
   if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=24){ // 0.3.307门槛48->24,熟歌种子补量,模式点击不等造满池
    val prov0=poolCands.take(8).map{it.song}.sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov0.isNotEmpty())onProvisional(prov0)
@@ -382,7 +384,7 @@ object RadioEngine{
  // 五页预加载(0.3.254):首帧后IO备齐收藏/下载/歌单数据+三页大卡图,点导航进页只读缓存不再现查现解码
  LaunchedEffect(Unit){delay(600);withContext(Dispatchers.IO){
   runCatching{Store.preload(ctx)}
-  launch{delay(2500);runCatching{RadioEngine.prewarm()}} // 首帧后预热选歌缓存,不抢启动
+  launch{delay(800);runCatching{RadioEngine.prewarm()}} // 首帧后尽快预热索引,不抢首帧
   listOf(R.drawable.fav_top,R.drawable.down_top,R.drawable.mine_profile,R.drawable.fx_panel).forEach{
    runCatching{ResImageCache.get(ctx,it)}}}}
  BackHandler(enabled=overlay!=Overlay.NONE||tab==Tab.MINE||tab==Tab.FAV||tab==Tab.DOWNLOAD){if(overlay!=Overlay.NONE)overlay=Overlay.NONE else{tab=Tab.HOME;mineReturn=false}} // 我的/收藏/下载系统返回秒显示主页不退出App;二级页返回上一页(音源/歌单回我的,搜索/榜单回主页)
@@ -1417,10 +1419,6 @@ object SearchState{
     val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
     sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入")}
    Button(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入")}
-   Button(enabled=!busy,onClick={busy=true;scope.launch{
-    val r=withContext(Dispatchers.IO){runCatching{LxEngine.updateSources(ctx)}}
-    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
-    showToast(r.fold({it},{"更新失败：${it.message}"}))}}){Text("更新音源")}
    Button(enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
     for(src in sources){testing=testing+src.file
      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
