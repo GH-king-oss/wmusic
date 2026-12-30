@@ -545,6 +545,7 @@ object Store{
  @Volatile private var dlCache:MutableList<Song>?=null
  @Volatile private var plCache:MutableList<Playlist>?=null
  fun favCached():List<Song>?=favCache
+ fun invalidateFavCache(){favCache=null} // AI大脑还原/清理后失效,下次进收藏页重读库
  fun downloadsCached():List<Song>?=dlCache
  fun playlistsCached():List<Playlist>?=plCache
  fun preload(c:Context){ // 必须IO线程调用:五页数据+下载目录扫描一次备齐

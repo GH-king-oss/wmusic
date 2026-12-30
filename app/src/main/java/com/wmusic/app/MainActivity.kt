@@ -1657,7 +1657,7 @@ object SearchState{
          .background(Brush.linearGradient(listOf(Pink,Cyan)))
          .clickable{confirmClear=clearItems.map{it.first}.toSet()}
          .padding(vertical=12.dp),contentAlignment=Alignment.Center){
-         Text("一键总清",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}
+         Text("一键总清",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}
        Spacer(Modifier.height(10.dp))
        Box(Modifier.fillMaxWidth().clickable{brainDialog=""}.padding(vertical=8.dp),
         contentAlignment=Alignment.Center){Text("取消",color=Color.LightGray,fontSize=15.sp)}}}
@@ -1684,7 +1684,7 @@ object SearchState{
            brainInfo=withContext(Dispatchers.IO){"收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}
            showToast(r.fold({it},{"清理失败：${it.message}"}))}}
           .padding(vertical=12.dp),contentAlignment=Alignment.Center){
-          Text("确认清理",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}}}}
+          Text("确认清理",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}}}}}
   item{var crash by remember{mutableStateOf("")};var stage by remember{mutableStateOf("")}
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}

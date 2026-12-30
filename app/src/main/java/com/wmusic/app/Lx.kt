@@ -175,29 +175,33 @@ object LxEngine{
  /** 开App后台预加载全部启用源脚本+捕获平台声明:首歌不付脚本执行等待,
   * 排行榜新平台/子目录开页前就已识别。逐个错峰300ms,多源不抢启动。 */
  fun prewarm(c:Context){RadioStations.appCtxRef=c.applicationContext
-  // 手动更新定版(0.3.308):启动/后台不自动下载或更新任何源,避免听歌时
-  // 自动更新影响稳定性;只加载已有源。内置源缺失/升级只在用户手动更新时处理
-  // (updateSources),电台线路本身读包内台单不依赖JS源导入。
+  // 0.3.309:启动真执行内置源首装/缺失自愈,只补缺失(电台读包内台单、JS按地址补装),
+  // 已有源绝不自动更新(更新仍只走手动updateSources),不影响听歌稳定性。
   PlatformRegistry.init(c)
+  ensureBuiltinSources(c)
+  if(!radioEnsured&&radioEnsuring.compareAndSet(false,true)){
+   val app=c.applicationContext
+   Thread{try{ensureRadioSource(app)
+     radioEnsured=sources(app).any{it.identity=="builtin:radio"}}
+    finally{radioEnsuring.set(false)}}.apply{isDaemon=true;name="lx-radio-ensure"}.start()}
   if(sources(c).isEmpty())status="尚未导入音源，请到音源页手动导入/更新"
   if(prewarmed)return;prewarmed=true
   Thread{runCatching{sources(c).filter{it.enabled}.forEach{src->
    val e=engineFor(src.file)
    runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
    Thread.sleep(500)}}}.apply{isDaemon=true;name="lx-prewarm"}.start()}
- /** 内置电台 JS（完整205台，音乐 JS 格式）：首次自动导入为一个启用源，
-  * 之后用户删掉/停用都尊重，不重复塞回。v4升级:已装旧190台的原位替换
-  * 为205台(保留启用状态),已删掉的不塞回。 */
+ /** 内置电台 JS:首装/缺失自愈真装包内台单(0.3.309);已装最新不自动更新,
+  * 停用状态保留。手动电台源不动。 */
+ @Volatile private var radioEnsured=false
+ private val radioEnsuring=java.util.concurrent.atomic.AtomicBoolean(false)
  private fun ensureRadioSource(c:Context){
-  if(Store.getStr(c,"radio_js_v5").isNotEmpty())return // v5:顺德换HLS主线+删404备线,已装旧台单原位升级
+  // 只认内置身份/旧内置名:手动添加的电台源(哪怕名字带电台)不被当内置覆盖或删除
+  val old0=sources(c).firstOrNull{it.identity=="builtin:radio"||it.name=="万律归宗完整电台"}
+  if(Store.getStr(c,"radio_js_v5").isNotEmpty()&&old0!=null)return // 已装最新台单:不自动更新
   runCatching{
-   // 只认内置身份/旧内置名:手动添加的电台源(哪怕名字带电台)不被当内置覆盖或删除
-   val old=sources(c).firstOrNull{it.identity=="builtin:radio"||it.name=="万律归宗完整电台"}
-   val wasInstalled=Store.getStr(c,"radio_js_v1").isNotEmpty()||
-    Store.getStr(c,"radio_js_v2").isNotEmpty()||
-    Store.getStr(c,"radio_js_v3").isNotEmpty()||
-    Store.getStr(c,"radio_js_v4").isNotEmpty()
-   if(old!=null||!wasInstalled){
+   val old=old0
+   // 首装(old==null且无标记)与缺失自愈(标记在但源没了/文件被清)都真装包内台单
+   run{
     val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
     val src=importScript(c,script,"内置",front=false,builtinId="builtin:radio")
     if(old!=null&&old.identity!=src.identity)delete(c,old) // 撤旧台单,只留205台一份
@@ -222,7 +226,7 @@ object LxEngine{
    builtinSources.forEach{(name,url)->
    val flag="builtin_js_"+Net.md5(name).take(8)
    val exist0=sources(c).firstOrNull{it.identity=="builtin:$name"||it.url==url}
-   if(Store.getStr(c,flag).isNotEmpty()&&exist0!=null)return@forEach
+   if(exist0!=null){Store.putStrSync(c,flag,"1");return@forEach} // 已有只记标记,绝不自动更新
    // 自愈(0.3.308):标记在但源已缺失(旧版标记与源不一致/文件被清)清标记重下,
    // 不再永远跳过导致只有电台源;用户主动删源的标记同样会被清后重装——
    // 内置四源按定版常驻,停用状态仍尊重(源在只跳过,不改enabled)。
@@ -238,6 +242,7 @@ object LxEngine{
    // 失败延迟重试:30秒/2分钟/5分钟,网络恢复后不用重启App也能装齐
    if(anyFail&&attempt<3)Thread{Thread.sleep(listOf(30_000L,120_000L,300_000L)[attempt])
     ensureBuiltinSources(c,attempt+1)}.apply{isDaemon=true;name="lx-builtin-retry"}.start()
+   else builtinStarted=false // 装齐后放行下次prewarm复查,运行中被删也能自愈
   }.apply{isDaemon=true;name="lx-builtin"}.start()}
  /** 手动更新音源(一个按钮两类源):电台源从包内台单重装/升级(保留启用状态,
   * 手动电台源不动),JS歌源按地址重下按身份替换(保留启用状态与位置,同名手动源共存)。
@@ -253,7 +258,7 @@ object LxEngine{
    RadioStations.reload(c)
    "电台源已更新（${RadioStations.stations(c).size}台）"
   }.getOrElse{"电台源更新失败：${it.message}"}
-  // 手动触发才补装缺失的内置JS源(启动不自动下载)
+  // 手动更新:补装缺失+按地址更新已有(启动自愈只补缺失,不走这里的更新)
   builtinSources.forEach{(name,url)->
    if(sources(c).none{it.identity=="builtin:$name"||it.url==url})
     runCatching{importOnline(c,url,front=false,builtinId="builtin:$name")}}
@@ -359,6 +364,8 @@ object LxEngine{
    if(u!=null&&u.startsWith("http"))return u}
   return null}
  fun delete(c:Context,s:LxSource){closeEngine(s.file);PlatformRegistry.forget(c,s.file)
+  if(s.identity=="builtin:radio")radioEnsured=false
+  if(s.builtin)builtinStarted=false
   File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
 
  private fun hostCall(engine:Engine,json:String):String{
@@ -635,6 +642,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val ordered=if(onlyFile!=null)all else all.sortedWith(compareBy(
    {src:LxSource->val d=PlatformRegistry.declaredBy(src.file)
     if(d.isEmpty()||song.source in d)0 else 1},
+   {src:LxSource->if(src.builtin)1 else 0}, // 手动歌源竞速优先于内置源
    {src:LxSource->ResolveLedger.score(c,src.file,song.source)}))
   val raceId=raceSeq.incrementAndGet()
   if(token!=0)tokenRaces.getOrPut(token){
@@ -727,7 +735,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val tier=AudioQuality.normalize(quality)
   UrlCache.get(song,tier)?.let{return it}
   val cands=AudioQuality.candidates(tier)
-  for(t in cands)UrlCache.get(song,t)?.let{UrlCache.put(song,tier,it,song.source);return it}
+  // 低档缓存不冒充高档:不把低档地址写进高档键,也不跳过高档直接用低档;
+  // 逐档试,轮到该档时resolveOne命中其真实档位缓存才用。
   if(cands.size==1)return resolveOne(c,song,tier,prefetch,fast,token,protect,pinned,budgetCapMs)
   // 降级链预算:总预算同单档,高档别名只给短帽(源不支持通常秒拒),给flac/320k留足兜底,不拖秒播
   val total=if(budgetCapMs>0)budgetCapMs else if(prefetch)7000L else if(fast)9000L else 20000L
@@ -735,14 +744,18 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   // 固定比例分配(实验室最坏模拟:别名全超时也不能挤没flac/320k兜底);前档秒拒的剩余滚给后档
   val frac=when(tier){"master"->listOf(.16,.16,.12,.12,.20,.16,.08)
    "atmos"->listOf(.18,.16,.12,.24,.20,.10);"flac"->listOf(.50,.35,.15);else->listOf(.70,.30)}
+  var triedHigher=false
   for((i,t) in cands.withIndex()){
    if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+   // 高档真试过失败后,才用低档真实缓存;预算耗尽也不丢已缓存的低档
+   UrlCache.get(song,t)?.let{if(i==0||triedHigher)return it}
    val left=total-(System.currentTimeMillis()-t0);if(left<700)break
    val reserve=(frac.drop(i+1).sum()*total).toLong()
    val cap=if(i==cands.lastIndex)left else maxOf((frac[i]*total).toLong(),left-reserve)
    if(cap<700)continue
+   triedHigher=true
    try{val u=resolveOne(c,song,t,prefetch,fast,token,protect,pinned,cap)
-    UrlCache.put(song,tier,u,song.source)
+    UrlCache.put(song,t,u,song.source) // 只记实际档位t,降级结果不写高档键
     if(t!=tier)Stage.log(c,"quality degrade $tier->$t ${song.name}")
     return u}
    catch(e:Exception){if(stale(token)||(e.message?:"").contains("已切歌"))throw e;lastErr=e
@@ -828,13 +841,14 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val ordered=sources(c).filter{it.enabled}.sortedWith(compareBy(
    {src:LxSource->val d=PlatformRegistry.declaredBy(src.file)
     if(d.isEmpty()||song.source in d)0 else 1},
+   {src:LxSource->if(src.builtin)1 else 0}, // 手动歌源优先
    {src:LxSource->ResolveLedger.score(c,src.file,song.source)}))
   val tier=AudioQuality.normalize(quality)
   for(src in ordered.take(2))for(t in AudioQuality.candidates(tier).take(4)){
    val u=runCatching{extractUrl(call(c,"musicUrl",song,t,3500,
     onlyFile=src.file,background=true,prefetchRace=true))}.getOrNull()
    if(u!=null&&u.startsWith("http")&&u!=cur){
-    UrlCache.putBackup(song,tier,u,src.file);return u}}
+    UrlCache.putBackup(song,t,u,src.file);return u}} // 备用槽也只记实际档位
   return null}
  /** 音源测试:指定单源解析,测速/可用/超时(20秒对齐LX)。电台源用台名测直播流。 */
  fun testSource(c:Context,src:LxSource):String{

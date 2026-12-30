@@ -45,15 +45,18 @@ cases=[("master",{"master"},"master"),("master",{"flac24bit","320k"},"flac24bit"
 for tier,sup,exp in cases: check(f"降级模拟 {tier}支持{sup}->{exp}",sim(tier,sup)==exp)
 for s in ['"master"->listOf("master","flac24bit","hires","atmos","flac","320k","128k")',
  '"atmos"->listOf("atmos","flac24bit","hires","flac","320k","128k")',
- 'AudioQuality.candidates(quality)','quality degrade','UrlCache.put(song,tier,u']:
+ 'AudioQuality.candidates(quality)','quality degrade','UrlCache.put(song,t,u,song.source)']:
  check(f"代码链 {s[:40]}",s in lx)
 check("播放用归一音质","AudioQuality.normalize(Store.getStr(ctx(),\"quality\"" in player)
 check("下载走resolveUrl同音质",player.count('LxEngine.resolveUrl(c,song,Store.getStr(c,"quality","320k"))')>=2)
 check("Brain备份认新档","AudioQuality.tiers" in brain and "AudioQuality.normalize" in brain)
 check("种子预解析同档缓存键","preResolveSeedIndex" in player)
+check("309低档不冒充高档","UrlCache.put(song,tier" not in lx and "putUrl(" not in player)
+check("309手动歌源竞速优先",lx.count("if(src.builtin)1 else 0")>=2)
 # 电台隔离回归
 check("电台UA隔离","Lavf/60.16.100" in player and "32KB断流" in player)
 check("电台500/5000",'\"live-cn\"->500' in player and '\"live-cn\"->5000' in player)
 check("跨境3500/6500",'\"live-cross\"->3500' in player and '\"live-cross\"->6500' in player)
+check("309电台按台地区分档","RadioStations.isCrossBorder(song.name,url)" in player and "song.album in setOf" not in player)
 check("歌曲UA不变","Chrome/120 Mobile" in player)
 print(f"\n{ok}/{ok+fail} PASS"); raise SystemExit(1 if fail else 0)

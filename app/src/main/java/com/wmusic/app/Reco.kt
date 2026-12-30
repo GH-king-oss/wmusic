@@ -50,7 +50,11 @@ object Reco{
    if(mode=="新鲜"&&m.lastComplete>0&&now-m.lastComplete<30*day)return true
    if(mode=="默认"&&m.lastComplete>0&&now-m.lastComplete<7*day)return true
    return false}
-  val pool=byWork.values.filter{!guarded(it)}
+  // 硬护栏(0.3.309):不喜欢/早跳/晚跳/完播护栏+减少歌手+减少风格一律过滤不进队列,
+  // 不再只扣分还能被选上;用户明确点进某分类时该分类不因less_style被滤空(显式选择优先)
+  val pool=byWork.values.filter{!guarded(it)&&
+   singerNorm(it.song.singer) !in lessSinger&&
+   (it.category.isEmpty()||it.category==category||it.category !in lessCat)}
   fun aff(c:Candidate):Double{
    val sa=(singerAff[singerNorm(c.song.singer)]?:0.0)
    val ca=if(c.category.isNotEmpty())catAff[c.category]?:0.0 else 0.0

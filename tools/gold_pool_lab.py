@@ -26,7 +26,16 @@ for a,b,ws in re.findall(r'"([^"]+)\|([^"]+)" to listOf\(([^)]*)\)',gold):
     got[(a,b)]=re.findall(r'"([^"]*)"',ws)
 check('金词279二级',len(got)==279,str(len(got)))
 check('每二级5金词',all(len(v)==5 for v in got.values()))
-check('与文件1逐词一致',got==expect, f'diff={sum(1 for k in expect if got.get(k)!=expect[k])}')
+# 0.3.309:6条金词内重复去重补词(文件1原词有重复),其余逐词一致
+overrides={('深夜EMO','失恋情歌'):['失恋情歌','伤感情歌','失恋音乐','分手情歌','失恋歌单'],
+ ('民谣','城市民谣'):['城市民谣','都市民谣','城市音乐','民谣城市','城市弹唱'],
+ ('R&B/灵魂乐','华语R&B'):['华语R&B','中文R&B','华语节奏布鲁斯','华语慢摇','R&B华语'],
+ ('R&B/灵魂乐','欧美R&B'):['欧美R&B','英文R&B','R&B英文','欧美节奏布鲁斯','欧美慢摇'],
+ ('独立音乐/小众','独立流行'):['独立流行','Indie Pop','独立音乐','独立流行乐','小众流行'],
+ ('冥想/瑜伽/正念','瑜伽音乐'):['瑜伽音乐','瑜伽BGM','瑜伽轻音乐','瑜伽配乐','瑜伽氛围']}
+expect.update(overrides)
+check('与文件1逐词一致(6条去重补词除外)',got==expect, f'diff={sum(1 for k in expect if got.get(k)!=expect[k])}')
+check('金词每条5词无重复',all(len(set(v))==5 for v in got.values()))
 check('53一级',len(set(k[0] for k in got))==53)
 # 2 旧关键词删净
 check('Categories无main/alt', 'val main' not in cats and 'val alt' not in cats)
@@ -36,8 +45,8 @@ check('SubCat只留name/pri','data class SubCat(val name:String,val pri:String)'
 check('点击读索引', 'GoldPool.first(ctx,cat,mode)' in main and 'GoldPool.candidates(ctx,cat)' in main)
 check('800ms硬超时', 'while(System.currentTimeMillis()-t0<800)' in main)
 check('fallback链', 'GoldPool.fallbackSongs(ctx,cat,30)' in main)
-check('主页4类先行其余错峰', 'gold-prewarm-rest' in main)
-check('造池后台单飞', 'building.add(cat)' in gold and 'newFixedThreadPool(2)' in gold)
+check('索引优先53类先行', 'firstSubOnly=true' in main)
+check('造池后台单飞', 'building.add(bkey)' in gold and 'newFixedThreadPool(2)' in gold)
 check('准金/动态冻结', 'quasi' not in gold.lower().replace('准金/补量/动态词冻结','') and 'dynamic' not in gold.lower())
 check('失败冷却+跳3fallback', 'markFailed' in gold and 'skip3 fallback' in player and 'consecutiveFails>=3' in player)
 check('备选不同歌曲/音源', 'usedWork' in gold and 'usedSrc' in gold)
@@ -46,7 +55,7 @@ check('三源地址内置', lx.count('builtinSources')>=2 and 'ensureBuiltinSour
 check('删/停用不塞回标记', 'builtin_js_' in lx and 'Store.putStrSync(c,flag,"1")' in lx)
 check('更新音源按钮已取消', 'Text("更新音源")' not in main)
 check('更新保留启用/位置', 'old?.enabled?:true' in lx and 'minOf(oldIdx,l.size)' in lx)
-check('在线导入记地址', 'url.trim())' in lx and 'val url:String=""' in lx)
+check('在线导入记地址', 'url.trim(),builtinId' in lx and 'val url:String=""' in lx)
 # 5 时序模拟:索引命中本地组队 vs 冷池800兜底 vs 旧实时搜
 random.seed(295)
 hit=[random.gauss(60,25) for _ in range(2000)]      # 读索引+decide+预解析命中
@@ -70,7 +79,7 @@ for name,cond in [
  ('跳转多时点重试','listOf(0L,120L,350L)' in main and 'scrollState.scrollTo' in main),
  ('结果上屏校正跳转','if(first)jumpToHistory()' in main),
  ('二次搜索重置','SearchState.reset=true' in main and 'freshEntry' in main),
- ('收藏下载搜索置顶','searchFocus' in main and 'onFocusChanged{searchFocus=it.isFocused}' in main),
+ ('收藏下载搜索置顶','searchActive=searchFocus||query.isNotEmpty()' in main and 'onFocusChanged{searchFocus=it.isFocused}' in main),
  ('默认打开置顶','listState.scrollToItem(0)' in main),
 ]:
     print(('PASS' if cond else 'FAIL'),name)
@@ -85,7 +94,7 @@ import json as _json
 _radio=open('/home/hatch/workspace/wmusic/app/src/main/assets/lx-radio.js',encoding='utf-8').read()
 _st=_radio.index('var STATIONS');_a=_radio.index('[',_st);_b=_radio.index('];',_a)
 _arr=_json.loads(_radio[_a:_b+1])
-for name,cond in [('电台205台',len(_arr)==205),
+for name,cond in [('电台207台',len(_arr)==207),
  ('港澳台齐全',set(x['category'] for x in _arr)>={'香港','澳门','台湾'}),
  ('电台v4升级替换','radio_js_v4' in lx_src)]:
     print(('PASS' if cond else 'FAIL'),name)

@@ -26,6 +26,9 @@ object UrlCache{
  fun ageMs(song:Song,quality:String):Long=synchronized(map){
   val e=map[key(song,quality)]?:return Long.MAX_VALUE
   System.currentTimeMillis()-e.at}
+ /** 任一候选档缓存的最小年龄:降级缓存新鲜时预解析不反复重打高档。 */
+ fun ageMsAny(song:Song,qualities:List<String>):Long=
+  qualities.minOfOrNull{ageMs(song,it)}?:Long.MAX_VALUE
  private val backup=object:LinkedHashMap<String,Entry>(32,0.75f,true){
   override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Entry>)=size>200}
  fun putBackup(song:Song,quality:String,url:String,from:String=""){
@@ -326,6 +329,29 @@ object RadioStations{
   return linesCache?.get(name)?.filter{it.startsWith("http")}.orEmpty()}
  @Volatile var appCtxRef:Context?=null
  fun reload(c:Context){cache=null;linesCache=null;stations(c)} // 更新电台源后重读台单
+ // 缓冲分档按台地区(0.3.309),不按歌曲album/分类名猜:先按台名查台单地区,
+ // 网络音乐电台这类非地区分类再按线路域名判(港台新马/境外CDN=跨境,国内CDN=国内)。
+ private val crossRegions=setOf("欧洲","美国流行","美国摇滚","美国嘻哈","日本","韩国",
+  "台湾","香港","澳门","新加坡","马来西亚")
+ private val cnHosts=listOf("qtfm.cn","qingting.fm","ximalaya.com","cnr.cn","ifeng.com",
+  "goldfm.cn","funradio.cn","hndt.com","hebtv.com","cztv.com","jlntv.cn","jxtvcn.com.cn",
+  "qtv.com.cn","hkbtv.cn","lzr.com.cn","ajmide.com","zohi.tv")
+ private val crossHosts=listOf("streamtheworld.com","revma.com","ihrhls.com","amperwave.net",
+  "akamaized.net","rndfnk.com","asiafm.hk","asiafm.net","fm891.net","apple-fm.net",
+  "shoutca.st","cdnstream.com","omroep.nl","srg-ssr.ch","ors-shoutcast.at")
+ fun stationRegion(name:String):String?{
+  stations().firstOrNull{it.second==name}?.let{return it.first}
+  return null}
+ fun isCrossBorder(name:String,url:String):Boolean{
+  val region=stationRegion(name)
+  if(region!=null&&region in crossRegions)return true
+  val host=runCatching{java.net.URL(url).host.lowercase()}.getOrDefault("")
+  if(host.isEmpty())return region!=null&&region!="网络音乐电台"&&region in crossRegions
+  if(cnHosts.any{host==it||host.endsWith(".$it")})return false
+  if(crossHosts.any{host==it||host.endsWith(".$it")})return true
+  // 境外国家/地区域名后缀=跨境;未知.com/.net且台不在台单(手动台)按跨境大缓冲保不卡
+  if(Regex("\\.(hk|tw|sg|my|jp|kr|uk|de|fr|nl|ch|at|au|ca|us)$").containsMatchIn(host))return true
+  return region==null}
  fun categories():List<String> = stations().map{it.first}.distinct()
  fun songs(category:String):List<Song> = stations().filter{it.first==category}
   .map{(cat,name,_)->Song(name,name,"直播电台",cat,"dt",0,"","128k",cat)}

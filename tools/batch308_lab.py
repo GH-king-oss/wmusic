@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""0.3.308实验室模拟操作验证(模拟非真机):点击短路/两态布局/源身份/电台线路静态+数据核对。"""
+"""0.3.309实验室(308批+Skill硬伤修复)模拟操作验证(模拟非真机):点击短路/两态布局/源身份/电台线路静态+数据核对。"""
 import json, re, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,9 +30,10 @@ check("种子文件大小", (ROOT/'app/src/main/assets/first_tracks.json').stat(
       f"{(ROOT/'app/src/main/assets/first_tracks.json').stat().st_size}B load+parse={(time.time()-t0)*1000:.0f}ms")
 check("点击seedFirst短路", "seedFirst=true" in main and "seed hit cat=" in main)
 check("续批不走种子", "seedFirst:Boolean=false" in main)
-check("开机预解析种子", "preResolveSeedIndex" in player and "pinned=true" in player)
+check("开机预解析种子不堵前台", "preResolveSeedIndex" in player and "pinned=true" not in player)
 check("撤53类造池洪峰", "ordered.forEach{cat->GoldPool.buildAsync" not in main)
 check("首曲1.5秒切备选", "withTimeoutOrNull(1500){provisional.await()}" in player)
+check("309慢切不记失败不冷却", "class SlowCut" in player and "advanceAfterSlowCut" in player and "no-fail-no-cooldown" in player)
 check("电台首曲2.5秒帽", "budgetCapMs=if(radio)2500L" in player)
 check("金词表未动279二级", gold.count(' to listOf("') >= 279, f"entries={gold.count(chr(34)+' to listOf')}")
 
@@ -40,8 +41,8 @@ check("金词表未动279二级", gold.count(' to listOf("') >= 279, f"entries={
 lib = main[main.index("fun LibraryPage"):main.index("fun PlaylistsPage")]
 check("默认态大卡在搜索框上方", lib.index("AsyncResImage") < lib.index("TextField(value=query"))
 check("默认态顶部4dp贴状态栏", "Spacer(Modifier.height(4.dp))" in lib)
-check("搜索态大卡收起高0", "if(searchFocus)0.dp" in lib)
-check("搜索态搜索框贴顶4dp", "if(searchFocus)0.dp else 8.dp" in lib)
+check("搜索态大卡收起高0", "if(searchActive)0.dp" in lib and "val searchActive=searchFocus||query.isNotEmpty()" in lib)
+check("搜索态搜索框贴顶4dp", "if(searchActive)0.dp else 8.dp" in lib)
 check("键盘打开隐藏底栏(全页)", "val searchKeyboardOpen=imeBottom>0" in main)
 
 # 源身份/更新
@@ -55,7 +56,7 @@ check("手动更新逻辑两类源+15号图标", "电台源已更新" in lx and 
 check("全面测速改名", "全面测速" in main and "全部测试" not in main)
 check("去缓存清理入口", "缓存清理" not in main)
 check("动听顺德云梦在中广新闻前", names.index("动听音乐台")<names.index("中广新闻网 BccNews") and names.index("顺德音乐之声")<names.index("中广新闻网 BccNews") and names.index("云梦音乐台")<names.index("中广新闻网 BccNews"))
-check("启动不自动下载源", "ensureBuiltinSources(c)" not in lx.split("fun prewarm")[1].split("ensureRadioSource")[0])
+check("启动自愈只补缺失真执行", "ensureBuiltinSources(c)" in lx.split("fun prewarm")[1].split("ensureRadioSource")[0] and "已有只记标记,绝不自动更新" in lx and "radioEnsured" in lx)
 check("内置标记自愈+重试", "builtin marker stale" in lx and "lx-builtin-retry" in lx)
 check("音源页自动刷新", "while(true){delay(2000)" in main)
 
@@ -75,7 +76,7 @@ check("分类顺序网络/马来西亚/新加坡", cats_order[:3]==["网络音�
 ym=[s for s in st if s['name']=='云梦音乐台'][0]
 check("云梦HLS首选mp3备选", "format=aac" in ym['urls'][0] and ym['urls'][1].endswith(".mp3"))
 check("跨境缓冲分档", "live-cross" in player and "3500" in player and "120000" in player)
-check("版本0.3.308", 'versionName = "0.3.308"' in (ROOT/'app/build.gradle.kts').read_text())
+check("版本0.3.309/609", 'versionName = "0.3.309"' in (ROOT/'app/build.gradle.kts').read_text() and "versionCode = 609" in (ROOT/'app/build.gradle.kts').read_text())
 
 # 源身份逻辑模拟
 def identity(url, script, builtin=None):
@@ -118,6 +119,13 @@ def extra():
   ("更新图标标题右","R.drawable.update_icon" in m),
   ("同名不弹覆盖","覆盖同名源" not in m),
   ("结构完整",all(x in m for x in ["fun MinePage","fun SourcesPage","fun PlaylistsPage","fun PlayPage"])),
+  ("309种子过护栏decide","seedDecide" in m and "Brain.decide(ctx,cands,mode,cat" in m),
+  ("309分类batch轮换首曲","window[((batch%window.size)" in m),
+  ("309收藏页无单独备份","备份收藏" not in m and "exportFavorites" not in m),
+  ("309打开队列不记曝光","LaunchedEffect(s.key,showQueue)" not in m),
+  ("309队列理由真实分类来源","Player.queueCats[s.key]" in m and "srcLabel(s.source)" in m),
+  ("309AI大脑导出补全表字段",all(x in b for x in ['root.put("singer_aff"','root.put("cat_aff"','root.put("user_block"','root.put("play_event"','"dislike_until"','root.put("settings"'])),
+  ("309清理还原失效缓存",b.count("invalidateRecoCaches()")>=3),
  ]
  for n,ok in checks:print(("PASS " if ok else "FAIL ")+n)
  print(f"extra {sum(o for _,o in checks)}/{len(checks)}")

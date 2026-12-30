@@ -292,6 +292,8 @@ object Brain{
   val ca:Map<String,Double>,val lessS:Set<String>,val lessC:Set<String>,val at:Long)
  @Volatile private var decideCache:DecideInputs?=null
  fun invalidateDecideCache(){decideCache=null}
+ /** 还原/清理/反馈撤销后:推荐输入+熟歌种子+收藏内存缓存一并失效,不读旧数据(0.3.309) */
+ fun invalidateRecoCaches(){invalidateDecideCache();familiarCache=null;Store.invalidateFavCache()}
  @Synchronized fun warmDecideCache(c:Context){decideInputs(c)}
  private fun decideInputs(c:Context):DecideInputs{
   val cur=decideCache
@@ -334,12 +336,12 @@ object Brain{
    recent.distinctBy{Reco.workKey(it)},disliked.distinctBy{Reco.workKey(it)},timePrefs(c))}
  @Synchronized fun deleteSingerMemory(c:Context,displayName:String){runCatching{val d=db(c);val sn=Reco.singerNorm(displayName)
   d.execSQL("DELETE FROM singer_aff WHERE singer_norm=?",arrayOf(sn))
-  d.execSQL("INSERT OR REPLACE INTO reco_delete_mark(kind,target,created) VALUES('singer',?,?)",arrayOf(sn,System.currentTimeMillis()))}}
+  d.execSQL("INSERT OR REPLACE INTO reco_delete_mark(kind,target,created) VALUES('singer',?,?)",arrayOf(sn,System.currentTimeMillis()))};invalidateRecoCaches()}
  @Synchronized fun deleteCatMemory(c:Context,name:String){runCatching{val d=db(c)
   d.execSQL("DELETE FROM cat_aff WHERE name=?",arrayOf(name))
-  d.execSQL("INSERT OR REPLACE INTO reco_delete_mark(kind,target,created) VALUES('cat',?,?)",arrayOf(name,System.currentTimeMillis()))}}
+  d.execSQL("INSERT OR REPLACE INTO reco_delete_mark(kind,target,created) VALUES('cat',?,?)",arrayOf(name,System.currentTimeMillis()))};invalidateRecoCaches()}
  @Synchronized fun clearDislike(c:Context,s:Song){runCatching{db(c).execSQL(
-  "UPDATE song_stat SET dislike_until=0 WHERE work_key=?",arrayOf(Reco.workKey(s)))}}
+  "UPDATE song_stat SET dislike_until=0 WHERE work_key=?",arrayOf(Reco.workKey(s)))};invalidateRecoCaches()}
  @Synchronized fun clearTimePrefs(c:Context){runCatching{db(c).execSQL(
   "UPDATE play_event SET category='' WHERE event IN ('start','complete','fav')")}}
  // ---- 分类习惯：常用靠前 + 置顶（后置顶插最前）----
@@ -373,25 +375,55 @@ object Brain{
    .thenBy{it.index}).map{it.value}}
  // ---- AI大脑备份/还原（收藏+记忆+分类习惯+歌单+听过）----
  @Synchronized fun export(c:Context):String{
-  val root=JSONObject();root.put("app","wmusic-brain");root.put("version",1)
+  val root=JSONObject();root.put("app","wmusic-brain");root.put("version",2)
   root.put("exportedAt",System.currentTimeMillis())
   val d=db(c)
   fun dump(table:String,cols:List<String>):JSONArray{val a=JSONArray()
    d.rawQuery("SELECT ${cols.joinToString(",")} FROM $table",null).use{cur->
     while(cur.moveToNext()){val o=JSONObject();cols.forEachIndexed{i,col->
-     o.put(col,when(cur.getType(i)){1->cur.getLong(i);else->cur.getString(i)?:""})};a.put(o)}}
+     o.put(col,when(cur.getType(i)){1->cur.getLong(i);2->cur.getDouble(i);else->cur.getString(i)?:""})};a.put(o)}}
    return a}
+  ensureReco(c,d)
   root.put("fav",dump("fav",listOf("key","json","ts")))
-  root.put("song_stat",dump("song_stat",listOf("key","json","plays","completes","skips","last")))
+  // song_stat全字段(含dislike/护栏/曝光/听时),还原后不丢反馈状态
+  root.put("song_stat",dump("song_stat",listOf("key","json","plays","completes","skips","last",
+   "work_key","variant_key","singer_norm","early_skips","early_level","last_early_skip",
+   "early_guard_until","dislike_until","late_guard_until","exposures","last_exposure",
+   "last_complete","listen_ms")))
   root.put("cat_stat",dump("cat_stat",listOf("name","count","pinned","pin_ts","last")))
+  root.put("singer_aff",dump("singer_aff",listOf("singer_norm","score","completes","early_skips","last")))
+  root.put("cat_aff",dump("cat_aff",listOf("name","score","completes","early_skips","last")))
+  root.put("user_block",dump("user_block",listOf("kind","target","until","created")))
+  root.put("reco_delete_mark",dump("reco_delete_mark",listOf("kind","target","created")))
+  root.put("play_event",dump("play_event",listOf("work_key","song_key","event","position_ms",
+   "duration_ms","listen_ratio","mode","category","slot","channel","queue_pos","ts")))
+  root.put("kv",dump("kv",listOf("k","v")))
   val pl=JSONArray();Store.playlists(c).forEach{p->val sa=JSONArray();p.songs.forEach{sa.put(it.toJson())}
    pl.put(JSONObject().put("name",p.name).put("songs",sa))}
   root.put("playlists",pl)
   val heard=JSONArray();Store.heard(c).forEach{heard.put(it.toJson())};root.put("heard",heard)
   root.put("quality",AudioQuality.normalize(Store.getStr(c,"quality","320k")))
+  val today=java.text.SimpleDateFormat("yyyyMMdd").format(java.util.Date())
+  root.put("settings",JSONObject()
+   .put("home_mode",Store.getStr(c,"home_mode","默认")).put("home_cat",Store.getStr(c,"home_cat",""))
+   .put("explore_level",Store.getStr(c,"explore_level","平衡"))
+   .put("pause_learning",Store.getStr(c,"pause_learning","0"))
+   .put("time_learning",Store.getStr(c,"time_learning","0"))
+   .put("reco_v2",Store.getStr(c,"reco_v2","1"))
+   .put("session_no_record",if(sessionNoRecord)"1" else "0")
+   .put("listen_today",Store.getStr(c,"listen_today_$today","0")))
   return root.toString()}
  @Synchronized fun import(c:Context,text:String):String{
   val root=JSONObject(text)
+  if(root.optString("app")=="wmusic-favorites"){ // 旧收藏单独备份:经AI大脑还原入口恢复,不再有单独入口
+   val a=root.optJSONArray("fav")?:JSONArray()
+   require(a.length()<=20000){"备份数据异常（条数过多）"}
+   val list=mutableListOf<Song>();val seen=mutableSetOf<String>()
+   for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue
+    val sj=if(o.has("json"))runCatching{JSONObject(o.optString("json"))}.getOrNull()?:continue else o
+    val song=Song.from(sj);if(song.name.isBlank()||!seen.add(song.key))continue;list+=song}
+   Store.setFav(c,list);invalidateRecoCaches()
+   return "收藏已还原：${list.size}首"}
   require(root.optString("app")=="wmusic-brain"){"不是万律归宗AI大脑备份文件"}
   require(root.optInt("version",1)<=2){"备份版本过新，请升级App后再还原"}
   val d=db(c);d.beginTransaction()
@@ -403,11 +435,15 @@ object Brain{
      d.execSQL("INSERT OR REPLACE INTO $table(${cols.joinToString(",")}) VALUES(${cols.joinToString(","){"?"}})",
       cols.map{o.opt(it)?.toString()?:""}.toTypedArray())}}
    load("fav",listOf("key","json","ts"))
-   // v1旧备份只有前6列：逐行按现有字段装，缺字段用默认，不硬塞
+   // song_stat逐行按备份现有字段装:v2全字段(含dislike_until等),v1只有前6列缺字段用默认
    val ss=root.optJSONArray("song_stat")
    if(ss!=null){require(ss.length()<=20000){"备份数据异常（条数过多）"};d.execSQL("DELETE FROM song_stat")
-    val cols=listOf("key","json","plays","completes","skips","last")
+    val allCols=listOf("key","json","plays","completes","skips","last","work_key","variant_key",
+     "singer_norm","early_skips","early_level","last_early_skip","early_guard_until","dislike_until",
+     "late_guard_until","exposures","last_exposure","last_complete","listen_ms")
     for(i in 0 until ss.length()){val o=ss.optJSONObject(i)?:continue
+     val cols=allCols.filter{o.has(it)}
+     if(cols.isEmpty())continue
      d.execSQL("INSERT OR REPLACE INTO song_stat(${cols.joinToString(",")}) VALUES(${cols.joinToString(","){"?"}})",
       cols.map{o.opt(it)?.toString()?:"0"}.toTypedArray())}}
    load("cat_stat",listOf("name","count","pinned","pin_ts","last"))
@@ -415,6 +451,7 @@ object Brain{
    load("cat_aff",listOf("name","score","completes","early_skips","last"))
    load("user_block",listOf("kind","target","until","created"))
    load("reco_delete_mark",listOf("kind","target","created"))
+   load("kv",listOf("k","v"))
    val pe=root.optJSONArray("play_event")
    if(pe!=null&&pe.length()<=30000){d.execSQL("DELETE FROM play_event")
     val cols=listOf("work_key","song_key","event","position_ms","duration_ms","listen_ratio","mode","category","slot","channel","queue_pos","ts")
@@ -435,6 +472,7 @@ object Brain{
    sessionNoRecord=st.optString("session_no_record")=="1"
    val today=java.text.SimpleDateFormat("yyyyMMdd").format(java.util.Date())
    if(st.has("listen_today"))Store.putStr(c,"listen_today_$today",st.optString("listen_today"))}
+  invalidateRecoCaches() // 还原后收藏/推荐缓存失效,不显示还原前旧数据
   // 收藏同步回旧 prefs 镜像（双保险）
   val favList=fav(c);val fa=JSONArray();favList.forEach{fa.put(it.toJson())}
   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav",fa.toString()).apply()
@@ -450,25 +488,8 @@ object Brain{
   if("cat" in items){d.execSQL("DELETE FROM cat_stat");done+="分类习惯置顶"}
   if("heard" in items){Store.setHeard(c,emptyList());done+="听过历史"}
   if("feedback" in items){listOf("user_block","reco_delete_mark").forEach{
-   runCatching{d.execSQL("DELETE FROM $it")}};done+="反馈记录"}
+   runCatching{d.execSQL("DELETE FROM $it")}}
+   runCatching{d.execSQL("UPDATE song_stat SET dislike_until=0")};done+="反馈记录"}
+  if(done.isNotEmpty())invalidateRecoCaches() // 清理后收藏/推荐缓存失效
   return if(done.isEmpty())"未勾选任何项，未清理" else "已清理："+done.joinToString("、")}
- // ---- 收藏单独备份/还原（与AI大脑全量备份分开，入口在收藏页+我的页）----
- @Synchronized fun exportFavorites(c:Context):String{
-  val root=JSONObject();root.put("app","wmusic-favorites");root.put("version",1)
-  root.put("exportedAt",System.currentTimeMillis())
-  val a=JSONArray();fav(c).forEach{a.put(it.toJson())};root.put("fav",a)
-  return root.toString()}
- @Synchronized fun importFavorites(c:Context,text:String):String{
-  val root=JSONObject(text)
-  val app=root.optString("app")
-  require(app=="wmusic-favorites"||app=="wmusic-brain"){"不是万律归宗收藏/AI大脑备份文件"}
-  // AI大脑全量备份的 fav 是表行{key,json,ts}，收藏备份的 fav 是歌曲对象，两种都认
-  val a=root.optJSONArray("fav")?:JSONArray()
-  require(a.length()<=20000){"备份数据异常（条数过多）"}
-  val list=mutableListOf<Song>();val seen=mutableSetOf<String>()
-  for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue
-   val songJson=if(o.has("json"))runCatching{JSONObject(o.optString("json"))}.getOrNull()?:continue else o
-   val s=Song.from(songJson);if(s.name.isBlank()||!seen.add(s.key))continue;list+=s}
-  Store.setFav(c,list) // 私有库+prefs镜像一起写
-  return "收藏已还原：${list.size}首"}
 }
