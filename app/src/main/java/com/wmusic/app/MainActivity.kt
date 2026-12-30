@@ -227,9 +227,9 @@ object RadioEngine{
   // 只预造主页4分类金池(默认模式首条),不做53类/三模式全量预热;其余分类点击时后台造+800ms兜底
   val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
   home4.forEach{cat->GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
-  // 其余49分类后台错峰造池(8秒一类,只造缺失/过期,buildAsync自带新鲜守卫),不抢启动/点歌
+  // 其余49分类后台错峰造池(2秒一类,只造缺失/过期,buildAsync自带新鲜守卫),不抢启动/点歌
   Thread{MusicCats.map{it.name}.filter{it !in home4}.forEach{cat->
-   runCatching{Thread.sleep(8000)};runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
+   runCatching{Thread.sleep(2000)} // 0.3.306错峰8s->2s,49类约100s造齐;runCatching{GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}}
    .apply{isDaemon=true;name="gold-prewarm-rest"}.start()}
  // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
  // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
@@ -270,9 +270,13 @@ object RadioEngine{
   // 超时走fallback链(相似分类金池->全局热歌/熟歌),不把搜索慢线拖进点击。
   val t0=System.currentTimeMillis()
   fun fromPool():Reco.Result?{
-   val cands=GoldPool.candidates(ctx,cat)
-   if(cands.size<8)return null
    val idx=GoldPool.first(ctx,cat,mode)
+   val poolC=GoldPool.candidates(ctx,cat)
+   // 0.3.306:首条索引命中即起播组队(索引4首并入候选),不因池<8等800ms
+   val cands=if(poolC.size>=8)poolC else
+    (idx.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+poolC)
+     .distinctBy{it.song.key}
+   if(cands.isEmpty())return null
    val prov=(idx+cands.take(8).map{it.song}).distinctBy{it.key}
     .sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov.isNotEmpty())onProvisional(prov)
@@ -319,7 +323,7 @@ object RadioEngine{
   onProvisional:(List<Song>)->Unit={}):Reco.Result{
   // 金池够量时模式点击本地组队秒出,不等网络;不足才走原多路(搜索词全换金词)
   val poolCands=GoldPool.allCandidates(ctx)
-  if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=48){
+  if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=24){ // 0.3.306门槛48->24,熟歌种子补量,模式点击不等造满池
    val prov0=poolCands.take(8).map{it.song}.sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov0.isNotEmpty())onProvisional(prov0)
    val cands=if(mode=="熟悉"||mode=="默认")poolCands+Brain.familiarSeed(ctx,80)
@@ -1242,6 +1246,17 @@ object SearchState{
  var favMenu by remember{mutableStateOf(false)}
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
  Column{
+  // 0.3.306默认页置顶:搜索框贴状态栏下(顶部4dp),默认/搜索两状态同位置同间距,两页同一代码
+  Spacer(Modifier.height(4.dp))
+  TextField(value=query,onValueChange={query=it},
+   modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp)
+    .onFocusChanged{searchFocus=it.isFocused},
+   keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+   keyboardActions=KeyboardActions(onSearch={libKeyboard?.hide()}),
+   placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
+   shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
+    focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
+  Spacer(Modifier.height(8.dp))
   // 收藏/下载定稿图(2026-12-28):上部分整段原图素材(玻璃图标+标题+银河大卡,无全部/随机标签),
   // 顶部贴近状态栏(statusBarsPadding外只加4dp,用户2026-12-30改近),整体按宽等比适配手机;首数动态叠真实数
   // 点搜索框:顶部大图收起,搜索框置顶贴状态栏下(根布局已statusBarsPadding),键盘弹出不顶走/不遮挡
@@ -1291,15 +1306,6 @@ object SearchState{
       .padding(vertical=13.dp),contentAlignment=Alignment.Center){
       Text("还原收藏",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}
      if(favBusy){Spacer(Modifier.height(10.dp));Text("处理中…",color=Cyan,fontSize=14.sp)}}}}
-  Spacer(Modifier.height(12.dp))
-  TextField(value=query,onValueChange={query=it},
-   modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp)
-    .onFocusChanged{searchFocus=it.isFocused},
-   keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
-   keyboardActions=KeyboardActions(onSearch={libKeyboard?.hide()}),
-   placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
-   shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
-    focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
   if(batch&&isDownload)Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Button(onClick={val all=songs;songs=emptyList();batch=false
     Thread{all.forEach{Store.deleteDownload(ctx,it)};Store.setDownloads(ctx,emptyList())}.start()
@@ -1411,6 +1417,10 @@ object SearchState{
     val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
     sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入")}
    Button(enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入")}
+   Button(enabled=!busy,onClick={busy=true;scope.launch{
+    val r=withContext(Dispatchers.IO){runCatching{LxEngine.updateSources(ctx)}}
+    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
+    showToast(r.fold({it},{"更新失败：${it.message}"}))}}){Text("更新音源")}
    Button(enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
     for(src in sources){testing=testing+src.file
      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
@@ -1630,8 +1640,8 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second} // 日志读移IO
-   MineRow("关于","万律归宗 0.3.305"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.305\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+   MineRow("关于","万律归宗 0.3.306"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else ""){
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.306\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,onClick:()->Unit){
