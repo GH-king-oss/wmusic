@@ -897,7 +897,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   val gen=pickGen.incrementAndGet();Player.beginPending(m+"模式");goPlay();radioScope.launch{
    val result=withContext(Dispatchers.IO){runCatching{
     var r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"),{Player.preResolveProvisional(ctx,it)},seedFirst=true)
-    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m")){Player.preResolveProvisional(ctx,it)}
+    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"),{Player.preResolveProvisional(ctx,it)})
     r}.getOrNull()}
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
