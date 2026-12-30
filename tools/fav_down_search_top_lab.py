@@ -32,7 +32,7 @@ def simulate(page):
 
 for rnd in range(1,4):
     checks=[
-        ('版本0.3.302/602只推一包','versionName = "0.3.302"' in gradle and 'versionCode = 602' in gradle),
+        ('版本0.3.303/603只推一包','versionName = "0.3.303"' in gradle and 'versionCode = 603' in gradle),
         ('收藏下载同一LibraryPage','tab==Tab.DOWNLOAD->LibraryPage(true' in kt and 'tab==Tab.FAV->LibraryPage(false' in kt),
         ('默认打开置顶','LaunchedEffect(Unit){runCatching{listState.scrollToItem(0)}}' in lib),
         ('点框/输入回顶effect','LaunchedEffect(searchFocus,query){if(searchFocus||query.isNotEmpty())runCatching{listState.scrollToItem(0)}}' in lib),

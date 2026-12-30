@@ -82,7 +82,7 @@ object Player{
  private var lastUrl="";private var exoFellBackGen=-1
  // 电台专属通道(dt直播台,与歌曲点播完全分开):多线路竞速选线+卡住切备用+
  // 30秒起播超时不淘汰+大缓冲+停后台预解析;歌曲参数一个不动。
- @Volatile private var liveLines:List<String>=emptyList()
+ @Volatile private var liveLines:List<String> = emptyList()
  @Volatile private var liveLineIdx=0
  private var liveRetry=0;private var liveRetryJob:Job?=null // 单线台同线退避重试计数(港澳台全单线/revma间歇断连)
  private var exoIsLive=false;private var exoReadyGen=-1

@@ -1,4 +1,4 @@
-# 0.3.302 电台专属通道实验室:静态核对+竞速/切线模拟+港台线路实测探活(VM网络,非真机)
+# 0.3.303 电台专属通道实验室:静态核对+竞速/切线模拟+港台线路实测探活(VM网络,非真机)
 import json,pathlib,threading,time,urllib.request
 ROOT=pathlib.Path.home()/"workspace/wmusic"
 player=(ROOT/"app/src/main/java/com/wmusic/app/Player.kt").read_text()
@@ -15,7 +15,7 @@ def static_checks():
      "205台内置":len(stations)==205,
      "欧洲整合一类":sum(1 for x in stations if x["category"]=="欧洲")==54,
      "多线路台39":sum(1 for x in stations if len(x.get("urls") or [])>1)==39,
-     "版本0.3.302":'versionName = "0.3.302"' in gradle and "versionCode = 602" in gradle,
+     "版本0.3.303":'versionName = "0.3.303"' in gradle and "versionCode = 603" in gradle,
      "电台直读多线路竞速":"raceLiveLines(song)" in player and "Net.probeLive(u,8000)" in player,
      "探活不淘汰回首选":"fallback first line" in player,
      "单线路不探活":"if(lines.size==1)return lines[0]" in player,
