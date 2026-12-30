@@ -191,7 +191,6 @@ object Net{
     val head=String(buf,0,n,Charsets.UTF_8)
     return if(url.contains(".m3u8",true)||cur.contains(".m3u8",true)||ctype.contains("mpegurl"))
      head.contains("#EXTM3U") else true}
-   @Suppress("UNREACHABLE_CODE") false
   }catch(e:Exception){false}}
  fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}

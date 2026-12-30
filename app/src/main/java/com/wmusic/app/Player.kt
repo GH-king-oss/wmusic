@@ -10,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -83,6 +84,7 @@ object Player{
  // 30秒起播超时不淘汰+大缓冲+停后台预解析;歌曲参数一个不动。
  @Volatile private var liveLines:List<String>=emptyList()
  @Volatile private var liveLineIdx=0
+ private var liveRetry=0;private var liveRetryJob:Job?=null // 单线台同线退避重试计数(港澳台全单线/revma间歇断连)
  private var exoIsLive=false;private var exoReadyGen=-1
  private var stallJob:Job?=null
  private fun isLive(s:Song?)=s?.source=="dt"
@@ -168,7 +170,7 @@ object Player{
  fun beginPending(label:String){
   playGen.incrementAndGet();LxEngine.newResolveToken()
   LxEngine.cancelProtectedRaces();provisionalJobs.clear()
-  playJob?.cancel();prefetchJob?.cancel();watchdogJob?.cancel();refillRetryJob?.cancel()
+  playJob?.cancel();prefetchJob?.cancel();liveRetry=0;liveRetryJob?.cancel() // 新点播重置单线重试;watchdogJob?.cancel();refillRetryJob?.cancel()
   refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
@@ -370,7 +372,19 @@ object Player{
  /** 卡住/出错切本台下一条备用线路;没有备用返回false(停在本台报错,不跳台)。主线程调。 */
  private fun tryNextLiveLine(song:Song,gen:Int,reason:String):Boolean{
   if(!isLive(song)||gen!=playGen.get())return false
-  if(liveLineIdx+1>=liveLines.size)return false
+  if(liveLineIdx+1>=liveLines.size){
+   // 无备用线路(单线台):同线退避重试2/4/8秒共3次再报错,间歇断连不直接判死
+   if(liveRetry>=3||liveLines.isEmpty())return false
+   liveRetry++;val u=liveLines[liveLineIdx];val waitMs=2000L shl (liveRetry-1)
+   Stage.log(ctx(),"live same-line retry #$liveRetry wait=${waitMs}ms $reason ${song.name}")
+   loading=true;error="";exoFellBackGen=-1;exoReadyGen=-1
+   liveRetryJob?.cancel();liveRetryJob=scope.launch{delay(waitMs)
+    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key){
+     watchdogJob?.cancel();watchdogJob=scope.launch{delay(30000)
+      withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&
+       !tryNextLiveLine(song,gen,"同线重试30秒未出声")){loading=false;error="电台连接超时,请重试或换台"}}}
+     startMedia(u,song,gen)}}}
+   return true}
   liveLineIdx++;val u=liveLines[liveLineIdx]
   Stage.log(ctx(),"live switch line=$liveLineIdx/${liveLines.size} $reason ${song.name}")
   loading=true;error="";exoFellBackGen=-1;exoReadyGen=-1
@@ -514,7 +528,7 @@ object Player{
     pl.addListener(object:androidx.media3.common.Player.Listener{
      override fun onPlaybackStateChanged(state:Int){
       val g=exoGen;if(g!=playGen.get())return
-      if(state==androidx.media3.common.Player.STATE_READY){loading=false;consecutiveFails=0;ensureRefill()
+      if(state==androidx.media3.common.Player.STATE_READY){loading=false;consecutiveFails=0;liveRetry=0;ensureRefill()
        exoReadyGen=g;stallJob?.cancel()
        duration=maxOf(0,pl.duration);Stage.log(c,"exo ready dur=$duration")
        runCatching{PlaybackService.start(c)}}
@@ -553,13 +567,17 @@ object Player{
     .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
     .setAllowCrossProtocolRedirects(true)
    // 电台直播多为m3u8(HLS),渐进式源播不了;按地址识别走HLS源,普通歌曲不变
-   if(url.substringBefore('?').endsWith(".m3u8",true))
+   // 全串含.m3u8即HLS(Hit FM代理地址.m3u8在?后,只看?前误判渐进源必失败)+显式M3U8 mime
+   if(url.contains(".m3u8",true))
     player.setMediaSource(androidx.media3.exoplayer.hls.HlsMediaSource.Factory(ds)
-     .createMediaSource(MediaItem.fromUri(url)))
+     .createMediaSource(MediaItem.Builder().setUri(url)
+      .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8).build()))
    else player.setMediaSource(ProgressiveMediaSource.Factory(ds).createMediaSource(MediaItem.fromUri(url)))}
   else player.setMediaItem(MediaItem.fromUri(
    if(url.startsWith("content://")||url.startsWith("file://"))android.net.Uri.parse(url)
    else android.net.Uri.fromFile(File(url))))
+  runCatching{player.trackSelectionParameters=player.trackSelectionParameters.buildUpon()
+    .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO,isLive(song)).build()} // 电台禁视频轨(澳门TDM带1080p视频/FM99.5小视频),歌曲恢复
   player.prepare();if(resumePosMs>3000&&!isLive(song)){player.seekTo(resumePosMs);position=resumePosMs};resumePosMs=0;player.playWhenReady=true;startTicker()}
  private fun releasePlayer(){
   val old=mp;mp=null
