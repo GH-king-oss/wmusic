@@ -663,13 +663,13 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    ResolveLedger.platformDead(c,song.source)->0L // 已知过期:不先堵它,立马换平台
    fast||prefetch->if(platLat>0)minOf(3200L,maxOf(2200L,(platLat*1.8).toLong())) else 3200L
    else->if(platLat>0)minOf(6000L,maxOf(3000L,(platLat*1.8).toLong())) else 6000L}
-  fun findAlts(capMs:Long):List<Song>=runCatching{MusicApi.search(song.name+" "+song.singer,
+  fun findAlts(capMs:Long):List<Song>{return runCatching{MusicApi.search(song.name+" "+song.singer,
      timeoutMs=capMs)}.getOrDefault(emptyList())
     .filter{it.source!=song.source&&it.name==song.name&&
      (it.singer==song.singer||it.singer.isEmpty()||song.singer.isEmpty())&&
      (song.duration<=0||it.duration<=0||kotlin.math.abs(it.duration-song.duration)<=15)}
     .distinctBy{it.source}
-    .sortedBy{ResolveLedger.platformScore(c,it.source)}.take(3)
+    .sortedBy{ResolveLedger.platformScore(c,it.source)}.take(3)}
   // 0.3.294:首选平台预计慢(真实延迟EWMA>1.5秒)时,跨平台搜索与首试并行跑,
   // 首试烧帽失败后候选已备好,不再串行多等1.8秒搜索;快平台不预搜,不抢带宽。
   val altExec=if((fast||prefetch)&&firstCap>0&&platLat>1500)

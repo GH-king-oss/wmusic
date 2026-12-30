@@ -26,7 +26,7 @@ def check(name, cond):
     if not cond: fails.append(name)
 
 # ---- 静态核查:修复在代码里,边界没越 ----
-check("版本0.3.298/596", 'versionName = "0.3.298"' in gradle and "versionCode = 598" in gradle)
+check("版本0.3.299/596", 'versionName = "0.3.299"' in gradle and "versionCode = 599" in gradle)
 check("首歌成本函数(平台账+场景惩罚)", "fun resolveCost" in main and "platformScore" in main and "sceneRe" in main)
 check("分类暂定挑便宜3首", "sortedBy{resolveCost(ctx,it)}.take(3)" in main)
 check("分类定版首歌从暂定+前8挑", "frontProvisional(result,prov,cat,ctx)" in main

@@ -1232,6 +1232,8 @@ object SearchState{
  val libKeyboard=LocalSoftwareKeyboardController.current
  val listState=rememberLazyListState()
  LaunchedEffect(Unit){runCatching{listState.scrollToItem(0)}} // 默认打开置顶
+ // 点搜索框/输入关键词:列表滚回顶部,结果紧跟搜索框下方(收藏/下载同一代码)
+ LaunchedEffect(searchFocus,query){if(searchFocus||query.isNotEmpty())runCatching{listState.scrollToItem(0)}}
  var batch by remember{mutableStateOf(false)}
  var favMenu by remember{mutableStateOf(false)}
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
