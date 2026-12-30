@@ -19,14 +19,21 @@ import javax.crypto.spec.SecretKeySpec
  * flac->flac/320k/128k;320k->320k/128k。缓存键含用户档+实际type双记,不串档。 */
 object AudioQuality{
  val tiers=listOf("128k","320k","flac","atmos","master")
- fun normalize(q:String?):String=q?.lowercase()?.takeIf{it in tiers}?:"320k"
- fun label(q:String)=when(normalize(q)){"atmos"->"Atmos";"master"->"Master";else->normalize(q)}
- fun candidates(q:String):List<String>=when(normalize(q)){
-  "master"->listOf("master","flac24bit","hires","atmos","flac","320k","128k")
-  "atmos"->listOf("atmos","flac24bit","hires","flac","320k","128k")
-  "flac"->listOf("flac","320k","128k")
-  "320k"->listOf("320k","128k")
-  else->listOf("128k")}}
+ fun normalize(q:String?):String{
+  val v=q?.lowercase()
+  return if(v!=null&&v in tiers)v else "320k"}
+ fun label(q:String):String{
+  return when(normalize(q)){
+   "atmos"->"Atmos"
+   "master"->"Master"
+   else->normalize(q)}}
+ fun candidates(q:String):List<String>{
+  return when(normalize(q)){
+   "master"->listOf("master","flac24bit","hires","atmos","flac","320k","128k")
+   "atmos"->listOf("atmos","flac24bit","hires","flac","320k","128k")
+   "flac"->listOf("flac","320k","128k")
+   "320k"->listOf("320k","128k")
+   else->listOf("128k")}}}
 data class LxSource(val name:String,val author:String,val version:String,val file:String,var enabled:Boolean=true,val url:String="",
  val id:String="",val builtin:Boolean=false){
  // 源身份(0.3.308):按地址/内容/内置标记唯一化,不按源内名字——同名可共存,
