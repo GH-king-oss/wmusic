@@ -2194,7 +2194,7 @@ fun parseLyric(raw:String):List<LyricLine>{
   androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false},
    properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
    BoxWithConstraints(Modifier.fillMaxSize()
-    .padding(start=14.dp,end=14.dp,top=maxHeight*0.10f,bottom=maxHeight*0.11f)){
+    .padding(start=14.dp,end=14.dp,top=H*0.10f,bottom=H*0.11f)){
    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp))
     .background(Color(0xFF0D0524)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
