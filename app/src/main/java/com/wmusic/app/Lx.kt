@@ -13,8 +13,12 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-data class LxSource(val name:String,val author:String,val version:String,val file:String,var enabled:Boolean=true,val url:String=""){
- fun toJson()=JSONObject().apply{put("name",name);put("author",author);put("version",version);put("file",file);put("enabled",enabled);put("url",url)}
+data class LxSource(val name:String,val author:String,val version:String,val file:String,var enabled:Boolean=true,val url:String="",
+ val id:String="",val builtin:Boolean=false){
+ // 源身份(0.3.308):按地址/内容/内置标记唯一化,不按源内名字——同名可共存,
+ // 改文件名没用是因为旧版按@name判同一源并删同名。id为空的旧存档按url/file兜底。
+ val identity:String get()=id.ifBlank{url.ifBlank{"file:$file"}}
+ fun toJson()=JSONObject().apply{put("name",name);put("author",author);put("version",version);put("file",file);put("enabled",enabled);put("url",url);put("id",id);put("builtin",builtin)}
 }
 
 /** 落雪 LX 自定义源兼容：QuickJS 沙箱，只暴露 lx API 与受控网络代理，无文件/系统访问。
@@ -68,6 +72,10 @@ object LxEngine{
   java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
  fun cancelProtectedRaces(){
   protectedRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
+ // 种子首曲预解析(0.3.308):开机后台跑,点击切歌不许取消它(取消了预解析白做、
+ // 点击还要从零解析);只靠自身预算到点结束,优先级2前台永远插队。
+ private val pinnedRaces=java.util.Collections.newSetFromMap(
+  java.util.concurrent.ConcurrentHashMap<Int,Boolean>())
  private fun registerConn(raceId:Int,conn:HttpURLConnection){
   if(raceId!=0)raceConns.getOrPut(raceId){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(conn)}
@@ -83,7 +91,8 @@ object LxEngine{
   // 只取消预解析竞速:新一轮预解析不叠加旧一轮,不误杀用户下载/音源测试
   prefetchRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
  private fun cancelAllBackgroundRaces(){
-  backgroundRaces.toList().forEach{rid->raceCancels[rid]?.set(true);cancelRaceConns(rid)}}
+  backgroundRaces.toList().forEach{rid->if(rid !in pinnedRaces){
+   raceCancels[rid]?.set(true);cancelRaceConns(rid)}}}
 
  /** 一个源一个引擎：独立 QuickJS 上下文+专用线程（8MB 栈，混淆大脚本）。
   * 线程亲和：创建/执行/关闭只在本引擎线程。卡死毒化后整引擎替换，
@@ -145,7 +154,11 @@ object LxEngine{
  /** 开App后台预加载全部启用源脚本+捕获平台声明:首歌不付脚本执行等待,
   * 排行榜新平台/子目录开页前就已识别。逐个错峰300ms,多源不抢启动。 */
  fun prewarm(c:Context){RadioStations.appCtxRef=c.applicationContext
-  PlatformRegistry.init(c);ensureRadioSource(c);ensureBuiltinSources(c)
+  // 手动更新定版(0.3.308):启动/后台不自动下载或更新任何源,避免听歌时
+  // 自动更新影响稳定性;只加载已有源。内置源缺失/升级只在用户手动更新时处理
+  // (updateSources),电台线路本身读包内台单不依赖JS源导入。
+  PlatformRegistry.init(c)
+  if(sources(c).isEmpty())status="尚未导入音源，请到音源页手动导入/更新"
   if(prewarmed)return;prewarmed=true
   Thread{runCatching{sources(c).filter{it.enabled}.forEach{src->
    val e=engineFor(src.file)
@@ -155,18 +168,21 @@ object LxEngine{
   * 之后用户删掉/停用都尊重，不重复塞回。v4升级:已装旧190台的原位替换
   * 为205台(保留启用状态),已删掉的不塞回。 */
  private fun ensureRadioSource(c:Context){
-  if(Store.getStr(c,"radio_js_v4").isNotEmpty())return
+  if(Store.getStr(c,"radio_js_v5").isNotEmpty())return // v5:顺德换HLS主线+删404备线,已装旧台单原位升级
   runCatching{
-   val old=sources(c).firstOrNull{it.name.contains("电台")}
+   // 只认内置身份/旧内置名:手动添加的电台源(哪怕名字带电台)不被当内置覆盖或删除
+   val old=sources(c).firstOrNull{it.identity=="builtin:radio"||it.name=="万律归宗完整电台"}
    val wasInstalled=Store.getStr(c,"radio_js_v1").isNotEmpty()||
     Store.getStr(c,"radio_js_v2").isNotEmpty()||
-    Store.getStr(c,"radio_js_v3").isNotEmpty()
+    Store.getStr(c,"radio_js_v3").isNotEmpty()||
+    Store.getStr(c,"radio_js_v4").isNotEmpty()
    if(old!=null||!wasInstalled){
     val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
-    val src=importScript(c,script,"内置",front=false)
-    if(old!=null&&old.name!=src.name)delete(c,old) // 撤旧台单,只留205台一份
+    val src=importScript(c,script,"内置",front=false,builtinId="builtin:radio")
+    if(old!=null&&old.identity!=src.identity)delete(c,old) // 撤旧台单,只留205台一份
     if(old!=null&&!old.enabled) // 停用状态保留,不擅自启用
      saveSources(c,sources(c).map{if(it.file==src.file)it.copy(enabled=false) else it})}
+   Store.putStrSync(c,"radio_js_v5","1")
    Store.putStrSync(c,"radio_js_v4","1")
    Store.putStrSync(c,"radio_js_v3","1")
    Store.putStrSync(c,"radio_js_v2","1")
@@ -179,31 +195,58 @@ object LxEngine{
   "星尘音乐源" to "https://anhe-player.loc.cc/sources/6f254c802c.js",
   "fish_music" to "https://lx-ms.pages.dev/src/fish/latest.js")
  @Volatile private var builtinStarted=false
- private fun ensureBuiltinSources(c:Context){
-  if(builtinStarted)return;builtinStarted=true
-  Thread{builtinSources.forEach{(name,url)->
+ private fun ensureBuiltinSources(c:Context,attempt:Int=0){
+  if(attempt==0){if(builtinStarted)return;builtinStarted=true}
+  Thread{var anyFail=false
+   builtinSources.forEach{(name,url)->
    val flag="builtin_js_"+Net.md5(name).take(8)
-   if(Store.getStr(c,flag).isNotEmpty())return@forEach
+   val exist0=sources(c).firstOrNull{it.identity=="builtin:$name"||it.url==url}
+   if(Store.getStr(c,flag).isNotEmpty()&&exist0!=null)return@forEach
+   // 自愈(0.3.308):标记在但源已缺失(旧版标记与源不一致/文件被清)清标记重下,
+   // 不再永远跳过导致只有电台源;用户主动删源的标记同样会被清后重装——
+   // 内置四源按定版常驻,停用状态仍尊重(源在只跳过,不改enabled)。
+   if(Store.getStr(c,flag).isNotEmpty()&&exist0==null){
+    Store.putStrSync(c,flag,"");Stage.log(c,"builtin marker stale, reinstall $name")}
    runCatching{
-    val exist=sources(c).firstOrNull{it.name==name}
-    if(exist!=null){ // 用户已手动导入同名源:只补地址供更新,不改启用状态
-     if(exist.url.isBlank())saveSources(c,sources(c).map{
-      if(it.file==exist.file)it.copy(url=url) else it})
-    }else importOnline(c,url,front=false)
-    // 导入后核验真在列表才记标记;没装上不记,下次启动重试(防真机只有电台源)
-    require(sources(c).any{it.name==name}){"builtin source not installed $name"}
+    val exist=sources(c).firstOrNull{it.identity=="builtin:$name"||it.url==url}
+    if(exist==null)importOnline(c,url,front=false,builtinId="builtin:$name")
+    // 同名手动源与内置共存,不再按名字挡回;核验内置身份真在列表才记标记
+    require(sources(c).any{it.identity=="builtin:$name"||it.url==url}){"builtin source not installed $name"}
     Store.putStrSync(c,flag,"1")
-   }.onFailure{Stage.log(c,"builtin source fail $name ${it.message}")}}
+   }.onFailure{anyFail=true;Stage.log(c,"builtin source fail $name ${it.message}")}}
+   // 失败延迟重试:30秒/2分钟/5分钟,网络恢复后不用重启App也能装齐
+   if(anyFail&&attempt<3)Thread{Thread.sleep(listOf(30_000L,120_000L,300_000L)[attempt])
+    ensureBuiltinSources(c,attempt+1)}.apply{isDaemon=true;name="lx-builtin-retry"}.start()
   }.apply{isDaemon=true;name="lx-builtin"}.start()}
- /** 手动更新音源:有地址的源按地址重新下载替换(保留启用状态与位置),无地址(本地/电台)跳过。 */
+ /** 手动更新音源(一个按钮两类源):电台源从包内台单重装/升级(保留启用状态,
+  * 手动电台源不动),JS歌源按地址重下按身份替换(保留启用状态与位置,同名手动源共存)。
+  * 分别提示结果。 */
  fun updateSources(c:Context):String{
-  val targets=sources(c).filter{it.url.isNotBlank()}
-  if(targets.isEmpty())return "没有可按地址更新的音源"
+  val radioResult=runCatching{
+   val old=sources(c).firstOrNull{it.identity=="builtin:radio"||it.name=="万律归宗完整电台"}
+   val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
+   val src=importScript(c,script,"内置",front=false,builtinId="builtin:radio")
+   if(old!=null&&old.identity!=src.identity)delete(c,old)
+   if(old!=null&&!old.enabled)
+    saveSources(c,sources(c).map{if(it.identity==src.identity)it.copy(enabled=false) else it})
+   RadioStations.reload(c)
+   "电台源已更新（${RadioStations.stations(c).size}台）"
+  }.getOrElse{"电台源更新失败：${it.message}"}
+  // 手动触发才补装缺失的内置JS源(启动不自动下载)
+  builtinSources.forEach{(name,url)->
+   if(sources(c).none{it.identity=="builtin:$name"||it.url==url})
+    runCatching{importOnline(c,url,front=false,builtinId="builtin:$name")}}
+  val targets=sources(c).filter{it.url.isNotBlank()&&it.identity!="builtin:radio"}
   var ok=0;val fails=mutableListOf<String>()
-  targets.forEach{src->runCatching{importOnline(c,src.url,front=false);ok++}
+  targets.forEach{src->runCatching{
+    importOnline(c,src.url,front=false,
+     builtinId=if(src.builtin)src.identity else null);ok++}
    .onFailure{fails+=src.name}}
-  return if(fails.isEmpty())"音源已更新 $ok 个"
-   else "已更新 $ok 个，失败：${fails.joinToString("、")}"}
+  val jsResult=when{
+   targets.isEmpty()->"JS歌源无可按地址更新的源"
+   fails.isEmpty()->"JS歌源已更新 $ok 个"
+   else->"JS歌源已更新 $ok 个，失败：${fails.joinToString("、")}"}
+  return "$radioResult；$jsResult"}
  private fun pump(context:JSContext){var n=0;while(n++<10000&&runCatching{context.executePendingJob()}.getOrDefault(false)){}}
  private fun evalVoid(context:JSContext,script:String,file:String){context.evaluate(script,file);pump(context)}
  private fun evalString(context:JSContext,script:String):String{
@@ -212,7 +255,7 @@ object LxEngine{
  private fun parseSources(raw:String):MutableList<LxSource>{
   val out=mutableListOf<LxSource>();runCatching{val a=JSONArray(raw)
    for(i in 0 until a.length()){val o=a.getJSONObject(i)
-    out+=LxSource(o.optString("name"),o.optString("author"),o.optString("version"),o.optString("file"),o.optBoolean("enabled",true),o.optString("url"))}}
+    out+=LxSource(o.optString("name"),o.optString("author"),o.optString("version"),o.optString("file"),o.optBoolean("enabled",true),o.optString("url"),o.optString("id"),o.optBoolean("builtin",false))}}
   return out}
  fun sources(c:Context):MutableList<LxSource>{
   var out=parseSources(Store.getStr(c,"lx_sources","[]"))
@@ -243,31 +286,57 @@ object LxEngine{
 
  private fun meta(script:String,key:String):String{
   val m=Regex("""@\s*$key\s+(.+)""").find(script.take(3000));return m?.groupValues?.get(1)?.trim()?:""}
- fun importScript(c:Context,script:String,origin:String,front:Boolean=true,url:String=""):LxSource{
+ fun importScript(c:Context,script:String,origin:String,front:Boolean=true,url:String="",
+  builtinId:String?=null,overwriteName:Boolean=false):LxSource{
   require(script.length in 100..2_000_000){"音源脚本大小异常"}
   require(script.contains("lx")||script.contains("EVENT_NAMES")||script.contains("send(")){"不是落雪音源脚本"}
   val name=meta(script,"name").ifEmpty{"自定义音源"}
   val dir=File(c.filesDir,"lx");dir.mkdirs()
-  val f=File(dir,Net.md5(name+script.take(500))+".js")
+  // 身份按内容/地址/内置标记:同名不同内容=不同源共存;同地址或同内容重导入=更新同一源;
+  // overwriteName=true(用户在同名对话框选覆盖)才替换同名旧源。
+  val identity=builtinId?:url.trim().ifBlank{"content:"+Net.md5(script)}
+  val f=File(dir,Net.md5(identity+script)+".js")
   val tmp=File(dir,f.name+".tmp");tmp.writeText(script);if(!tmp.renameTo(f)){f.writeText(script);tmp.delete()}
-  val l=sources(c);val oldIdx=l.indexOfFirst{it.name==name}
-  val old=l.getOrNull(oldIdx)
-  // 更新同名源保留启用状态与位置(用户停用的源更新后不擅自启用);新源默认启用
+  val l=sources(c)
+  val sameId=l.firstOrNull{it.identity==identity}
+  val sameName=l.filter{it.name==name&&it.identity!=identity}
+  val replaced=when{
+   sameId!=null->listOf(sameId)
+   overwriteName->sameName
+   else->emptyList()}
+  val oldIdx=replaced.firstOrNull()?.let{l.indexOf(it)}?:-1
+  val old=replaced.firstOrNull()
   val src=LxSource(name,meta(script,"author"),meta(script,"version"),f.name,
-   old?.enabled?:true,url.ifBlank{old?.url?:""})
-  l.filter{it.name==name&&it.file!=f.name}.forEach{
+   old?.enabled?:true,url.trim().ifBlank{old?.url?:""},identity,builtinId!=null)
+  replaced.filter{it.file!=f.name}.forEach{
    File(dir,it.file).delete();closeEngine(it.file);PlatformRegistry.forget(c,it.file)}
-  l.removeAll{it.name==name}
+  l.removeAll{it in replaced}
   if(oldIdx>=0)l.add(minOf(oldIdx,l.size),src) else if(front)l.add(0,src) else l.add(src)
   saveSources(c,l)
-  closeEngine(f.name) // 同名更新:旧上下文作废,下次竞速加载新脚本
+  closeEngine(f.name) // 更新同一源:旧上下文作废,下次竞速加载新脚本
   // 导入即后台加载捕获平台声明:新平台/子目录不用等播一首才识别
   val e=engineFor(f.name)
   runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
-  status="已导入 $name（$origin）"
+  status="已导入 $name（$origin）"+if(sameName.isNotEmpty()&&!overwriteName)"，同名源已另存共存" else ""
   return src}
- fun importOnline(c:Context,url:String,front:Boolean=true):LxSource=
-  importScript(c,Net.getLimited(url.trim(),2_000_000),"在线",front,url.trim())
+ fun importOnline(c:Context,url:String,front:Boolean=true,builtinId:String?=null,
+  overwriteName:Boolean=false):LxSource=
+  importScript(c,Net.getLimited(url.trim(),2_000_000),"在线",front,url.trim(),builtinId,overwriteName)
+ /** 同名检查:导入前查是否有同名不同身份的源,界面弹覆盖/另存选择。 */
+ fun sameNameExists(c:Context,script:String,url:String=""):Boolean{
+  val name=meta(script,"name").ifEmpty{"自定义音源"}
+  val identity=url.trim().ifBlank{"content:"+Net.md5(script)}
+  return sources(c).any{it.name==name&&it.identity!=identity}}
+ /** 手动电台源优先:同台时先问手动(非内置)电台源要线路,内置台单作备选。 */
+ fun resolveManualRadio(c:Context,song:Song):String?{
+  PlatformRegistry.init(c)
+  val manuals=sources(c).filter{it.enabled&&!it.builtin&&
+   "dt" in PlatformRegistry.declaredBy(it.file)}
+  for(src in manuals){
+   val u=runCatching{extractUrl(call(c,"musicUrl",song,"128k",3000,
+    onlyFile=src.file,background=true))}.getOrNull()
+   if(u!=null&&u.startsWith("http"))return u}
+  return null}
  fun delete(c:Context,s:LxSource){closeEngine(s.file);PlatformRegistry.forget(c,s.file)
   File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
 
@@ -536,7 +605,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   * 任一源明确失败立即全竞速;先成功者胜,败者HTTP真断开且不记失败账。 */
  private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,
    onlyFile:String?=null,token:Int=0,background:Boolean=false,prefetchRace:Boolean=false,
-   protect:Boolean=false):String{
+   protect:Boolean=false,pinned:Boolean=false):String{
   val pri=if(background)2 else if(onlyFile!=null)1 else 0
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
   PlatformRegistry.init(c)
@@ -551,7 +620,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())}.add(raceId)
   val cancelled=java.util.concurrent.atomic.AtomicBoolean(false)
   raceCancels[raceId]=cancelled
-  if(protect)protectedRaces.add(raceId)
+  if(pinned)pinnedRaces.add(raceId)
+  else if(protect)protectedRaces.add(raceId)
   else{if(background)backgroundRaces.add(raceId)
    if(prefetchRace)prefetchRaces.add(raceId)}
   val outcomes=java.util.concurrent.LinkedBlockingQueue<Outcome>()
@@ -605,7 +675,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   }finally{cancelled.set(true);cancelRaceConns(raceId)
    schedulePoisonCheck(raceId,ordered.map{it.file})
    raceCancels.remove(raceId);backgroundRaces.remove(raceId);prefetchRaces.remove(raceId)
-   protectedRaces.remove(raceId)
+   protectedRaces.remove(raceId);pinnedRaces.remove(raceId)
    if(token!=0)tokenRaces[token]?.remove(raceId)}
   throw IllegalStateException(if(errs.isEmpty())"音源解析失败"
    else errs.map{userErr(it)}.distinct().joinToString("；"))}
@@ -632,11 +702,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val m=msg?:"解析失败"
   return if(expiredRe.containsMatchIn(m))"该线路不可用，已自动换线" else m}
  @Volatile private var testSongCache:Song?=null
- fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false):String{
+ fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false,pinned:Boolean=false,budgetCapMs:Long=0L):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
   UrlCache.get(song,quality)?.let{return it}
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
-  val budget=if(prefetch)7000L else if(fast)9000L else 20000L
+  val budget0=if(prefetch)7000L else if(fast)9000L else 20000L
+  val budget=if(budgetCapMs>0)minOf(budget0,budgetCapMs) else budget0
   val bg=prefetch||token==0 // 预解析/下载/无令牌调用都是后台,前台点播可随时取消让路
   fun remain()=budget-(System.currentTimeMillis()-t0)
   // 单次平台尝试:记平台级真实解析延迟+成功率(不是累计等待,不是ping);
@@ -646,7 +717,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    UrlCache.get(s,quality)?.let{return it}
    val a0=System.currentTimeMillis()
    return try{val u=extractUrl(call(c,"musicUrl",s,quality,capMs,token=token,
-     background=bg,prefetchRace=prefetch,protect=protect))
+     background=bg,prefetchRace=prefetch,protect=protect,pinned=pinned))
     val ms=System.currentTimeMillis()-a0
     if(u.startsWith("http")){ResolveLedger.record(c,"*plat",s.source,ms,true)
      UrlCache.put(s,quality,u,s.source);u}
@@ -662,10 +733,11 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   // 过期冷却中的平台垫底),跨平台无果且还有预算再回首选平台用剩余预算兜底
   // (只在该平台有的歌不被误杀)。总预算不变,只是不再让死线/慢线独占。
   val platLat=ResolveLedger.platformLat(c,song.source)
-  val firstCap=when{
+  val firstCap0=when{
    ResolveLedger.platformDead(c,song.source)->0L // 已知过期:不先堵它,立马换平台
    fast||prefetch->if(platLat>0)minOf(3200L,maxOf(2200L,(platLat*1.8).toLong())) else 3200L
    else->if(platLat>0)minOf(6000L,maxOf(3000L,(platLat*1.8).toLong())) else 6000L}
+  val firstCap=if(firstCap0==0L)0L else minOf(firstCap0,budget)
   fun findAlts(capMs:Long):List<Song>{return runCatching{MusicApi.search(song.name+" "+song.singer,
      timeoutMs=capMs)}.getOrDefault(emptyList())
     .filter{it.source!=song.source&&it.name==song.name&&

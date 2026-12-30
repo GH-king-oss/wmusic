@@ -439,6 +439,19 @@ object Brain{
   val favList=fav(c);val fa=JSONArray();favList.forEach{fa.put(it.toJson())}
   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav",fa.toString()).apply()
   return "AI大脑已还原：收藏${favList.size}首 · 记忆${stats(c).size}首 · 歌单${Store.playlists(c).size}个"}
+ /** 清单25:AI大脑逐项清理。items: fav/memory/playlists/cat/heard/feedback;只删勾选项。 */
+ @Synchronized fun clearItems(c:Context,items:Set<String>):String{
+  val d=db(c);ensureReco(c,d);val done=mutableListOf<String>()
+  if("fav" in items){d.execSQL("DELETE FROM fav")
+   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav","[]").apply();done+="收藏夹"}
+  if("memory" in items){listOf("song_stat","singer_aff","cat_aff","play_event").forEach{
+   runCatching{d.execSQL("DELETE FROM $it")}};done+="听歌记忆"}
+  if("playlists" in items){Store.setPlaylists(c,emptyList());done+="歌单"}
+  if("cat" in items){d.execSQL("DELETE FROM cat_stat");done+="分类习惯置顶"}
+  if("heard" in items){Store.setHeard(c,emptyList());done+="听过历史"}
+  if("feedback" in items){listOf("user_block","reco_delete_mark").forEach{
+   runCatching{d.execSQL("DELETE FROM $it")}};done+="反馈记录"}
+  return if(done.isEmpty())"未勾选任何项，未清理" else "已清理："+done.joinToString("、")}
  // ---- 收藏单独备份/还原（与AI大脑全量备份分开，入口在收藏页+我的页）----
  @Synchronized fun exportFavorites(c:Context):String{
   val root=JSONObject();root.put("app","wmusic-favorites");root.put("version",1)

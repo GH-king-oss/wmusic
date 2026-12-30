@@ -223,24 +223,26 @@ object MusicApi{
   return out.distinctBy{it.name+"|"+it.singer}.take(60)}
  /** 流式搜索:哪家先回来先回调哪家结果上屏,后续平台回来再合并补齐。
   * 旧版搜索页等齐四平台(最坏10秒)才显示=搜索慢主因;现在首家回来即出结果。 */
- fun searchStreaming(keyword:String,page:Int=1,timeoutMs:Long=8000,onPartial:(List<Song>)->Unit):List<Song>{
-  cachedSearch(keyword,page)?.let{onPartial(it);return it}
+ fun searchStreaming(keyword:String,page:Int=1,timeoutMs:Long=8000,platforms:Set<String>?=null,onPartial:(List<Song>)->Unit):List<Song>{
+  // 清单24:搜索平台跟随JS声明(platforms=null为内部歌池路径);声明里没有的不搜,写死四平台已废
+  if(platforms!=null&&platforms.none{it in setOf("kg","wy","tx","kw")})return emptyList()
+  if(platforms==null)cachedSearch(keyword,page)?.let{onPartial(it);return it}
   val pool=java.util.concurrent.Executors.newFixedThreadPool(4){r->Thread(r,"search").apply{isDaemon=true}}
   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
-  val futs=listOf(cs.submit(java.util.concurrent.Callable<List<Song>>{searchKg(keyword,page,tmo)}),
-   cs.submit(java.util.concurrent.Callable<List<Song>>{searchWy(keyword,page,tmo)}),
-   cs.submit(java.util.concurrent.Callable<List<Song>>{searchTx(keyword,page,tmo)}),
-   cs.submit(java.util.concurrent.Callable<List<Song>>{searchKw(keyword,page,tmo)}))
+  val searchers=listOf("kg" to {searchKg(keyword,page,tmo)},"wy" to {searchWy(keyword,page,tmo)},
+   "tx" to {searchTx(keyword,page,tmo)},"kw" to {searchKw(keyword,page,tmo)})
+   .filter{platforms==null||it.first in platforms}
+  val futs=searchers.map{cs.submit(java.util.concurrent.Callable<List<Song>>{it.second()})}
   val deadline=System.currentTimeMillis()+timeoutMs
   val parts=mutableListOf<List<Song>>();var done=0;var merged=emptyList<Song>()
-  while(done<4){
+  while(done<futs.size){
    val left=deadline-System.currentTimeMillis();if(left<=0)break
    val f=runCatching{cs.poll(left,java.util.concurrent.TimeUnit.MILLISECONDS)}.getOrNull()?:break
    done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
    if(part.isNotEmpty()){parts+=part;merged=mergeParts(parts);runCatching{onPartial(merged)}}}
   futs.forEach{it.cancel(true)};pool.shutdownNow()
-  if(done==4)putSearchCache(keyword,page,merged) // 只缓存四家齐全的结果,半成品不毒化缓存
+  if(platforms==null&&done==futs.size)putSearchCache(keyword,page,merged)
   return merged}
  fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0):List<Song>{
   cachedSearch(keyword,page)?.let{return it}

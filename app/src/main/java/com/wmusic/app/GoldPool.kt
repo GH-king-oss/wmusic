@@ -366,6 +366,24 @@ object GoldPool{
  fun first(c:Context,cat:String,mode:String):List<Song>{load(c)
   val v=index["$cat|$mode"]?:index["$cat|默认"]?:return emptyList()
   return v.second.filter{!cooled(it)}}
+ // 预置首曲索引(0.3.308):assets/first_tracks.json 53分类x12首真实歌曲随包发布,
+ // 冷启动/清数据点击零搜索零排序直读;运行时金池只负责后台补批/续批,不再挡首曲。
+ @Volatile private var seed:Map<String,List<Song>>?=null
+ fun seedLoad(c:Context):Map<String,List<Song>>{
+  seed?.let{return it};synchronized(loadLock){seed?.let{return it}
+   val m=runCatching{val o=JSONObject(c.assets.open("first_tracks.json")
+     .bufferedReader().use{it.readText()}).optJSONObject("cats")?:JSONObject()
+    val out=mutableMapOf<String,List<Song>>()
+    o.keys().forEach{cat->val a=o.optJSONArray(cat)?:JSONArray()
+     val list=mutableListOf<Song>()
+     for(i in 0 until a.length()){val s=Song.from(a.getJSONObject(i))
+      if(s.name.isNotBlank()&&s.id.isNotBlank())list+=s}
+     if(list.isNotEmpty())out[cat]=list};out}.getOrDefault(emptyMap())
+   seed=m;return m}}
+ fun seedSongs(c:Context,cat:String):List<Song>{load(c)
+  return seedLoad(c)[cat].orEmpty().filter{!cooled(it)}}
+ fun seedAll(c:Context):List<Pair<String,Song>>{load(c)
+  return seedLoad(c).flatMap{(cat,list)->list.take(2).filter{!cooled(it)}.map{cat to it}}}
  fun indexAgeMs(c:Context,cat:String,mode:String):Long{load(c)
   val v=index["$cat|$mode"]?:index["$cat|默认"]?:return Long.MAX_VALUE
   return System.currentTimeMillis()-v.first}

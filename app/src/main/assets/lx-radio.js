@@ -1,7 +1,7 @@
 /*!
  * @name 万律归宗完整电台
- * @description 共205台（网络音乐电台置顶，含全国与国际台）；全国线路官方源>喜马拉雅>蜻蜓FM>中继源，国际台单条直播源；三个中广台补官方源并排第一
- * @version 1.1.2
+ * @description 共207台（网络音乐电台置顶，含全国与国际台）；全国线路官方源>喜马拉雅>蜻蜓FM>中继源，国际台单条直播源；三个中广台补官方源并排第一
+ * @version 1.1.3
  * @author 万律归宗
  */
 'use strict';
@@ -62,7 +62,6 @@ var STATIONS = [
    }
   ]
  },
- 
  {
   "category": "网络音乐电台",
   "name": "CityFM",
@@ -91,7 +90,6 @@ var STATIONS = [
    }
   ]
  },
-
  {
   "category": "网络音乐电台",
   "name": "AsiaFM亚洲音乐台",
@@ -221,9 +219,7 @@ var STATIONS = [
    }
   ]
  },
-
- 
-  {
+ {
   "category": "网络音乐电台",
   "name": "中广音乐网 FM96",
   "aliases": [
@@ -272,162 +268,140 @@ var STATIONS = [
    }
   ]
  },
-
-
-  {
-    "category": "网络音乐电台",
-    "name": "飞碟电台",
-    "aliases": [
-      "飞蝶电台",
-      "UFO Network"
-    ],
-    "url": "https://stream.rcs.revma.com:443/em90w4aeewzuv",
-    "urls": [
-      "https://stream.rcs.revma.com:443/em90w4aeewzuv"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://stream.rcs.revma.com:443/em90w4aeewzuv"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "飞扬 FM89.5",
-    "url": "https://stream.rcs.revma.com:443/e0tdah74hv8uv",
-    "urls": [
-      "https://stream.rcs.revma.com:443/e0tdah74hv8uv"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://stream.rcs.revma.com:443/e0tdah74hv8uv"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "TW Best Radio 90.3",
-    "url": "https://stream.rcs.revma.com/zr7xzec59duvv",
-    "urls": [
-      "https://stream.rcs.revma.com/zr7xzec59duvv"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://stream.rcs.revma.com/zr7xzec59duvv"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "TW Best Radio 93.5",
-    "url": "https://n06.rcs.revma.com/vh0xgcc59duvv",
-    "urls": [
-      "https://n06.rcs.revma.com/vh0xgcc59duvv"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://n06.rcs.revma.com/vh0xgcc59duvv"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "TW Best Radio 98.9",
-    "url": "https://stream.rcs.revma.com/fkdywbc59duvv",
-    "urls": [
-      "https://stream.rcs.revma.com/fkdywbc59duvv"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://stream.rcs.revma.com/fkdywbc59duvv"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "HK Bridge Radio",
-    "url": "https://das-edge11-live365-dal03.cdnstream.com/a57743_2",
-    "urls": [
-      "https://das-edge11-live365-dal03.cdnstream.com/a57743_2"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://das-edge11-live365-dal03.cdnstream.com/a57743_2"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "HK Apple Fm",
-    "url": "https://ice.apple-fm.net:8443/apple-fm.mp3",
-    "urls": [
-      "https://ice.apple-fm.net:8443/apple-fm.mp3"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "https://ice.apple-fm.net:8443/apple-fm.mp3"
-      }
-    ]
-  },
-  {
-    "category": "网络音乐电台",
-    "name": "HK Sunny IP",
-    "url": "http://procyon.shoutca.st:8492/listen.mp3",
-    "urls": [
-      "http://procyon.shoutca.st:8492/listen.mp3"
-    ],
-    "lines": [
-      {
-        "provider": "官方源",
-        "url": "http://procyon.shoutca.st:8492/listen.mp3"
-      }
-    ]
-  },
- 
- 
- 
- 
  {
   "category": "网络音乐电台",
-  "name": "中广新闻网 BccNews",
-  "url": "http://stream.rcs.revma.com/78fm9wyy2tzuv",
+  "name": "飞碟电台",
+  "aliases": [
+   "飞蝶电台",
+   "UFO Network"
+  ],
+  "url": "https://stream.rcs.revma.com:443/em90w4aeewzuv",
   "urls": [
-   "http://stream.rcs.revma.com/78fm9wyy2tzuv",
-   "https://n03.rcs.revma.com/78fm9wyy2tzuv"
+   "https://stream.rcs.revma.com:443/em90w4aeewzuv"
   ],
   "lines": [
    {
     "provider": "官方源",
-    "url": "http://stream.rcs.revma.com/78fm9wyy2tzuv"
-   },
-   {
-    "provider": "直播源",
-    "url": "https://n03.rcs.revma.com/78fm9wyy2tzuv"
+    "url": "https://stream.rcs.revma.com:443/em90w4aeewzuv"
    }
   ]
  },
  {
   "category": "网络音乐电台",
-  "name": "News98",
-  "url": "http://stream.rcs.revma.com/pntx1639ntzuv",
+  "name": "飞扬 FM89.5",
+  "url": "https://stream.rcs.revma.com:443/e0tdah74hv8uv",
   "urls": [
-   "http://stream.rcs.revma.com/pntx1639ntzuv"
+   "https://stream.rcs.revma.com:443/e0tdah74hv8uv"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://stream.rcs.revma.com:443/e0tdah74hv8uv"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "TW Best Radio 90.3",
+  "url": "https://stream.rcs.revma.com/zr7xzec59duvv",
+  "urls": [
+   "https://stream.rcs.revma.com/zr7xzec59duvv"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://stream.rcs.revma.com/zr7xzec59duvv"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "TW Best Radio 93.5",
+  "url": "https://n06.rcs.revma.com/vh0xgcc59duvv",
+  "urls": [
+   "https://n06.rcs.revma.com/vh0xgcc59duvv"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://n06.rcs.revma.com/vh0xgcc59duvv"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "TW Best Radio 98.9",
+  "url": "https://stream.rcs.revma.com/fkdywbc59duvv",
+  "urls": [
+   "https://stream.rcs.revma.com/fkdywbc59duvv"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://stream.rcs.revma.com/fkdywbc59duvv"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "HK Bridge Radio",
+  "url": "https://das-edge11-live365-dal03.cdnstream.com/a57743_2",
+  "urls": [
+   "https://das-edge11-live365-dal03.cdnstream.com/a57743_2"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://das-edge11-live365-dal03.cdnstream.com/a57743_2"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "HK Apple Fm",
+  "url": "https://ice.apple-fm.net:8443/apple-fm.mp3",
+  "urls": [
+   "https://ice.apple-fm.net:8443/apple-fm.mp3"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "https://ice.apple-fm.net:8443/apple-fm.mp3"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "HK Sunny IP",
+  "url": "http://procyon.shoutca.st:8492/listen.mp3",
+  "urls": [
+   "http://procyon.shoutca.st:8492/listen.mp3"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "http://procyon.shoutca.st:8492/listen.mp3"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "891线上音乐",
+  "aliases": [
+   "891线上音乐",
+   "FM891"
+  ],
+  "url": "https://live.fm891.net/96k.aac",
+  "urls": [
+   "https://live.fm891.net/96k.aac"
   ],
   "lines": [
    {
     "provider": "直播源",
-    "url": "http://stream.rcs.revma.com/pntx1639ntzuv"
+    "url": "https://live.fm891.net/96k.aac"
    }
   ]
  },
- 
  {
   "category": "网络音乐电台",
   "name": "动听音乐台",
@@ -450,19 +424,19 @@ var STATIONS = [
    "顺德音乐之声",
    "佛山电台顺德广播"
   ],
-  "url": "http://lhttp.qtfm.cn/live/20500150/64k.mp3",
+  "url": "https://ls-hw.qtfm.cn/live/20500150/64k.m3u8",
   "urls": [
-   "http://lhttp.qtfm.cn/live/20500150/64k.mp3",
-   "https://lhttp.qtfm.cn/live/14820/64k.m3u8"
+   "https://ls-hw.qtfm.cn/live/20500150/64k.m3u8",
+   "https://ls-hw.qtfm.cn/live/20500150/64k.m3u8?format=aac"
   ],
   "lines": [
    {
     "provider": "蜻蜓FM",
-    "url": "http://lhttp.qtfm.cn/live/20500150/64k.mp3"
+    "url": "https://ls-hw.qtfm.cn/live/20500150/64k.m3u8"
    },
    {
     "provider": "蜻蜓FM",
-    "url": "https://lhttp.qtfm.cn/live/14820/64k.m3u8"
+    "url": "https://ls-hw.qtfm.cn/live/20500150/64k.m3u8?format=aac"
    }
   ]
  },
@@ -473,14 +447,225 @@ var STATIONS = [
    "云梦音乐",
    "云梦音乐台"
   ],
-  "url": "https://lhttp.qtfm.cn/live/20500187/64k.mp3",
+  "url": "https://ls-hw.qtfm.cn/live/20500187/64k.m3u8?format=aac",
   "urls": [
+   "https://ls-hw.qtfm.cn/live/20500187/64k.m3u8?format=aac",
    "https://lhttp.qtfm.cn/live/20500187/64k.mp3"
   ],
   "lines": [
    {
     "provider": "蜻蜓FM",
+    "url": "https://ls-hw.qtfm.cn/live/20500187/64k.m3u8?format=aac"
+   },
+   {
+    "provider": "蜻蜓FM",
     "url": "https://lhttp.qtfm.cn/live/20500187/64k.mp3"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "中广新闻网 BccNews",
+  "url": "http://stream.rcs.revma.com/78fm9wyy2tzuv",
+  "urls": [
+   "http://stream.rcs.revma.com/78fm9wyy2tzuv",
+   "https://n03.rcs.revma.com/78fm9wyy2tzuv"
+  ],
+  "lines": [
+   {
+    "provider": "官方源",
+    "url": "http://stream.rcs.revma.com/78fm9wyy2tzuv"
+   },
+   {
+    "provider": "直播源",
+    "url": "https://n03.rcs.revma.com/78fm9wyy2tzuv"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "Ifeng (Phoenix)",
+  "aliases": [
+   "Ifeng",
+   "Phoenix",
+   "凤凰"
+  ],
+  "url": "http://playtv-live.ifeng.com/live/06OLEEWQKN4_audio.m3u8",
+  "urls": [
+   "http://playtv-live.ifeng.com/live/06OLEEWQKN4_audio.m3u8"
+  ],
+  "lines": [
+   {
+    "provider": "凤凰",
+    "url": "http://playtv-live.ifeng.com/live/06OLEEWQKN4_audio.m3u8"
+   }
+  ]
+ },
+ {
+  "category": "网络音乐电台",
+  "name": "News98",
+  "url": "http://stream.rcs.revma.com/pntx1639ntzuv",
+  "urls": [
+   "http://stream.rcs.revma.com/pntx1639ntzuv"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "http://stream.rcs.revma.com/pntx1639ntzuv"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】GoXuan 华语流行",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac",
+  "urls": [
+   "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】988 FM 华语",
+  "url": "https://28103.live.streamtheworld.com/988_FMAAC.aac",
+  "urls": [
+   "https://28103.live.streamtheworld.com/988_FMAAC.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://28103.live.streamtheworld.com/988_FMAAC.aac"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】AFO Radio Chinese 华语",
+  "url": "https://stream.rcs.revma.com/7x3gv2y4bshvv",
+  "urls": [
+   "https://stream.rcs.revma.com/7x3gv2y4bshvv"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://stream.rcs.revma.com/7x3gv2y4bshvv"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】MY FM 华语流行",
+  "url": "https://stream.rcs.revma.com/hc3unrtbv4uvv",
+  "urls": [
+   "https://stream.rcs.revma.com/hc3unrtbv4uvv"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://stream.rcs.revma.com/hc3unrtbv4uvv"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】Melody FM 华语经典",
+  "url": "https://stream.rcs.revma.com/2u1n6dtbv4uvv",
+  "urls": [
+   "https://stream.rcs.revma.com/2u1n6dtbv4uvv"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://stream.rcs.revma.com/2u1n6dtbv4uvv"
+   }
+  ]
+ },
+ {
+  "category": "马来西亚",
+  "name": "【马来西亚】CITYPlus FM 华语",
+  "url": "https://stream.rcs.revma.com/9ykdmcawe1bwv",
+  "urls": [
+   "https://stream.rcs.revma.com/9ykdmcawe1bwv"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://stream.rcs.revma.com/9ykdmcawe1bwv"
+   }
+  ]
+ },
+ {
+  "category": "新加坡",
+  "name": "【新加坡】YES 933 华语流行",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac",
+  "urls": [
+   "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac"
+   }
+  ]
+ },
+ {
+  "category": "新加坡",
+  "name": "【新加坡】UFM 100.3 华语",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac",
+  "urls": [
+   "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac"
+   }
+  ]
+ },
+ {
+  "category": "新加坡",
+  "name": "【新加坡】Capital 958 资本958 FM95.8（新闻）",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac",
+  "urls": [
+   "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac"
+   }
+  ]
+ },
+ {
+  "category": "新加坡",
+  "name": "【新加坡】LOVE 972 华语经典",
+  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac",
+  "urls": [
+   "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac"
+   }
+  ]
+ },
+ {
+  "category": "新加坡",
+  "name": "【新加坡】Jia 883 华语",
+  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac",
+  "urls": [
+   "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac"
+  ],
+  "lines": [
+   {
+    "provider": "直播源",
+    "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac"
    }
   ]
  },
@@ -1435,7 +1620,6 @@ var STATIONS = [
    }
   ]
  },
-
  {
   "category": "台湾",
   "name": "中广音乐网i Radio FM96",
@@ -2181,160 +2365,6 @@ var STATIONS = [
    {
     "provider": "直播源",
     "url": "http://ebsonairiosaod.ebs.co.kr/fmradiobandiaod/bandiappaac/playlist.m3u8"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】GoXuan 华语流行",
-  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac",
-  "urls": [
-   "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RAKITAAAC.aac"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】988 FM 华语",
-  "url": "https://28103.live.streamtheworld.com/988_FMAAC.aac",
-  "urls": [
-   "https://28103.live.streamtheworld.com/988_FMAAC.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://28103.live.streamtheworld.com/988_FMAAC.aac"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】AFO Radio Chinese 华语",
-  "url": "https://stream.rcs.revma.com/7x3gv2y4bshvv",
-  "urls": [
-   "https://stream.rcs.revma.com/7x3gv2y4bshvv"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://stream.rcs.revma.com/7x3gv2y4bshvv"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】MY FM 华语流行",
-  "url": "https://stream.rcs.revma.com/hc3unrtbv4uvv",
-  "urls": [
-   "https://stream.rcs.revma.com/hc3unrtbv4uvv"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://stream.rcs.revma.com/hc3unrtbv4uvv"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】Melody FM 华语经典",
-  "url": "https://stream.rcs.revma.com/2u1n6dtbv4uvv",
-  "urls": [
-   "https://stream.rcs.revma.com/2u1n6dtbv4uvv"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://stream.rcs.revma.com/2u1n6dtbv4uvv"
-   }
-  ]
- },
- {
-  "category": "马来西亚华语",
-  "name": "【马来西亚】CITYPlus FM 华语",
-  "url": "https://stream.rcs.revma.com/9ykdmcawe1bwv",
-  "urls": [
-   "https://stream.rcs.revma.com/9ykdmcawe1bwv"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://stream.rcs.revma.com/9ykdmcawe1bwv"
-   }
-  ]
- },
- {
-  "category": "新加坡华语",
-  "name": "【新加坡】YES 933 华语流行",
-  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac",
-  "urls": [
-   "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/YES933_PREM.aac"
-   }
-  ]
- },
- {
-  "category": "新加坡华语",
-  "name": "【新加坡】UFM 100.3 华语",
-  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac",
-  "urls": [
-   "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/UFM_1003AAC.aac"
-   }
-  ]
- },
- {
-  "category": "新加坡华语",
-  "name": "【新加坡】Capital 958 资本958 FM95.8（新闻）",
-  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac",
-  "urls": [
-   "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/CAPITAL958FM_PREM.aac"
-   }
-  ]
- },
- {
-  "category": "新加坡华语",
-  "name": "【新加坡】LOVE 972 华语经典",
-  "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac",
-  "urls": [
-   "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/LOVE972FM_PREM.aac"
-   }
-  ]
- },
- {
-  "category": "新加坡华语",
-  "name": "【新加坡】Jia 883 华语",
-  "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac",
-  "urls": [
-   "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac"
-  ],
-  "lines": [
-   {
-    "provider": "直播源",
-    "url": "http://playerservices.streamtheworld.com/api/livestream-redirect/883JIAAAC.aac"
    }
   ]
  },

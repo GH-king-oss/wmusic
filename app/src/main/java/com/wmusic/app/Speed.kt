@@ -265,6 +265,9 @@ object PlatformRegistry{
   runCatching{val o=JSONObject(Store.getStr(c,"lx_platforms","{}"));o.remove(file)
    Store.putStr(c,"lx_platforms",o.toString())}}
  fun declaredBy(file:String):Set<String> = byFile[file]?.keys?:emptySet()
+ /** 清单24:已启用JS源声明的平台并集(搜索只搜这些,没声明不显示不搜)。 */
+ fun declaredCodes(c:Context,enabledFiles:Set<String>):Set<String>{init(c)
+  return enabledFiles.flatMap{declaredBy(it)}.toSet()}
  /** 全部平台：默认四平台兜底在前（带内置榜单），JS 新声明的平台随后自动出现。 */
  fun all(c:Context):List<PlatformInfo>{
   init(c)
@@ -322,6 +325,7 @@ object RadioStations{
   if(linesCache==null)stations(c)
   return linesCache?.get(name)?.filter{it.startsWith("http")}.orEmpty()}
  @Volatile var appCtxRef:Context?=null
+ fun reload(c:Context){cache=null;linesCache=null;stations(c)} // 更新电台源后重读台单
  fun categories():List<String> = stations().map{it.first}.distinct()
  fun songs(category:String):List<Song> = stations().filter{it.first==category}
   .map{(cat,name,_)->Song(name,name,"直播电台",cat,"dt",0,"","128k",cat)}
