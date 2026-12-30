@@ -79,6 +79,13 @@ object Player{
  private var exo:ExoPlayer?=null
  private val dsp=SurroundProcessor()
  private var lastUrl="";private var exoFellBackGen=-1
+ // 电台专属通道(dt直播台,与歌曲点播完全分开):多线路竞速选线+卡住切备用+
+ // 30秒起播超时不淘汰+大缓冲+停后台预解析;歌曲参数一个不动。
+ @Volatile private var liveLines:List<String>=emptyList()
+ @Volatile private var liveLineIdx=0
+ private var exoIsLive=false;private var exoReadyGen=-1
+ private var stallJob:Job?=null
+ private fun isLive(s:Song?)=s?.source=="dt"
  var engineName by mutableStateOf("ExoPlayer+DSP")
  private val playGen=java.util.concurrent.atomic.AtomicInteger(0)
  private var playJob:Job?=null;private var prefetchJob:Job?=null;private var memJob:Job?=null;private var watchdogJob:Job?=null
@@ -96,6 +103,7 @@ object Player{
  // 失效三级切换(第2次):1备用地址秒切续播 -> 2同音质竞速重解析 -> 3跨平台同名同歌手
  // (resolveUrl内含跨平台兜底);三级都失败才skipFailed跳下一首,不降音质。
  private fun reResolve(song:Song,gen:Int):Boolean{
+  if(isLive(song))return false // 电台只切本台备用线路,不进歌曲重解析/跨平台
   if(!lastUrl.startsWith("http"))return false
   if(reResolveLevelGen!=gen){reResolveLevelGen=gen;reResolveLevel=0}
   val pos=position
@@ -112,7 +120,7 @@ object Player{
    withContext(Dispatchers.Main){if(gen==playGen.get()){startMedia(u,song,gen);if(pos>0)seekTo(pos)}}}
    catch(e:Throwable){withContext(Dispatchers.Main){
     if(gen==playGen.get()&&!skipFailed(gen,"失效三级全失败")){
-     loading=false;playing=false;error="链接失效，切换失败"}}}}
+     loading=false;playing=false;error="已自动换线，请切下一首"}}}}
   return true}
  @Volatile var prefetchedHeadBytes=0
  // 音频内存仓16MiB/2首(第2次分仓72MiB):整首改走磁盘缓存300MB,内存只留当前+上一首;
@@ -151,7 +159,7 @@ object Player{
  private val provisionalJobs=java.util.concurrent.ConcurrentHashMap<String,Deferred<String?>>()
  fun preResolveProvisional(c:Context,songs:List<Song>){
   init(c)
-  songs.take(3).forEach{song->
+  songs.filter{it.source!="dt"}.take(3).forEach{song-> // 直播台不预解析,不污染线路轮换
    if(cachedUrl(song)!=null||memCached(song.key))return@forEach
    if(provisionalJobs.containsKey(song.key))return@forEach
    provisionalJobs[song.key]=scope.async{
@@ -226,9 +234,9 @@ object Player{
   * 不再点完才从零解析一直加载中。令牌机制:用户点任意歌立即作废预取,不堵JS队列;
   * 正在加载歌曲时不启动,免得令牌误杀正在解析的那首。 */
  fun prefetchSearchResults(c:Context,list:List<Song>){
-  init(c);if(loading)return
+  init(c);if(loading||isLive(current))return // 播电台不后台预解析抢带宽
   val gen=playGen.get()
-  val targets=list.take(6).filter{cachedUrl(it)==null&&!memCached(it.key)}
+  val targets=list.filter{it.source!="dt"}.take(6).filter{cachedUrl(it)==null&&!memCached(it.key)}
   if(targets.isEmpty())return
   scope.launch{delay(800)
    if(gen!=playGen.get()||loading)return@launch
@@ -317,9 +325,17 @@ object Player{
   playCurrent();ensureRefill();return true}
  // 解析/播放失败自动跳下一首(电台/列表都适用):一首坏源不再卡死切不出来,连跳上限10防死循环
  private fun skipFailed(gen:Int,msg:String):Boolean{
+  if(isLive(current))return false // 直播台慢/失败不淘汰跳台,停在本台等用户或切备用线路
   if(gen!=playGen.get()||consecutiveFails>=10||(queue.size<=1&&!radio))return false
-  consecutiveFails++;current?.let{s->scope.launch{Brain.recordError(ctx(),s)}};Stage.log(ctx(),"skip failed #$consecutiveFails $msg")
-  error="已跳过无法播放的歌曲";ensureRefill()
+  consecutiveFails++;current?.let{s->scope.launch{Brain.recordError(ctx(),s);GoldPool.markFailed(ctx(),s)}}
+  Stage.log(ctx(),"skip failed #$consecutiveFails $msg")
+  // 最大跳3首后直接fallback:插入相似分类金池热歌,不再连跳烧时间
+  if(radio&&consecutiveFails>=3){
+   val fb=GoldPool.fallbackSongs(ctx(),radioCategory,10)
+    .filter{f->queue.none{it.key==f.key}}
+   if(fb.isNotEmpty()){queue=queue.toMutableList().apply{addAll(index+1,fb)}
+    consecutiveFails=0;Stage.log(ctx(),"skip3 fallback insert ${fb.size}")}}
+  error="";ensureRefill() // 静默换线/跳歌自动出歌,不弹提示
   if(radio){ // 电台失败也只往下:下一首在队内就播下一首,到队尾走next()拉新歌,绝不回头选列表旧歌
    if(index+1<queue.size){index++;predeterminedShuffle=-1;playCurrent()}else next()
    return true}
@@ -327,21 +343,62 @@ object Player{
   if(mode==PlayMode.SHUFFLE&&cand.isEmpty()){next();return true}
   index=if(mode==PlayMode.SHUFFLE)cand.random() else if(index+1<queue.size)index+1 else 0
   predeterminedShuffle=-1;playCurrent();return true}
+ /** 电台多线路竞速:全部线路并行探活,先通先播(慢台等满8秒不淘汰);
+  * 全探不通也回首选线路交给Exo长超时再试,绝不因探活失败判台死。
+  * 单线路台不探活直连Exo,不白等一轮。IO线程调。 */
+ private fun raceLiveLines(song:Song):String{
+  val lines=RadioStations.lines(song.name,ctx())
+   .ifEmpty{listOfNotNull(cachedUrl(song))}.distinct()
+  if(lines.isEmpty())throw IllegalStateException("电台台单里没找到该台线路")
+  liveLines=lines;liveLineIdx=0
+  if(lines.size==1)return lines[0]
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(lines.size){r->
+    Thread(r,"live-race").apply{isDaemon=true}}
+  val cs=java.util.concurrent.ExecutorCompletionService<Pair<Int,Boolean>>(pool)
+  lines.forEachIndexed{i,u->cs.submit(java.util.concurrent.Callable{i to Net.probeLive(u,8000)})}
+  val deadline=System.currentTimeMillis()+8000;var done=0
+  while(done<lines.size){
+   val wait=deadline-System.currentTimeMillis();if(wait<=0)break
+   val f=cs.poll(wait,java.util.concurrent.TimeUnit.MILLISECONDS)?:break
+   done++;val (i,ok)=runCatching{f.get()}.getOrNull()?:continue
+   if(ok){liveLineIdx=i;pool.shutdown()
+    Stage.log(ctx(),"live race win line=$i/${lines.size} ${song.name}")
+    return lines[i]}}
+  pool.shutdown()
+  Stage.log(ctx(),"live race none ok, fallback first line ${song.name}")
+  return lines[0]}
+ /** 卡住/出错切本台下一条备用线路;没有备用返回false(停在本台报错,不跳台)。主线程调。 */
+ private fun tryNextLiveLine(song:Song,gen:Int,reason:String):Boolean{
+  if(!isLive(song)||gen!=playGen.get())return false
+  if(liveLineIdx+1>=liveLines.size)return false
+  liveLineIdx++;val u=liveLines[liveLineIdx]
+  Stage.log(ctx(),"live switch line=$liveLineIdx/${liveLines.size} $reason ${song.name}")
+  loading=true;error="";exoFellBackGen=-1;exoReadyGen=-1
+  watchdogJob?.cancel();watchdogJob=scope.launch{delay(30000)
+   withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&
+    !tryNextLiveLine(song,gen,"备用线路30秒未出声")){
+    loading=false;error="电台连接超时,请重试或换台"}}}
+  startMedia(u,song,gen);return true}
  fun playCurrent(){
   val song=current?:return;val c=ctx();val gen=playGen.incrementAndGet()
   playedIdx.add(index);if(playedOrder.lastOrNull()!=index)playedOrder.add(index);if(predeterminedShuffle==index)predeterminedShuffle=-1;ensureRefill() // 每首起播都查缓冲,主页电台不管列表/随机模式都无限续拉
   val token=LxEngine.newResolveToken() // 旧解析/预取立即自弃,不堵JS队列
   playJob?.cancel();prefetchJob?.cancel()
-  watchdogJob?.cancel();watchdogJob=scope.launch{delay(12000)
-   if(gen==playGen.get()&&loading){Stage.log(c,"watchdog loading>12s skip")
-    withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&!skipFailed(gen,"加载超时")){loading=false;error="加载超时,请切下一首"}}}}
+  watchdogJob?.cancel();watchdogJob=scope.launch{delay(if(isLive(song))30000 else 12000)
+   if(gen==playGen.get()&&loading){
+    if(isLive(song)){Stage.log(c,"live watchdog loading>30s switch line")
+     withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&
+      !tryNextLiveLine(song,gen,"起播30秒未出声")){loading=false;error="电台连接超时,请重试或换台"}}}
+    else{Stage.log(c,"watchdog loading>12s skip")
+     withContext(Dispatchers.Main){if(gen==playGen.get()&&loading&&!skipFailed(gen,"加载超时")){loading=false;error="加载超时,请切下一首"}}}}}
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()} // 切歌立即停旧歌:新歌解析再慢也不让旧歌继续播冒充没切
   loading=true;error="";lyricText=MusicApi.lyricCached(song)?:"";position=0;duration=0; // 歌词内存命中立马呈现,不清屏等网络
   playing=false;pendingLabel="";currentStartedAt=System.currentTimeMillis();currentListenedMs=0;lastTickAt=0;listenFlushMs=0
   scope.launch{Brain.recordStart(c,song,radioModeName,queueCats[song.key]?:radioCategory,queueSlots[song.key]?:"")}
   Stage.log(c,"tap ${song.source} ${song.name}")
   // 歌词内存未命中才并行取（平台多源，不占 QuickJS 队列），不等起播才显示
-  if(lyricText.isEmpty())scope.launch{delay(3000);if(gen!=playGen.get())return@launch // 先让音频起播,歌词跨源搜索不抢首缓冲带宽(0.3.290竞速+补批+歌词三路齐发)
+  if(isLive(song)){LxEngine.cancelBackgroundRaces();lyricText=""} // 播电台停后台预解析,不抢直播带宽;直播无歌词不取
+  if(lyricText.isEmpty()&&!isLive(song))scope.launch{delay(3000);if(gen!=playGen.get())return@launch // 先让音频起播,歌词跨源搜索不抢首缓冲带宽(0.3.290竞速+补批+歌词三路齐发)
    val ly=runCatching{MusicApi.lyric(song)}.getOrDefault("")
    withContext(Dispatchers.Main){if(gen==playGen.get()&&current?.key==song.key)lyricText=ly}}
   playJob=scope.launch{
@@ -356,9 +413,15 @@ object Player{
     val disk=DiskCache.audioFile(song) // 音频磁盘缓存命中:回切/重播秒播不解析不走网
     // 暂定首歌预解析已在选歌期间并行跑:直接等它的结果(重叠),不等到才从零解析
     val provisional=provisionalJobs.remove(song.key)
-    val url=if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
+    val url=if(isLive(song))raceLiveLines(song) // 电台专属:直读台单多线路竞速,不进歌曲9秒竞速/跨平台/探活淘汰
+     else if(localUri.isNotEmpty())localUri else if(local.exists()&&local.length()>10000)local.absolutePath
      else if(disk!=null)disk.absolutePath
-     else cachedUrl(song)?:provisional?.let{runCatching{
+     else cachedUrl(song)?:if(provisional!=null&&radio){
+       // 0.3.294:暂定预解析已跑过一整轮,失败/4.5秒未出直接跳下一首(其暂定
+       // 多半已备好),不再把同一首从零再解析一遍烧第二个9秒;非电台不跳用户点播。
+       runCatching{withTimeoutOrNull(4500){provisional.await()}}.getOrNull()
+        ?:throw IllegalStateException("首歌解析超时/失败,跳下一首")}
+      else provisional?.let{runCatching{
        withTimeoutOrNull(9000){it.await()}}.getOrNull()}
       ?:LxEngine.resolveUrl(c,song,quality(),fast=true,token=token).also{putUrl(song,it)} // 切歌一律9秒预算快速失败,不再20秒一直加载
     Stage.log(c,"resolved gen=$gen")
@@ -378,7 +441,7 @@ object Player{
     if(gen==playGen.get()&&skipFailed(gen,e.message?:""))return@launch
     if(gen==playGen.get())withContext(Dispatchers.Main){loading=false;playing=false
      // 界面只显短句，完整报错进 stage.log（关于页可看），不再大段红字盖播放页
-     val m=e.message?:"播放失败";error=if(m.length>90)m.take(90)+"…" else m}}
+     val m=LxEngine.userErr(e.message);error=if(m.length>90)m.take(90)+"…" else m}}
   }}
  private fun nextIndexPreview():Int{
   if(queue.isEmpty())return -1
@@ -392,13 +455,15 @@ object Player{
   return predeterminedShuffle}
  private var lastPlayStartAt=0L;private var fastCut=false
  private fun prefetchNext(gen:Int){
+  if(isLive(current))return // 播电台停后台预解析/封面/歌词,带宽全给直播流
   // 滚动预解析窗口后5前2(第2次):并发3,顺序+1..+5/-1/-2,地址进统一缓存;
   // 临过期(>=10分钟)刷新;快切(<10秒一首)收缩只保+1,停稳恢复窗口。
   val now=System.currentTimeMillis()
   fastCut=lastPlayStartAt>0&&now-lastPlayStartAt<10000;lastPlayStartAt=now
   val first=nextIndexPreview()
   scope.launch{delay(1500)
-   val ts=if(first<0)emptyList() else listOfNotNull(queue.getOrNull(first),queue.getOrNull(first+1)).distinctBy{it.key}
+   val ts=if(first<0)emptyList() else listOfNotNull(queue.getOrNull(first),queue.getOrNull(first+1))
+    .filter{it.source!="dt"}.distinctBy{it.key}
    ts.forEach{s->launch{runCatching{prefetchCoverMemory(s)}}
     launch{if(MusicApi.lyricCached(s)==null)runCatching{MusicApi.lyric(s)}}}}
   prefetchJob?.cancel();prefetchJob=scope.launch{
@@ -411,7 +476,7 @@ object Player{
    val offsets=if(fastCut)listOf(1) else listOf(1,2,3,4,5,-1,-2)
    val targets=offsets.mapNotNull{off->
      if(off==1&&first>=0)queue.getOrNull(first) else queue.getOrNull(index+off)}
-    .distinctBy{it.key}.filter{it.key!=current?.key}
+    .distinctBy{it.key}.filter{it.key!=current?.key&&it.source!="dt"}
    val sem=java.util.concurrent.Semaphore(3) // 并发2-3定版取3
    val jobs=targets.map{next->launch(Dispatchers.IO){
     sem.acquire();try{
@@ -427,31 +492,50 @@ object Player{
  private fun startMedia(url:String,song:Song,gen:Int){
   lastUrl=url;Stage.log(ctx(),"startExo dsp=${effect.name}")
   try{startExo(url,song,gen)}catch(e:Throwable){Stage.log(ctx(),"exo fail ${e.message}")
-   try{startMediaPlayer(url,song,gen)}catch(e2:Throwable){loading=false;playing=false;error="播放失败：${e2.message}"}}}
+   try{startMediaPlayer(url,song,gen)}catch(e2:Throwable){loading=false;playing=false;error="播放失败：${LxEngine.userErr(e2.message)}"}}}
  private fun releaseExo(){val old=exo;exo=null;runCatching{old?.stop()};runCatching{old?.release()}}
  private var exoGen=-1;private var exoSong:Song?=null
  private fun startExo(url:String,song:Song,gen:Int){
-  // 复用同一个ExoPlayer:旧版每首release+新建渲染器/DSP链,切歌白付数百毫秒且易抖
+  // 复用同一个ExoPlayer:旧版每首release+新建渲染器/DSP链,切歌白付数百毫秒且易抖;
+  // 只有歌曲<->电台切换时重建(缓冲档不同),同类连播不重建。
   releaseFx();releasePlayer();engineName="ExoPlayer+DSP"
+  if(exo!=null&&exoIsLive!=isLive(song))releaseExo()
+  exoIsLive=isLive(song)
   val c=ctx();exoGen=gen;exoSong=song
   val player=exo?:run{
    val renderers=object:DefaultRenderersFactory(c){
     override fun buildAudioSink(context:Context,enableFloatOutput:Boolean,enableAudioTrackPlaybackParams:Boolean):AudioSink=
      DefaultAudioSink.Builder(context).setAudioProcessors(arrayOf(dsp)).build()}
    val loadControl=DefaultLoadControl.Builder()
-     .setBufferDurationsMs(15000,30000,250,600).build() // 首歌小缓冲先出声，后台补满
+     .setBufferDurationsMs(if(exoIsLive)30000 else 15000,if(exoIsLive)60000 else 30000,
+      if(exoIsLive)500 else 250,if(exoIsLive)3000 else 600).build()
+     // 歌曲:小缓冲先出声后台补满(不变);电台:大缓冲抗抖,断续重缓冲等3秒不频繁卡
    ExoPlayer.Builder(c,renderers).setLoadControl(loadControl).build().also{pl->
     pl.addListener(object:androidx.media3.common.Player.Listener{
      override fun onPlaybackStateChanged(state:Int){
       val g=exoGen;if(g!=playGen.get())return
       if(state==androidx.media3.common.Player.STATE_READY){loading=false;consecutiveFails=0;ensureRefill()
+       exoReadyGen=g;stallJob?.cancel()
        duration=maxOf(0,pl.duration);Stage.log(c,"exo ready dur=$duration")
        runCatching{PlaybackService.start(c)}}
-      if(state==androidx.media3.common.Player.STATE_ENDED)next(auto=true)}
+      if(state==androidx.media3.common.Player.STATE_BUFFERING&&isLive(exoSong)&&exoReadyGen==g){
+       // 电台播中卡住:持续缓冲15秒自动切本台备用线路,不跳台不淘汰
+       stallJob?.cancel();stallJob=scope.launch{delay(15000)
+        withContext(Dispatchers.Main){
+         if(g==playGen.get()&&pl.playWhenReady&&
+          pl.playbackState==androidx.media3.common.Player.STATE_BUFFERING)
+          exoSong?.let{s0->if(!tryNextLiveLine(s0,g,"播中卡住15秒")){
+           loading=false;error="电台信号中断,请重试或换台"}}}}}
+      if(state==androidx.media3.common.Player.STATE_ENDED){
+       val s0=exoSong
+       if(isLive(s0)){if(s0==null||!tryNextLiveLine(s0,g,"直播流结束")){
+        loading=false;playing=false;error="电台信号中断,请重试或换台"}}
+       else next(auto=true)}}
      override fun onIsPlayingChanged(isPlaying:Boolean){if(exoGen==playGen.get())playing=isPlaying}
      override fun onPlayerError(e:PlaybackException){
       val g=exoGen;val s0=exoSong?:return;if(g!=playGen.get())return
       Stage.log(c,"exo error ${e.errorCodeName} ${e.message}")
+      if(tryNextLiveLine(s0,g,"exo ${e.errorCodeName}"))return // 电台先切备用线路
       if(reResolve(s0,g))return
       if(exoFellBackGen!=g){exoFellBackGen=g;engineName="MediaPlayer"
        runCatching{startMediaPlayer(lastUrl,s0,g)}}
@@ -463,7 +547,9 @@ object Player{
     DataSource.Factory{ByteArrayDataSource(bytes)}).createMediaSource(MediaItem.fromUri(url)))
    else player.setMediaItem(MediaItem.fromUri(url))}
   else if(url.startsWith("http")){
-   val ds=DefaultHttpDataSource.Factory().setConnectTimeoutMs(4000).setReadTimeoutMs(8000)
+   val ds=DefaultHttpDataSource.Factory()
+    .setConnectTimeoutMs(if(isLive(song))15000 else 4000) // 电台慢台等15秒连接,歌曲4秒不变
+    .setReadTimeoutMs(if(isLive(song))20000 else 8000) // 电台读超时20秒,歌曲8秒不变
     .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
     .setAllowCrossProtocolRedirects(true)
    // 电台直播多为m3u8(HLS),渐进式源播不了;按地址识别走HLS源,普通歌曲不变
@@ -474,7 +560,7 @@ object Player{
   else player.setMediaItem(MediaItem.fromUri(
    if(url.startsWith("content://")||url.startsWith("file://"))android.net.Uri.parse(url)
    else android.net.Uri.fromFile(File(url))))
-  player.prepare();if(resumePosMs>3000){player.seekTo(resumePosMs);position=resumePosMs};resumePosMs=0;player.playWhenReady=true;startTicker()}
+  player.prepare();if(resumePosMs>3000&&!isLive(song)){player.seekTo(resumePosMs);position=resumePosMs};resumePosMs=0;player.playWhenReady=true;startTicker()}
  private fun releasePlayer(){
   val old=mp;mp=null
   if(old!=null)runCatching{old.setOnPreparedListener(null);old.setOnCompletionListener(null);old.setOnErrorListener(null)}
@@ -490,12 +576,17 @@ object Player{
   else player.setDataSource(url)
   player.setOnPreparedListener{
    if(gen!=playGen.get())return@setOnPreparedListener
-   try{loading=false;consecutiveFails=0;ensureRefill();duration=maxOf(0,it.duration).toLong();if(resumePosMs>3000){it.seekTo(resumePosMs.toInt());position=resumePosMs};resumePosMs=0;it.start();playing=true
-    Stage.log(ctx(),"prepared playing dur=$duration");applyFx()}catch(e:Throwable){error="起播失败：${e.message}"}
+   try{loading=false;consecutiveFails=0;ensureRefill();duration=maxOf(0,it.duration).toLong();if(resumePosMs>3000&&!isLive(song)){it.seekTo(resumePosMs.toInt());position=resumePosMs};resumePosMs=0;it.start();playing=true
+    Stage.log(ctx(),"prepared playing dur=$duration");applyFx()}catch(e:Throwable){error="起播失败：${LxEngine.userErr(e.message)}"}
    // 前台服务只在真正起播后启动一次，避免未起播先 startForegroundService 被系统杀（无日志闪退）
    runCatching{PlaybackService.start(ctx())}}
-  player.setOnCompletionListener{if(gen==playGen.get())next(auto=true)}
-  player.setOnErrorListener{_,what,extra->if(gen==playGen.get()&&!reResolve(song,gen)&&!skipFailed(gen,"mp $what/$extra")){loading=false;playing=false;error="播放器错误 $what/$extra";Stage.log(ctx(),"mp error $what/$extra")};true}
+  player.setOnCompletionListener{if(gen==playGen.get()){
+   // 直播流断流时MediaPlayer常回调完成而非错误:电台绝不next跳台,先切备用线路,无备用停本台报错
+   if(isLive(song)){if(!tryNextLiveLine(song,gen,"mp直播流结束")){
+     loading=false;playing=false;error="电台信号中断,请重试或换台"
+     Stage.log(ctx(),"mp live ended, stay ${song.name}")}}
+   else next(auto=true)}}
+  player.setOnErrorListener{_,what,extra->if(gen==playGen.get()&&!tryNextLiveLine(song,gen,"mp $what/$extra")&&!reResolve(song,gen)&&!skipFailed(gen,"mp $what/$extra")){loading=false;playing=false;error=if(isLive(song))"电台信号中断,请重试或换台" else "播放器错误 $what/$extra";Stage.log(ctx(),"mp error $what/$extra")};true}
   mp=player;Stage.log(ctx(),"prepareAsync");player.prepareAsync()
   startTicker()}
  private var ticker:Job?=null
@@ -656,6 +747,7 @@ object Player{
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return
+  if(isLive(song)){onDone("直播电台不能下载");return}
   // 下载只落SAF授权目录里的Wmusic(用户定版):未授权不直写主目录/不走MediaStore,由界面先弹选择器
   if(!Store.hasDownloadDir(c)){onDone("请先选择下载文件夹：授权 Music 文件夹，App 会自动建 Wmusic，不用手动新建");return}
   scope.launch{

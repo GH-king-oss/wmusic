@@ -164,6 +164,35 @@ object Net{
    c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
    runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()};c.disconnect();code
   }catch(e:Exception){-1}}
+ /** 电台线路探活(专属通道用,不淘汰):真GET读首部字节,m3u8须含#EXTM3U;
+  * 慢台给足超时,探活失败只代表这条线路先不选,不判台死。 */
+ fun probeLive(url:String,timeoutMs:Int=8000):Boolean{
+  // 手动跟重定向(含https->http降级,HttpURLConnection自动跟随跨协议会停在3xx误判false);
+  // 3xx带Location即视为可达并跟一跳,最多3跳,跳满仍3xx+Location也算可达不判死。
+  // HLS按全串含.m3u8判定(Hit FM代理地址.m3u8在?后),或内容含#EXTM3U,或Content-Type为mpegurl。
+  return try{var cur=url;var hops=0
+   while(true){
+    val c=URL(cur).openConnection() as HttpURLConnection
+    c.connectTimeout=timeoutMs;c.readTimeout=timeoutMs;c.instanceFollowRedirects=false
+    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
+    val code=c.responseCode
+    if(code in 300..399){
+     val loc=c.getHeaderField("Location");runCatching{c.disconnect()}
+     if(loc.isNullOrBlank())return false
+     if(++hops>3)return true
+     cur=URL(URL(cur),loc).toString();continue}
+    if(code !in 200..299){runCatching{c.disconnect()};return false}
+    val ctype=(c.contentType?:"").lowercase()
+    val buf=ByteArray(4096);var n=0
+    c.inputStream.use{ins->while(n<buf.size){val r=ins.read(buf,n,buf.size-n);if(r<0)break;n+=r
+     if(n>=512)break}}
+    runCatching{c.disconnect()}
+    if(n<=0)return false
+    val head=String(buf,0,n,Charsets.UTF_8)
+    return if(url.contains(".m3u8",true)||cur.contains(".m3u8",true)||ctype.contains("mpegurl"))
+     head.contains("#EXTM3U") else true}
+   @Suppress("UNREACHABLE_CODE") false
+  }catch(e:Exception){false}}
  fun enc(s:String)=URLEncoder.encode(s,"UTF-8")
  fun md5(s:String)=MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString(""){"%02x".format(it)}
 }

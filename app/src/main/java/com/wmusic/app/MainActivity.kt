@@ -23,6 +23,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -212,25 +216,43 @@ object RadioEngine{
      runCatching{onFirst(raw.toList())}}} // 首路回来即暂定首歌预解析,与剩余选歌重叠
    futs.forEach{it.cancel(true)};return raw}
   finally{ex.shutdownNow()}}
- // 选歌预热(0.3.277):启动后后台备齐榜单+主页4分类首路搜索进10分钟缓存,点模式/分类命中缓存秒出,
- // 照搜索缓存思路;只预热不选歌不起播,不改队列/模式/分类状态
+ // 选歌预热(0.3.295金池):启动后台造主页4分类gold_pool+first_track_index,点击只读索引秒出;不全量预热
  private val prewarmed=java.util.concurrent.atomic.AtomicBoolean(false)
  fun prewarm(){
+  val ctx=RadioStations.appCtxRef?:return
   if(!prewarmed.compareAndSet(false,true))return
-  val tasks=mutableListOf<()->Unit>()
-  chartIds.take(5).forEach{id->tasks+={runCatching{MusicApi.chart(id,3000)}}}
+  GoldPool.load(ctx)
+  chartIds.take(5).forEach{id->Thread{runCatching{MusicApi.chart(id,3000)}}
+   .apply{isDaemon=true;name="chart-prewarm"}.start()}
+  // 只预造主页4分类金池(默认模式首条),不做53类/三模式全量预热;其余分类点击时后台造+800ms兜底
   listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台").forEach{cat->
-   MusicCats.firstOrNull{it.name==cat}?.subs?.firstOrNull()?.let{sub->tasks+={
-    runCatching{MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),1,timeoutMs=5000,minResults=18)}}}}
-  val ex=java.util.concurrent.Executors.newFixedThreadPool(6){r->Thread(r,"radio-prewarm").apply{isDaemon=true}}
-  tasks.forEach{t->ex.submit{runCatching{t()}}};ex.shutdown()}
+   GoldPool.buildAsync(ctx,cat,::strictCatFilter)}}
  // 先出量级(第2次实验室定版):分类先出20/模式先出30,候选够1.3倍即定版,
  // 首路回来暂定首3首预解析重叠,定版暂定置首,后台补满100配额按定版。
  const val FIRST_CAT=20;const val FIRST_MODE=30
- private fun frontProvisional(result:Reco.Result,prov:List<Song>,cat:String):Reco.Result{
-  if(prov.isEmpty()||result.songs.isEmpty())return result
-  val inResult=prov.filter{p->result.songs.any{it.key==p.key}}
-  val head=if(inResult.isNotEmpty())inResult.first() else prov.first()
+ // 0.3.294慢分类(图书馆/快乐时光7-8秒)根因:选歌不慢(4子目录产量足,首路30首即够26门槛),
+ // 慢在首歌:场景词搜出的多是酷我/酷狗场景合集曲(安静纯音/书舒有声等伪歌手),首选平台
+ // 解析慢/失败->跨平台同名同歌手搜不到->回首选兜底重竞速,串行烧满。修法只换首歌:
+ // 队列内容/配额不变,首歌从暂定+前8首里挑预期解析成本最低的(平台真实延迟账+
+ // 场景合集曲惩罚),其余顺序不动;快分类首歌本就便宜,基本不换。
+ private val sceneRe=Regex("纯音乐|氛围|有声|工作室|歌单|BGM|背景音乐|专注|阅读|自习|暖场|合集|大全|铃声|伴奏")
+ fun resolveCost(ctx:android.content.Context,song:Song):Double{
+  var cost=ResolveLedger.platformScore(ctx,song.source)
+  if(sceneRe.containsMatchIn(song.name+" "+song.singer))cost+=2500.0
+  if(song.duration>0&&song.duration !in 90..600)cost+=1200.0
+  if(song.duration<=0)cost+=600.0
+  if(song.name.length>18)cost+=800.0
+  if(song.cover.isEmpty())cost+=300.0
+  return cost}
+ private fun frontProvisional(result:Reco.Result,prov:List<Song>,cat:String,
+  ctx:android.content.Context?=null):Reco.Result{
+  if(result.songs.isEmpty())return result
+  if(prov.isEmpty()&&ctx==null)return result
+  val head=if(ctx!=null)
+   (prov+result.songs.take(8)).distinctBy{it.key}.minByOrNull{resolveCost(ctx,it)}
+    ?:result.songs.first()
+  else{val inResult=prov.filter{p->result.songs.any{it.key==p.key}}
+   if(inResult.isNotEmpty())inResult.first() else prov.first()}
   val rest=result.songs.filter{it.key!=head.key}
   val songs=(listOf(head)+rest).take(maxOf(result.songs.size,1))
   return Reco.Result(songs,
@@ -239,28 +261,68 @@ object RadioEngine{
    result.slots+(head.key to (result.slots[head.key]?:"fit")))}
  fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String,
   onProvisional:(List<Song>)->Unit={}):Reco.Result{
+  // 0.3.295金池秒播:点击只读本地first_track_index+gold_pool,不实时搜平台;
+  // 索引命中本地组队(<500ms),过期后台刷新;未命中后台造池并等800ms硬超时,
+  // 超时走fallback链(相似分类金池->全局热歌/熟歌),不把搜索慢线拖进点击。
+  val t0=System.currentTimeMillis()
+  fun fromPool():Reco.Result?{
+   val cands=GoldPool.candidates(ctx,cat)
+   if(cands.size<8)return null
+   val idx=GoldPool.first(ctx,cat,mode)
+   val prov=(idx+cands.take(8).map{it.song}).distinctBy{it.key}
+    .sortedBy{resolveCost(ctx,it)}.take(3)
+   if(prov.isNotEmpty())onProvisional(prov)
+   val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
+   Stage.log(ctx,"first-track hit cat=$cat mode=$mode pool=${cands.size} ms=${System.currentTimeMillis()-t0}")
+   return frontProvisional(result,prov,cat,ctx)}
+  fromPool()?.let{
+   if(GoldPool.indexAgeMs(ctx,cat,mode)>GoldPool.FRESH_MS)
+    GoldPool.buildAsync(ctx,cat,::strictCatFilter)
+   return it}
+  GoldPool.buildAsync(ctx,cat,::strictCatFilter,force=true)
+  while(System.currentTimeMillis()-t0<800){
+   Thread.sleep(50)
+   fromPool()?.let{return it}}
+  // 800ms硬超时fallback:相似分类金池热歌优先,其次全局热歌榜/本地熟歌;后台造池继续,续批回金池
+  val fb=GoldPool.fallbackSongs(ctx,cat,30)
+  val global=if(fb.size>=8)fb else (fb+runCatching{MusicApi.chart("3778678",800)}
+   .getOrDefault(emptyList()).take(30)+Brain.familiarSeed(ctx,20))
+   .distinctBy{Reco.workKey(it)}
+  if(global.isNotEmpty()){
+   val prov=global.sortedBy{resolveCost(ctx,it)}.take(3);onProvisional(prov)
+   val cands=global.mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}
+   val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
+   Stage.log(ctx,"first-track fallback cat=$cat mode=$mode n=${global.size} ms=${System.currentTimeMillis()-t0}")
+   return frontProvisional(result,prov,cat,ctx)}
+  // 全无兜底(首次冷启动且无网/无池):最后一路金词实时搜,不用旧关键词
   val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
-  fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
-  val start=(batch*4).toInt()
-  val picked=List(minOf(5,ordered.size)){ordered[(start+it)%ordered.size]}
-  val page=(batch/2+1).toInt().coerceIn(1,20)
-  val tasks=mutableListOf<() -> List<Reco.Candidate>>()
-  picked.forEachIndexed{idx,sub->tasks.add{
-   val key=cleanKey(if(batch%2L==0L)sub.main else sub.alt)
-   strictCatFilter(cat,MusicApi.search(key,page,timeoutMs=3500,minResults=12).take(30))
-    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}
-  if(cat=="抖音")tasks.add{MusicApi.chart("2250011882",3500).take(40)
-   .mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}}
+  val picked=List(minOf(5,ordered.size)){ordered[((batch*4).toInt()+it)%ordered.size]}
+  val tasks=picked.mapIndexed{idx,sub->{{
+   val key=GoldPool.words(cat,sub.name)[(batch%5).toInt()]
+   strictCatFilter(cat,MusicApi.search(key,1,timeoutMs=3500,minResults=12).take(30))
+    .mapIndexed{r,song->Reco.Candidate(song,if(idx>=3)"explore" else "search",cat,r)}}}}
   var prov=emptyList<Song>()
   val raw=parallel(tasks,3500,26,fastNeed=26,fastMs=0,onFirst={partial->
    prov=runCatching{Brain.decide(ctx,partial,mode,cat,
-    seed=batch*1000003L+cat.hashCode(),target=3).songs}.getOrDefault(emptyList())
+    seed=batch*1000003L+cat.hashCode(),target=8).songs
+    .sortedBy{resolveCost(ctx,it)}.take(3)}.getOrDefault(emptyList())
    if(prov.isNotEmpty())onProvisional(prov)})
   val result=Brain.decide(ctx,raw,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
-  return frontProvisional(result,prov,cat)}
+  Stage.log(ctx,"first-track cold-live cat=$cat ms=${System.currentTimeMillis()-t0}")
+  return frontProvisional(result,prov,cat,ctx)}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long,
   onProvisional:(List<Song>)->Unit={}):Reco.Result{
+  // 金池够量时模式点击本地组队秒出,不等网络;不足才走原多路(搜索词全换金词)
+  val poolCands=GoldPool.allCandidates(ctx)
+  if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=48){
+   val prov0=poolCands.take(8).map{it.song}.sortedBy{resolveCost(ctx,it)}.take(3)
+   if(prov0.isNotEmpty())onProvisional(prov0)
+   val cands=if(mode=="熟悉"||mode=="默认")poolCands+Brain.familiarSeed(ctx,80)
+    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)} else poolCands
+   val result=Brain.decide(ctx,cands,mode,"",seed=batch*1000003L+mode.hashCode(),target=FIRST_MODE)
+   Stage.log(ctx,"first-track mode-pool mode=$mode pool=${poolCands.size}")
+   return frontProvisional(result,prov0,"",ctx)}
   var prov=emptyList<Song>()
   // 熟悉/默认:本地熟歌种子零网络先暂定预解析,网络候选回来再定版置首
   if(mode=="熟悉"||mode=="默认"){
@@ -280,8 +342,7 @@ object RadioEngine{
   val cats=MusicCats
   List(4){cats[((batch*4+it*13)%cats.size).toInt()]}.forEach{mc->
    val sub=mc.subs[(batch%mc.subs.size).toInt()]
-   tasks+={strictCatFilter(mc.name,MusicApi.search(sub.main.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim(),
-     (batch/3+1).toInt().coerceIn(1,20),timeoutMs=3500,minResults=12).take(30))
+   tasks+={strictCatFilter(mc.name,MusicApi.search(GoldPool.words(mc.name,sub.name)[(batch%5).toInt()],1,timeoutMs=3500,minResults=12).take(30))
     .mapIndexed{r,song->Reco.Candidate(song,"search",mc.name,r)}}}
   // 常听歌手其他歌
   val topSingers=Brain.memorySummary(ctx).topSingers.take(3).map{it.first}
@@ -289,14 +350,14 @@ object RadioEngine{
    .mapIndexed{r,song->Reco.Candidate(song,"singer","",r)}}}
   // 分类探索：低亲和分类抽1个
   val exploreCat=cats[((batch*7+11)%cats.size).toInt()]
-  tasks+={strictCatFilter(exploreCat.name,MusicApi.search(exploreCat.subs.first().main,
-    1,timeoutMs=3500,minResults=12).take(30))
+  tasks+={strictCatFilter(exploreCat.name,MusicApi.search(GoldPool.words(exploreCat.name,exploreCat.subs.first().name)[0],1,timeoutMs=3500,minResults=12).take(30))
    .mapIndexed{r,song->Reco.Candidate(song,"explore",exploreCat.name,r)}}
   val raw=parallel(tasks,4000,39,fastNeed=39,fastMs=0,onFirst={partial->
    if(prov.isEmpty()){
     prov=runCatching{Brain.decide(ctx,partial,mode,"",
      seed=batch*1000003L+mode.hashCode(),target=3).songs}.getOrDefault(emptyList())
     if(prov.isNotEmpty())onProvisional(prov)}}).toMutableList()
+  raw+=poolCands
   if(mode=="熟悉"||mode=="默认")raw+=Brain.familiarSeed(ctx,80)
    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
   val result=Brain.decide(ctx,raw,mode,"",seed=batch*1000003L+mode.hashCode(),target=FIRST_MODE)
@@ -330,7 +391,7 @@ object RadioEngine{
     overlay==Overlay.CHART->ChartPage(showToast=::showToast,goPlay={playReturn="chart";overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.PLAYLISTS->PlaylistsPage(showToast=::showToast,goPlay={playReturn="playlists";overlay=Overlay.NONE;tab=Tab.PLAY})
     overlay==Overlay.SOURCES->SourcesPage(showToast=::showToast)
-    tab==Tab.HOME->HomePage(openSearch={SearchState.autoKeyboard=true;SearchState.scroll=0;overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={playReturn="home";tab=Tab.PLAY})
+    tab==Tab.HOME->HomePage(openSearch={SearchState.autoKeyboard=true;SearchState.reset=true;SearchState.scroll=0;overlay=Overlay.SEARCH},openChart={overlay=Overlay.CHART},showToast=::showToast,goPlay={playReturn="home";tab=Tab.PLAY})
     tab==Tab.DOWNLOAD->LibraryPage(true,::showToast){playReturn="download";tab=Tab.PLAY}
     tab==Tab.FAV->LibraryPage(false,::showToast){playReturn="fav";tab=Tab.PLAY}
     tab==Tab.PLAY->PlayPage(::showToast){when(playReturn){
@@ -720,18 +781,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   // 新歌速递：按上线日期(publishTime)倒序，池50首，10首/页
   newSongs=withContext(Dispatchers.IO){runCatching{MusicApi.chart("3779629")
    .sortedByDescending{it.publish}.take(50)}.getOrDefault(emptyList())};loading=false}
- // 关键词精准匹配：每类多路风格词合并去重；抖音直接取抖音榜+抖音热歌，不靠泛搜
- val catKeys=mapOf("甜美女声" to listOf("甜美女声","治愈女声"),"DJ" to listOf("DJ舞曲","DJ版"),
-  "浪漫情歌" to listOf("浪漫情歌","情歌对唱"),"KTV必点" to listOf("KTV必点","KTV金曲"),
-  "粤语" to listOf("粤语经典","粤语金曲"),"快乐时光" to listOf("快乐歌曲","欢快"),
-  "抖音" to listOf("抖音热歌","抖音神曲"),"Chill放松" to listOf("Chill放松","慵懒爵士"),
-  "图书馆" to listOf("图书馆轻音乐","学习专注"),"深夜EMO" to listOf("深夜EMO","伤感"),
-  "深夜电台" to listOf("深夜电台","深夜EMO"),"助眠" to listOf("助眠音乐","睡眠钢琴"),
-  "动感健身" to listOf("健身燃脂","跑步节奏"),"洗澡" to listOf("洗澡歌单","浴室哼唱"),
-  "电音" to listOf("电音","EDM"),"音乐视频" to listOf("MV热歌"),"好运" to listOf("好运来","吉祥"),
-  "通勤必听" to listOf("通勤歌单","开车必听"),"怀旧老歌" to listOf("怀旧老歌","经典老歌"),
-  "国风" to listOf("国风","古风"),"欧美" to listOf("欧美热单","Billboard"),
-  "说唱" to listOf("说唱","嘻哈"),"轻音乐" to listOf("轻音乐","纯音乐"))
+ // 搜索词只用GoldPool 5金词,旧分类关键词已删
  // 分类严格过滤:只用本分类子目录关键词,不混榜单/其它分类;每路只取平台相关性前15(尾部必串分类);
  // 强标记串类剔除(DJ/儿歌/戏曲/相声等只许本类),非歌曲(节目/故事/有声)只许电台播客类
  fun strictCatFilter(cat:String,list:List<Song>):List<Song>{
@@ -763,8 +813,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   if(ordered.isEmpty())return emptyList()
   val picked=List(minOf(3,ordered.size)){ordered[(batch*3+it)%ordered.size]}
   // 搜索的是歌曲不是歌单:去掉歌单/歌曲/节目等泛词,否则搜到标题带这些词的串类歌
-  fun cleanKey(k:String)=k.replace(Regex("\\s*(歌单|歌曲|音乐|BGM|节目|大全|推荐|在线听|合集|免费)\\s*")," ").trim()
-  val keys=picked.map{cleanKey(if(batch%2==0)it.main else it.alt)}
+  val keys=picked.map{GoldPool.words(cat,it.name)[batch%5]}
   val page=batch/2+1
   val ex=java.util.concurrent.Executors.newFixedThreadPool(4)
   val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(ex)
@@ -1023,13 +1072,17 @@ object SearchState{
  var scroll=0
  var historyY=0
  var autoKeyboard=false // 主页点搜索栏直达:进搜索页自动打开输入法;播放页返回不置位,不弹键盘
+ var reset=false // 主页新进搜索=第二次搜索:搜索栏恢复初始值+清上次结果;播放页返回不置位,保留结果
 }
 @Composable fun SearchPage(onBack:()->Unit,showToast:(String)->Unit,goPlay:()->Unit){
  val ctx=LocalContext.current;val scope=rememberCoroutineScope()
- var query by remember{mutableStateOf(SearchState.query)}
- var results by remember{mutableStateOf(SearchState.results)}
- var searched by remember{mutableStateOf(SearchState.searched)}
- val scrollState=rememberScrollState(SearchState.scroll)
+ // 第二次搜索(主页新进):搜索栏初始值/无上次结果;播放页返回保留结果与位置
+ val freshEntry=remember{val r=SearchState.reset;SearchState.reset=false
+  if(r){SearchState.query="";SearchState.results=emptyList();SearchState.searched=false;SearchState.scroll=0};r}
+ var query by remember{mutableStateOf(if(freshEntry)"" else SearchState.query)}
+ var results by remember{mutableStateOf(if(freshEntry)emptyList() else SearchState.results)}
+ var searched by remember{mutableStateOf(if(freshEntry)false else SearchState.searched)}
+ val scrollState=rememberScrollState(if(freshEntry)0 else SearchState.scroll)
  var historyY by remember{mutableIntStateOf(SearchState.historyY)}
  LaunchedEffect(scrollState){snapshotFlow{scrollState.value}.collect{SearchState.scroll=it}}
  var loading by remember{mutableStateOf(false)}
@@ -1042,14 +1095,21 @@ object SearchState{
  fun doSearch(q:String){if(q.isBlank())return;query=q;loading=true;searched=true;results=emptyList()
   SearchState.query=q;SearchState.searched=true;SearchState.results=emptyList()
   Store.addHistory(ctx,q);history=Store.history(ctx);keyboard?.hide()
-  // 输入搜索/点历史/点热门后页面弹到搜索历史置顶位置,结果紧跟历史下方
-  scope.launch{delay(80);if(historyY>0)runCatching{scrollState.animateScrollTo((historyY-24).coerceAtLeast(0))}}
   searchGen+=1;val gen=searchGen;var prefetched=false
+  // 跳转竞态修复:旧版80ms animateScrollTo一次,键盘收起/历史chips增高/结果未到时
+  // maxScroll不够被钳制或动画被打断=有概率没跳/热门个别没跳。改瞬时scrollTo多时点重试,
+  // 首批结果上屏(内容增高)后再校正一次;只认当前gen,旧搜索不抢滚动。
+  fun jumpToHistory(){scope.launch{for(d in listOf(0L,120L,350L)){
+   delay(d);if(gen!=searchGen)break
+   if(historyY>0)runCatching{scrollState.scrollTo((historyY-24).coerceAtLeast(0))}}}}
+  jumpToHistory()
   // 流式搜索:首家平台回来立即上屏+预解析前6首(点歌命中缓存秒播),其余平台回来再合并补齐;
   // 旧版等齐四平台最坏10秒才显示、点歌才从零解析一直加载中
   scope.launch{
    withContext(Dispatchers.IO){runCatching{MusicApi.searchStreaming(q){part->
-    scope.launch(Dispatchers.Main){if(gen==searchGen){results=part;SearchState.results=part;loading=false
+    scope.launch(Dispatchers.Main){if(gen==searchGen){val first=results.isEmpty()
+     results=part;SearchState.results=part;loading=false
+     if(first)jumpToHistory() // 结果上屏内容增高后校正到历史置顶,防钳制没跳到位
      if(!prefetched){prefetched=true;Player.prefetchSearchResults(ctx,part)}}}}}}
    if(gen==searchGen){loading=false;if(results.isEmpty())showToast("没搜到，换个关键词")}}}
  val voice=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){r->
@@ -1079,6 +1139,9 @@ object SearchState{
     Box(Modifier.weight(1f)){
      if(query.isEmpty())Text("搜索歌曲、歌手、专辑",color=Color(0xFFC9A8FF),fontSize=fs(50),maxLines=1)
      BasicTextField(value=query,onValueChange={query=it;SearchState.query=it},singleLine=true,
+      // 输入法回车=搜索并跳历史置顶(旧版无imeAction,回车无反应)
+      keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+      keyboardActions=KeyboardActions(onSearch={doSearch(query)}),
       modifier=Modifier.fillMaxWidth().focusRequester(focus),
       textStyle=TextStyle(color=Color.White,fontSize=fs(50)),
       cursorBrush=Brush.linearGradient(listOf(Cyan,Pink)))}
@@ -1165,13 +1228,18 @@ object SearchState{
  LaunchedEffect(Unit){songs=withContext(Dispatchers.IO){
   if(isDownload)Store.scanDownloads(ctx) else Store.fav(ctx)}}
  var query by remember{mutableStateOf("")}
+ var searchFocus by remember{mutableStateOf(false)}
+ val libKeyboard=LocalSoftwareKeyboardController.current
+ val listState=rememberLazyListState()
+ LaunchedEffect(Unit){runCatching{listState.scrollToItem(0)}} // 默认打开置顶
  var batch by remember{mutableStateOf(false)}
  var favMenu by remember{mutableStateOf(false)}
  val shown=remember(songs,query){songs.filter{query.isBlank()||it.name.contains(query,true)||it.singer.contains(query,true)}}
  Column{
   // 收藏/下载定稿图(2026-12-28):上部分整段原图素材(玻璃图标+标题+银河大卡,无全部/随机标签),
   // 顶部下移避状态栏(statusBarsPadding外再加18dp),整体按宽等比适配手机;首数动态叠真实数
-  Spacer(Modifier.height(18.dp))
+  // 点搜索框:顶部大图收起,搜索框置顶贴状态栏下(根布局已statusBarsPadding),键盘弹出不顶走/不遮挡
+  if(!searchFocus){Spacer(Modifier.height(18.dp))
   BoxWithConstraints(Modifier.fillMaxWidth()){
    val tw=maxWidth.value; val iw=if(isDownload)1152f else 1076f; val ih=if(isDownload)884f else 792f
    val u=tw/iw
@@ -1181,8 +1249,9 @@ object SearchState{
      modifier=Modifier.offset(x=((if(isDownload)68 else 62)*u).dp,y=((if(isDownload)470 else 420)*u).dp))
     // 右上···透明热区:下载=批量删除开关,收藏=备份/还原菜单(功能保留,界面按定稿图)
     Box(Modifier.align(Alignment.TopEnd).offset(x=(-6*u).dp,y=(34*u).dp).size((120*u).dp)
-     .clickable{if(isDownload)batch=!batch else favMenu=true})}}
-  Spacer(Modifier.height(2.dp))
+     .clickable{if(isDownload)batch=!batch else favMenu=true})}}}
+  // 收藏/下载搜索框间距统一:大卡下2dp+菜单区后12dp,两页同一代码同一数值
+  Spacer(Modifier.height(if(searchFocus)8.dp else 2.dp))
   if(!isDownload){val favScope=rememberCoroutineScope();var favBusy by remember{mutableStateOf(false)}
    val favExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
     if(uri!=null){favBusy=true;favScope.launch{
@@ -1217,7 +1286,11 @@ object SearchState{
       Text("还原收藏",color=Color.White,fontSize=16.sp,fontWeight=FontWeight.Bold)}
      if(favBusy){Spacer(Modifier.height(10.dp));Text("处理中…",color=Cyan,fontSize=14.sp)}}}}
   Spacer(Modifier.height(12.dp))
-  TextField(value=query,onValueChange={query=it},modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp),
+  TextField(value=query,onValueChange={query=it},
+   modifier=Modifier.padding(horizontal=6.dp).fillMaxWidth().height(64.dp)
+    .onFocusChanged{searchFocus=it.isFocused},
+   keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),
+   keyboardActions=KeyboardActions(onSearch={libKeyboard?.hide()}),
    placeholder={Text(if(isDownload)"搜索下载的音乐" else "搜索收藏的音乐",color=Color.Gray)},singleLine=true,
    shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
@@ -1228,7 +1301,7 @@ object SearchState{
    OutlinedButton(onClick={batch=false}){Text("取消")}}
   Spacer(Modifier.height(8.dp))
   if(shown.isEmpty())Text("暂无歌曲",color=Color.Gray,fontSize=18.sp,modifier=Modifier.padding(24.dp))
-  LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(shown,key={it.key}){s->SongRow(s,trailing={
+  LazyColumn(state=listState,contentPadding=PaddingValues(bottom=148.dp)){items(shown,key={it.key}){s->SongRow(s,trailing={
     Text("✕",color=Color.Gray,fontSize=20.sp,modifier=Modifier.clickable{
      songs=songs.filter{it.key!=s.key}
      val rest=songs;Thread{if(isDownload){Store.deleteDownload(ctx,s);Store.setDownloads(ctx,rest)}
@@ -1327,7 +1400,7 @@ object SearchState{
    placeholder={Text("在线导入：粘贴音源脚本链接",color=Color.Gray)},singleLine=true,
    shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
-  Row(Modifier.padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+  Row(Modifier.padding(16.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Button(enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
     val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
     sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入")}
@@ -1336,7 +1409,11 @@ object SearchState{
     for(src in sources){testing=testing+src.file
      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
      testResults=testResults+(src.file to r);testing=testing-src.file}
-    showToast("音源测试完成") }}){Text("全部测试")}}
+    showToast("音源测试完成") }}){Text("全部测试")}
+   Button(enabled=!busy&&sources.any{it.url.isNotBlank()},onClick={busy=true;scope.launch{
+    val r=withContext(Dispatchers.IO){runCatching{LxEngine.updateSources(ctx)}}
+    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
+    showToast(r.fold({it},{"更新失败：${it.message}"}))}}){Text("更新音源")}}
   if(busy)Text("导入中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp))
   LazyColumn(contentPadding=PaddingValues(bottom=148.dp)){items(sources){s->
    Row(Modifier.padding(horizontal=16.dp,vertical=6.dp).fillMaxWidth().background(Card,RoundedCornerShape(24.dp)).padding(18.dp),

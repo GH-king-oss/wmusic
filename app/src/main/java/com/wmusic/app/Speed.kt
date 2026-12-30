@@ -271,7 +271,7 @@ object PlatformRegistry{
   val merged=linkedMapOf<String,PlatformInfo>()
   MusicApi.chartSources.forEach{(code,_,charts)->
    merged[code]=PlatformInfo(code,knownNames[code]?:code,charts)}
-  // 电台平台：内置电台 JS 声明 dt，子目录=电台分类（41台按分类）
+  // 电台平台：内置电台 JS 声明 dt，子目录=电台分类（190台按分类,全国+国际,欧洲整合一类）
   val radioCats=RadioStations.categories()
   if(radioCats.isNotEmpty())
    merged["dt"]=PlatformInfo("dt","电台",radioCats.map{it to it})
@@ -291,10 +291,12 @@ object PlatformRegistry{
   return knownNames[code]?:code}
 }
 
-/** 内置电台 41 台：台单在 assets/lx-radio.js（音乐 JS 格式）里一份，
- * App 解析同一份台单生成排行榜子目录与歌曲，点播走 JS 解析直播流，不另存一份。 */
+/** 内置电台 190 台（全国76+国际114，欧洲整合一类）：台单在 assets/lx-radio.js
+ * （音乐 JS 格式）里一份，App 解析同一份台单生成排行榜子目录与歌曲，不另存一份。
+ * 点播走电台专属通道直读多线路（lines），不进歌曲解析竞速/跨平台/探活淘汰。 */
 object RadioStations{
  @Volatile private var cache:List<Triple<String,String,String>>?=null // category,name,url
+ @Volatile private var linesCache:Map<String,List<String>>?=null // 台名->全部线路(首选在前)
  fun stations(c:Context?=null):List<Triple<String,String,String>>{
   cache?.let{return it}
   val ctx=c?:appCtxRef?:return emptyList()
@@ -303,12 +305,22 @@ object RadioStations{
    val start=text.indexOf("var STATIONS")
    val arrStart=text.indexOf('[',start);val arrEnd=text.indexOf("];",arrStart)
    val a=JSONArray(text.substring(arrStart,arrEnd+1))
-   List(a.length()){i->val o=a.getJSONObject(i)
+   val lm=mutableMapOf<String,List<String>>()
+   val rows=List(a.length()){i->val o=a.getJSONObject(i)
+    val urls=o.optJSONArray("urls")?.let{u->List(u.length()){u.optString(it)}}
+     ?.filter{it.startsWith("http")}?.distinct().orEmpty()
+    lm[o.optString("name")]=urls.ifEmpty{listOf(o.optString("url"))}
     Triple(o.optString("category"),o.optString("name"),o.optString("url"))}
     .filter{it.second.isNotBlank()&&it.third.startsWith("http")}
+   if(rows.isNotEmpty())linesCache=lm
+   rows
   }.getOrDefault(emptyList())
   if(list.isNotEmpty())cache=list
   return list}
+ /** 该台全部线路（首选在前，全国台多线路/国际台单线路）；台单未加载先触发加载。 */
+ fun lines(name:String,c:Context?=null):List<String>{
+  if(linesCache==null)stations(c)
+  return linesCache?.get(name)?.filter{it.startsWith("http")}.orEmpty()}
  @Volatile var appCtxRef:Context?=null
  fun categories():List<String> = stations().map{it.first}.distinct()
  fun songs(category:String):List<Song> = stations().filter{it.first==category}
