@@ -2191,10 +2191,11 @@ fun parseLyric(raw:String):List<LyricLine>{
  if(showQueue){
   // 清单23定版:小窗口四边留边(上约10%至臻母带下/下约11%进度条上,只露进度时间按钮排不露完整播放栏),
   // 深紫黑背景+紫边大圆角;每行序号+真实封面+歌名+歌手·推荐理由(灰青同行)+时长,当前行粉框
+  val queueScreenH=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
   androidx.compose.ui.window.Dialog(onDismissRequest={showQueue=false},
    properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
    BoxWithConstraints(Modifier.fillMaxSize()
-    .padding(start=14.dp,end=14.dp,top=H*0.10f,bottom=H*0.11f)){
+    .padding(start=14.dp,end=14.dp,top=queueScreenH*0.10f,bottom=queueScreenH*0.11f)){
    Column(Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp))
     .background(Color(0xFF0D0524)).border(1.dp,Pink.copy(.55f),RoundedCornerShape(28.dp)).padding(18.dp)){
     Row(verticalAlignment=Alignment.CenterVertically){
