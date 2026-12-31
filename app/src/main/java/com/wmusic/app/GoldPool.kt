@@ -366,8 +366,10 @@ object GoldPool{
  fun first(c:Context,cat:String,mode:String):List<Song>{load(c)
   val v=index["$cat|$mode"]?:index["$cat|默认"]?:return emptyList()
   return v.second.filter{!cooled(it)}}
- // 预置首曲索引(0.3.308):assets/first_tracks.json 53分类x12首真实歌曲随包发布,
- // 冷启动/清数据点击零搜索零排序直读;运行时金池只负责后台补批/续批,不再挡首曲。
+ // 预置首曲索引(0.3.312第一批):assets/first_tracks.json随包发布,53分类x12首,
+ // 生成时只用金词锚点搜四平台+严格过滤(tools/gen_first_tracks.py),每类前3首
+ // 不同音源作首曲/备选;冷启动/清数据点击只读这份索引,零搜索。运行时金池
+ // 只后台补批/续批,不挡首曲。冷却(解析失败30分钟)歌剔除,不重复踩死链。
  @Volatile private var seed:Map<String,List<Song>>?=null
  fun seedLoad(c:Context):Map<String,List<Song>>{
   seed?.let{return it};synchronized(loadLock){seed?.let{return it}
@@ -382,8 +384,14 @@ object GoldPool{
    seed=m;return m}}
  fun seedSongs(c:Context,cat:String):List<Song>{load(c)
   return seedLoad(c)[cat].orEmpty().filter{!cooled(it)}}
- fun seedAll(c:Context):List<Pair<String,Song>>{load(c)
-  return seedLoad(c).flatMap{(cat,list)->list.take(2).filter{!cooled(it)}.map{cat to it}}}
+ // 模式种子:只取音乐类(形态/助眠/ASMR/播客/儿歌等不混入三模式听歌,防串类),
+ // 每类前3首(不同音源),带真实分类进decide按模式配额选。
+ private val nonMusicCats=setOf("ASMR/音效素材","播客/有声内容","白噪音/环境音",
+  "儿歌亲子","胎教/孕产","冥想/瑜伽/正念","助眠","戏曲/传统曲艺","音乐视频",
+  "搞笑/神曲/恶搞","纯人声/合唱","乐器/翻奏","短视频二创形态","深夜电台")
+ fun seedModeSongs(c:Context):List<Pair<String,Song>>{load(c)
+  return seedLoad(c).entries.filter{it.key !in nonMusicCats}
+   .flatMap{(cat,list)->list.take(3).filter{!cooled(it)}.map{cat to it}}}
  fun indexAgeMs(c:Context,cat:String,mode:String):Long{load(c)
   val v=index["$cat|$mode"]?:index["$cat|默认"]?:return Long.MAX_VALUE
   return System.currentTimeMillis()-v.first}
