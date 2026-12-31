@@ -893,7 +893,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   radioScope.launch{
    val result=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat)
     var r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m,{Player.preResolveProvisional(ctx,it)},seedFirst=true)
-    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m){Player.preResolveProvisional(ctx,it)}
+    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m,{Player.preResolveProvisional(ctx,it)})
     r}.getOrNull()}
    catTick++
    if(gen!=pickGen.get())return@launch
