@@ -173,28 +173,39 @@ object LxEngine{
    Store.putStrSync(c,"radio_js_v3","1")
    Store.putStrSync(c,"radio_js_v2","1")
    Store.putStrSync(c,"radio_js_v1","1")}}
- // 内置四源按地址添加(不塞脚本进APK):首次后台按地址下载导入并启用;
- // 成功/已存在即记标记,之后用户删掉/停用都尊重不塞回;下载失败不记标记下次重试。
+ // 内置源按地址添加(不塞脚本进APK):首次后台按地址下载JS到本地并启用,
+ // 解析读本地JS,不每次访问服务器拿脚本;成功/该地址已存在即记标记,之后
+ // 用户删掉/停用都尊重不塞回;下载失败不记标记下次重试。
+ // 共存原则:同名同内容不同地址(CDN备用)各占一条互不覆盖,手动导入排前优先;
+ // 新源音聚合/聚合源/落雪+多合一CDN备用(用户2026-12-31给的地址);
+ // 六合一地址与聚合源完全相同,不重复加同一地址;墨澜/星尘原地址不变。
  val builtinSources=listOf(
   "六源合一" to "https://hebijunge.github.io/musicfree-plugins/plugins/lx.plugin.js",
   "墨澜聚合音源" to "https://anhe-player.loc.cc/sources/7cbc09c499.js",
   "星尘音乐源" to "https://anhe-player.loc.cc/sources/6f254c802c.js",
-  "fish_music" to "https://lx-ms.pages.dev/src/fish/latest.js")
+  "fish_music" to "https://lx-ms.pages.dev/src/fish/latest.js",
+  "音聚合·cdn" to "https://cdn.jsdelivr.net/gh/pdone/lx-music-source@main/allinone/latest.js",
+  "音聚合·fastly" to "https://fastly.jsdelivr.net/gh/pdone/lx-music-source@main/allinone/latest.js",
+  "多合一·cdn" to "https://cdn.jsdelivr.net/gh/hebijunge/musicfree-plugins/plugins/lx.plugin.js",
+  "多合一·fastly" to "https://fastly.jsdelivr.net/gh/hebijunge/musicfree-plugins/plugins/lx.plugin.js",
+  "聚合源·cdn" to "https://cdn.jsdelivr.net/gh/liuyunss/LX-source@master/juhe.js",
+  "聚合源·fastly" to "https://fastly.jsdelivr.net/gh/liuyunss/LX-source@master/juhe.js",
+  "落雪·cdn" to "https://cdn.jsdelivr.net/gh/moxi5445/lx-music-cloud@main/lx-cloud.js",
+  "落雪·fastly" to "https://fastly.jsdelivr.net/gh/moxi5445/lx-music-cloud@main/lx-cloud.js")
  @Volatile private var builtinStarted=false
  private fun ensureBuiltinSources(c:Context){
   if(builtinStarted)return;builtinStarted=true
   Thread{builtinSources.forEach{(name,url)->
    val flag="builtin_js_"+Net.md5(name).take(8)
    if(Store.getStr(c,flag+"_deleted").isNotEmpty())return@forEach
-   if(Store.getStr(c,flag).isNotEmpty()&&sources(c).any{it.name==name})return@forEach
+   // 按地址判重(不按名字):脚本内部名与标签可不同,同名手动源不挡新地址共存
+   if(sources(c).any{it.url==url}){Store.putStrSync(c,flag,"1");return@forEach}
+   if(Store.getStr(c,flag).isNotEmpty()&&
+    sources(c).any{it.name==name&&it.url.isBlank()})return@forEach // 旧版已装无地址
    runCatching{
-    val exist=sources(c).firstOrNull{it.name==name}
-    if(exist!=null){ // 用户已手动导入同名源:只补地址供更新,不改启用状态
-     if(exist.url.isBlank())saveSources(c,sources(c).map{
-      if(it.file==exist.file)it.copy(url=url) else it})
-    }else importOnline(c,url,front=false)
-    // 导入后核验真在列表才记标记;没装上不记,下次启动重试(防真机只有电台源)
-    require(sources(c).any{it.name==name}){"builtin source not installed $name"}
+    importOnline(c,url,front=false) // 追加在后,不抢手动源优先位
+    // 导入后核验该地址真在列表才记标记;没装上不记,下次启动重试
+    require(sources(c).any{it.url==url}){"builtin source not installed $name"}
     Store.putStrSync(c,flag,"1")
    }.onFailure{Stage.log(c,"builtin source fail $name ${it.message}")}}
   }.apply{isDaemon=true;name="lx-builtin"}.start()}
@@ -248,19 +259,23 @@ object LxEngine{
      while(n<3000){val r=ins.read(b,n,3000-n);if(r<0)break;n+=r};String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")
     if(head.isNotBlank())out+=LxSource(meta(head,"name").ifEmpty{"自定义音源"},
      meta(head,"author"),meta(head,"version"),f.name,true)}}
-  // 已导入的内置三源补地址(旧版无url字段),「更新音源」才能按地址重下
+  // 已导入的内置源补地址(旧版无url字段),「更新音源」才能按地址重下;
+  // 同名多条共存时不乱补同一地址(防两条串成同一身份互相覆盖)
   var backfilled=false
-  out=out.map{src->if(src.url.isBlank()){
+  out=out.map{src->if(src.url.isBlank()&&out.count{it.name==src.name}==1){
    val u=builtinSources.firstOrNull{it.first==src.name}?.second
    if(u!=null){backfilled=true;src.copy(url=u)} else src} else src}.toMutableList()
   if(backfilled)saveSources(c,out)
   if(out.isNotEmpty()&&(recovered||out.size!=before))saveSources(c,out)
+  // 同步启用集给平台声明:搜索只认启用源声明的平台(停用源不算)
+  PlatformRegistry.setEnabledFiles(out.filter{it.enabled}.map{it.file}.toSet())
   return out}
  fun saveSources(c:Context,l:List<LxSource>){val a=JSONArray();l.forEach{a.put(it.toJson())}
   Store.putStrSync(c,"lx_sources",a.toString())
   runCatching{val dir=File(c.filesDir,"lx");dir.mkdirs();File(dir,"sources.json").writeText(a.toString())}
   // 停用的源关引擎释放内存;重新启用时竞速/预热按需重建,不写死池大小
   val enabledFiles=l.filter{it.enabled}.map{it.file}.toSet()
+  PlatformRegistry.setEnabledFiles(enabledFiles)
   engines.keys.filter{it !in enabledFiles}.forEach{closeEngine(it)}}
 
  private fun meta(script:String,key:String):String{
@@ -270,7 +285,9 @@ object LxEngine{
   require(script.contains("lx")||script.contains("EVENT_NAMES")||script.contains("send(")){"不是落雪音源脚本"}
   val name=meta(script,"name").ifEmpty{"自定义音源"}
   val dir=File(c.filesDir,"lx");dir.mkdirs()
-  val f=File(dir,Net.md5(name+script.take(500))+".js")
+  // 身份含地址:同名同内容不同CDN地址各存一份JS共存备用,互不覆盖;
+  // 同一地址更新仍原位替换自己那条;本地导入无地址按内容身份(兼容旧文件)
+  val f=File(dir,Net.md5(name+url+script.take(500))+".js")
   val tmp=File(dir,f.name+".tmp");tmp.writeText(script);if(!tmp.renameTo(f)){f.writeText(script);tmp.delete()}
   val l=sources(c)
   // 身份规则(总表19):同名不同内容/版本/地址共存不覆盖;只有同一文件(内容相同)
@@ -281,7 +298,9 @@ object LxEngine{
    old?.enabled?:true,url.ifBlank{old?.url?:""})
   if(old!=null&&old.file!=f.name){
    File(dir,old.file).delete();closeEngine(old.file);PlatformRegistry.forget(c,old.file)}
-  if(oldIdx>=0){l.removeAt(oldIdx);l.add(minOf(oldIdx,l.size),src)}
+  if(oldIdx>=0){l.removeAt(oldIdx)
+   // 手动重新添加同一地址:提到最前(手动优先);内置/更新保持原位不抢位
+   if(front)l.add(0,src) else l.add(minOf(oldIdx,l.size),src)}
   else if(front)l.add(0,src) else l.add(src)
   saveSources(c,l)
   closeEngine(f.name) // 同名更新:旧上下文作废,下次竞速加载新脚本
@@ -293,7 +312,9 @@ object LxEngine{
  fun importOnline(c:Context,url:String,front:Boolean=true):LxSource=
   importScript(c,Net.getLimited(url.trim(),2_000_000),"在线",front,url.trim())
  fun delete(c:Context,s:LxSource){closeEngine(s.file);PlatformRegistry.forget(c,s.file)
-  builtinSources.firstOrNull{it.first==s.name}?.let{
+  // 按地址记删除:删一条CDN备用不连坐同名其它地址,删掉的地址不自动塞回
+  (builtinSources.firstOrNull{it.second==s.url}
+   ?:builtinSources.firstOrNull{it.first==s.name&&s.url.isBlank()})?.let{
    Store.putStrSync(c,"builtin_js_"+Net.md5(it.first).take(8)+"_deleted","1")}
   File(File(c.filesDir,"lx"),s.file).delete();saveSources(c,sources(c).filter{it.file!=s.file})}
 
@@ -563,7 +584,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private fun call(c:Context,action:String,song:Song,quality:String,deadlineMs:Long=20000,
    onlyFile:String?=null,token:Int=0,background:Boolean=false,prefetchRace:Boolean=false,
    protect:Boolean=false):String{
-  val pri=if(background)2 else if(onlyFile!=null)1 else 0
+  val pri=if(protect)0 else if(background)2 else if(onlyFile!=null)1 else 0 // 暂定首歌保护竞速按前台优先级,引擎队列不排在预解析后
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
   PlatformRegistry.init(c)
   val all=sources(c).filter{if(onlyFile!=null)it.file==onlyFile else it.enabled}
@@ -693,7 +714,10 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      if(u!=null&&u.startsWith("http")){UrlCache.put(s,quality,u,s.source);return u}
      if(stale(token))throw IllegalStateException("已切歌,旧解析取消")}
     val tail=chain[chain.size-2]
-    val tailCap=minOf(leftMs()*2/3,capMs*40/100).coerceAtLeast(0L)
+    // 0.3.313:两档链(320k->128k)首档给75%预算。旧40%帽(首试3200ms时仅1280ms)
+    // 把正常1.5-3秒的JS解析掐超时,再全源重竞速128k,一首烧两轮=点歌十多秒主因之一。
+    val tailCap=if(chain.size==2)(capMs*75/100).coerceAtLeast(0L)
+     else minOf(leftMs()*2/3,capMs*40/100).coerceAtLeast(0L)
     if(tailCap>=500){
      val u=runCatching{extractUrl(call(c,"musicUrl",s,tail,tailCap,token=token,
       background=bg,prefetchRace=prefetch,protect=protect))}.getOrNull()

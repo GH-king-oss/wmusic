@@ -70,6 +70,14 @@ object DiskCache{
   if(!f.exists()||f.length()==0L)return null
   f.setLastModified(System.currentTimeMillis())
   return runCatching{f.readBytes()}.getOrNull()}
+ // 补到的封面URL落盘(键=歌曲key):杀进程/重开队列不再重跑跨源搜索补图,占位不复发
+ fun coverUrl(key:String):String?{
+  val f=file("coverurl",key,".txt")?:return null
+  if(!f.exists()||f.length()==0L)return null
+  return runCatching{f.readText().trim()}.getOrNull()?.ifBlank{null}}
+ fun putCoverUrl(key:String,url:String){
+  Thread{val f=file("coverurl",key,".txt")?:return@Thread
+   runCatching{f.writeText(url)}}.apply{isDaemon=true;name="cover-url"}.start()}
  fun putCover(url:String,bytes:ByteArray){
   val f=file("cover",url,".img")?:return
   runCatching{if(!f.exists()){f.writeBytes(bytes);trim("cover",COVER_CAP)}}}
@@ -265,7 +273,21 @@ object PlatformRegistry{
   runCatching{val o=JSONObject(Store.getStr(c,"lx_platforms","{}"));o.remove(file)
    Store.putStr(c,"lx_platforms",o.toString())}}
  fun declaredBy(file:String):Set<String> = byFile[file]?.keys?:emptySet()
- fun declaredCodes():Set<String> = byFile.values.flatMap{it.keys}.toSet()
+ // 启用源文件集(LxEngine.sources/saveSources同步):停用源的声明不算数,
+ // 否则关掉唯一声明mg的源后搜索还搜mg、或声明集含停用源平台误判已声明。
+ // null=尚未同步(冷启动搜索抢在prewarm前),此时按全部声明算不误杀。
+ @Volatile private var enabledFiles:Set<String>?=null
+ fun setEnabledFiles(files:Set<String>){enabledFiles=files}
+ fun declaredCodes():Set<String>{
+  val en=enabledFiles
+  return byFile.entries.filter{en==null||it.key in en}
+   .flatMap{it.value.keys}.toSet()}
+ /** 某声明平台JS自带歌曲(榜单songs):无公开搜索接口的未知平台靠它接通搜索。 */
+ fun declaredSongs(code:String):List<Song>{
+  val en=enabledFiles
+  return byFile.entries.filter{en==null||it.key in en}
+   .mapNotNull{it.value[code]}.flatMap{it.chartSongs.values.flatten()}
+   .distinctBy{it.id}}
  /** 全部平台：默认四平台兜底在前（带内置榜单），JS 新声明的平台随后自动出现。 */
  fun all(c:Context):List<PlatformInfo>{
   init(c)

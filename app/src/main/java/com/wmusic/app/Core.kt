@@ -40,7 +40,8 @@ object Net{
  init{System.setProperty("http.keepAlive","true");System.setProperty("http.maxConnections","8")}
  // DNS预热+连接复用：开App后台先解析各平台域名，首歌不付DNS冷启动
  fun preheat(){Thread{listOf("music.163.com","c.y.qq.com","u.y.qq.com","y.gtimg.cn",
-  "mobilecdn.kugou.com","mobilecdnbj.kugou.com","lyrics.kugou.com","kbangserver.kuwo.cn")
+  "mobilecdn.kugou.com","mobilecdnbj.kugou.com","lyrics.kugou.com","kbangserver.kuwo.cn",
+  "pd.musicapp.migu.cn","api.qishui.com")
   .forEach{runCatching{java.net.InetAddress.getAllByName(it)}}}.apply{isDaemon=true;name="dns-preheat"}.start()}
  fun get(url:String,headers:Map<String,String> =emptyMap(),timeout:Int=12000):String{
   val c=URL(url).openConnection() as HttpURLConnection
@@ -210,11 +211,30 @@ object MusicApi{
  // 搜索结果内存缓存(10分钟):同关键词重复搜/返回再搜秒出,不再四平台重跑一遍
  private val searchCache=object:LinkedHashMap<String,Pair<Long,List<Song>>>(32,0.75f,true){
   override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Pair<Long,List<Song>>>)=size>32}
+ // 缓存键含声明集:启停音源后平台集变了,旧缓存结果含已停用平台/缺新平台,不能复用
+ private fun searchKey(keyword:String,page:Int)=
+  "$page|${PlatformRegistry.declaredCodes().sorted().joinToString(",")}|$keyword"
  private fun cachedSearch(keyword:String,page:Int):List<Song>?=synchronized(searchCache){
-  val v=searchCache["$page|$keyword"]?:return null
-  if(System.currentTimeMillis()-v.first>10*60*1000L){searchCache.remove("$page|$keyword");null}else v.second}
+  val k=searchKey(keyword,page);val v=searchCache[k]?:return null
+  if(System.currentTimeMillis()-v.first>10*60*1000L){searchCache.remove(k);null}else v.second}
  private fun putSearchCache(keyword:String,page:Int,list:List<Song>){
-  if(list.isNotEmpty())synchronized(searchCache){searchCache["$page|$keyword"]=System.currentTimeMillis() to list}}
+  if(list.isNotEmpty())synchronized(searchCache){searchCache[searchKey(keyword,page)]=System.currentTimeMillis() to list}}
+ /** 只搜JS声明平台(总表24+0.3.313新增):启用源声明什么搜什么,含四平台外的
+  * 咪咕mg/汽水qs等;没声明的不搜。旧版jobs写死四平台,mg/qs声明了也永远搜不到,
+  * 且只声明mg时allow()对四平台全放行(搜了没声明的、漏了声明的)。
+  * 无任何音乐平台声明(脚本未加载/首装)才四平台兜底保出歌;dt/local非音乐不计。
+  * 未知声明平台无公开搜索接口:搜JS声明自带歌曲(chartSongs)接通,不编造接口。 */
+ private fun searchJobs(keyword:String,page:Int,tmo:Int):List<Pair<String,()->List<Song>>>{
+  val declared=PlatformRegistry.declaredCodes()-setOf("dt","local")
+  val known=listOf<Pair<String,()->List<Song>>>(
+   "kg" to {searchKg(keyword,page,tmo)},"wy" to {searchWy(keyword,page,tmo)},
+   "tx" to {searchTx(keyword,page,tmo)},"kw" to {searchKw(keyword,page,tmo)},
+   "mg" to {searchMg(keyword,page,tmo)},"qs" to {searchQs(keyword,page,tmo)})
+  if(declared.isEmpty())return known.take(4)
+  val jobs=known.filter{it.first in declared}.toMutableList()
+  (declared-known.map{it.first}.toSet()).sorted().forEach{code->
+   jobs+=code to {searchDeclared(code,keyword)}}
+  return jobs}
  private fun mergeParts(parts:List<List<Song>>):List<Song>{
   val out=mutableListOf<Song>();var i=0
   while(out.size<90){var added=false
@@ -225,15 +245,10 @@ object MusicApi{
   * 旧版搜索页等齐四平台(最坏10秒)才显示=搜索慢主因;现在首家回来即出结果。 */
  fun searchStreaming(keyword:String,page:Int=1,timeoutMs:Long=8000,onPartial:(List<Song>)->Unit):List<Song>{
   cachedSearch(keyword,page)?.let{onPartial(it);return it}
-  val pool=java.util.concurrent.Executors.newFixedThreadPool(4){r->Thread(r,"search").apply{isDaemon=true}}
-  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
-  // 只搜JS声明平台(总表24):声明为空(脚本未加载)才四平台兜底
-  val declared=PlatformRegistry.declaredCodes()
-  fun allow(code:String)=declared.none{it in setOf("kg","wy","tx","kw")}||code in declared
-  val jobs=listOf("kg" to {searchKg(keyword,page,tmo)},"wy" to {searchWy(keyword,page,tmo)},
-   "tx" to {searchTx(keyword,page,tmo)},"kw" to {searchKw(keyword,page,tmo)})
-   .filter{allow(it.first)}
+  val jobs=searchJobs(keyword,page,tmo)
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(maxOf(1,jobs.size)){r->Thread(r,"search").apply{isDaemon=true}}
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val futs=jobs.map{cs.submit(java.util.concurrent.Callable<List<Song>>{it.second()})}
   val deadline=System.currentTimeMillis()+timeoutMs
   val parts=mutableListOf<List<Song>>();var done=0;var merged=emptyList<Song>()
@@ -243,21 +258,16 @@ object MusicApi{
    done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
    if(part.isNotEmpty()){parts+=part;merged=mergeParts(parts);runCatching{onPartial(merged)}}}
   futs.forEach{it.cancel(true)};pool.shutdownNow()
-  if(done==futs.size)putSearchCache(keyword,page,merged) // 只缓存四家齐全的结果,半成品不毒化缓存
+  if(done==futs.size)putSearchCache(keyword,page,merged) // 只缓存全部平台齐全的结果,半成品不毒化缓存
   return merged}
- fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0):List<Song>{
+ fun search(keyword:String,page:Int=1,timeoutMs:Long=10000,minResults:Int=0,minCovered:Int=0):List<Song>{
   cachedSearch(keyword,page)?.let{return it}
   // 多平台并行竞速:谁先回来先收,够minResults立即返回,不等最慢一家(旧版等齐3家=秒播大敌);
   // 结果三平台轮询交错(旧版酷狗30首排最前,分类take15全是酷狗一家,精准/音源都偏)
-  val pool=java.util.concurrent.Executors.newFixedThreadPool(4){r->Thread(r,"search").apply{isDaemon=true}}
-  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val tmo=timeoutMs.coerceIn(1500,12000).toInt()
-  // 只搜JS声明平台(总表24):声明为空(脚本未加载)才四平台兜底
-  val declared=PlatformRegistry.declaredCodes()
-  fun allow(code:String)=declared.none{it in setOf("kg","wy","tx","kw")}||code in declared
-  val jobs=listOf("kg" to {searchKg(keyword,page,tmo)},"wy" to {searchWy(keyword,page,tmo)},
-   "tx" to {searchTx(keyword,page,tmo)},"kw" to {searchKw(keyword,page,tmo)})
-   .filter{allow(it.first)}
+  val jobs=searchJobs(keyword,page,tmo)
+  val pool=java.util.concurrent.Executors.newFixedThreadPool(maxOf(1,jobs.size)){r->Thread(r,"search").apply{isDaemon=true}}
+  val cs=java.util.concurrent.ExecutorCompletionService<List<Song>>(pool)
   val futs=jobs.map{cs.submit(java.util.concurrent.Callable<List<Song>>{it.second()})}
   val deadline=System.currentTimeMillis()+timeoutMs
   val parts=mutableListOf<List<Song>>();var distinct=0;var done=0
@@ -267,7 +277,10 @@ object MusicApi{
    done++;val part=runCatching{f.get()}.getOrDefault(emptyList())
    if(part.isNotEmpty()){parts+=part
     distinct=parts.flatten().distinctBy{it.name+"|"+it.singer}.size
-    if(minResults>0&&distinct>=minResults)break}}
+    // 封面补图专用:酷我/酷狗搜索无封面字段,若只数distinct,先回的无封面一家凑够量就截断,
+    // 网易带picUrl的结果还没回来=队列多首音符占位根因。minCovered>0时须带封面候选够量才走
+    val covered=if(minCovered>0)parts.flatten().count{validCover(it.cover)} else Int.MAX_VALUE
+    if(minResults>0&&distinct>=minResults&&covered>=minCovered)break}}
   futs.forEach{it.cancel(true)};pool.shutdownNow()
   val merged=mergeParts(parts)
   if(done==futs.size)putSearchCache(keyword,page,merged)
@@ -321,6 +334,64 @@ object MusicApi{
      o.optString("DURATION").toIntOrNull()?:0,"","128k,320k,flac")}
   }
   return out}
+ /** 咪咕搜索(落雪mg同款公开接口):id=copyrightId,与Lx解析mg分支songmid/copyrightId对齐。 */
+ private fun searchMg(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
+  val out=runCatching{parseMg(Net.get(
+   "https://pd.musicapp.migu.cn/MIGUM3.0/v1.0/content/search_all.do?text=${Net.enc(keyword)}&pageNo=$page&pageSize=30&isCopyright=1&sort=0&searchSwitch=${Net.enc("{\"song\":1}")}",
+   mapOf("channel" to "0146951","Referer" to "https://music.migu.cn/"),timeout))}.getOrDefault(emptyList())
+  return out.ifEmpty{searchDeclared("mg",keyword)}}
+ internal fun parseMg(json:String):List<Song>{
+  val arr=JSONObject(json).optJSONObject("songResultData")?.optJSONArray("result")?:return emptyList()
+  val out=mutableListOf<Song>()
+  for(i in 0 until arr.length()){val o=arr.optJSONObject(i)?:continue
+   val cid=o.optString("copyrightId").ifEmpty{o.optString("id")};if(cid.isEmpty())continue
+   val singers=o.optJSONArray("singers")
+   val singer=(0 until (singers?.length()?:0)).mapNotNull{singers?.optJSONObject(it)?.optString("name")}
+    .filter{it.isNotBlank()}.joinToString("、")
+   val album=o.optJSONArray("albums")?.optJSONObject(0)
+   val img=o.optJSONArray("imgItems")?.optJSONObject(0)?.optString("img")?:""
+   val dur=o.optInt("duration").let{if(it>3600)it/1000 else it} // 秒/毫秒两种回法都收
+   out+=Song(cid,o.optString("name"),singer,album?.optString("name")?:"","mg",dur,img,"128k,320k,flac")}
+  return out}
+ /** 汽水搜索(luna公开接口):id=track id,与JS qs声明解析对齐(songmid=id)。
+  * 上游PC搜索可能要求签名(a_bogus),未签名空回时不报错、其它平台照常出结果,
+  * 并回退搜JS声明自带歌曲;真机若空回即上游风控,不是没接通。 */
+ private fun searchQs(keyword:String,page:Int=1,timeout:Int=12000):List<Song>{
+  val q="query=${Net.enc(keyword)}&cursor=${(page-1)*20}&search_id=&aid=386088&device_platform=web&channel=pc_web&version_code=100000&version_name=1.0.0"
+  for(host in listOf("https://api.qishui.com","https://beta-luna.douyin.com")){
+   val out=runCatching{parseQs(Net.get("$host/luna/pc/search/track?$q",
+    mapOf("Referer" to "https://www.qishui.com/"),timeout))}.getOrDefault(emptyList())
+   if(out.isNotEmpty())return out}
+  return searchDeclared("qs",keyword)}
+ internal fun parseQs(json:String):List<Song>{
+  if(json.isBlank())return emptyList()
+  val root=runCatching{JSONObject(json)}.getOrNull()?:return emptyList()
+  val data=root.optJSONObject("data")?:root
+  val arr=data.optJSONArray("tracks")?:data.optJSONArray("list")
+   ?:root.optJSONArray("tracks")?:return emptyList()
+  val out=mutableListOf<Song>()
+  for(i in 0 until arr.length()){var o=arr.optJSONObject(i)?:continue
+   o.optJSONObject("track")?.let{o=it} // 部分回法每条包一层track
+   val id=o.optString("id").ifEmpty{o.optLong("id").takeIf{it>0}?.toString()?:""}
+   if(id.isEmpty()||id=="0")continue
+   val artists=o.optJSONArray("artists")
+   val singer=(0 until (artists?.length()?:0)).mapNotNull{artists?.optJSONObject(it)?.optString("name")}
+    .filter{it.isNotBlank()}.joinToString("、")
+    .ifEmpty{o.optJSONObject("artist")?.optString("name")?:""}
+   val album=o.optJSONObject("album")
+   val cover=album?.optJSONObject("url_cover")?.optJSONArray("urls")?.optString(0)
+    ?:album?.optString("cover")?:""
+   val dur=o.optInt("duration").let{if(it>3600)it/1000 else it}
+   out+=Song(id,o.optString("name").ifEmpty{o.optString("title")},singer,
+    album?.optString("name")?:"","qs",dur,cover,"128k,320k,flac")}
+  return out}
+ /** 未知声明平台/接口空回兜底:在JS声明自带歌曲里按歌名/歌手匹配,不编造接口。 */
+ private fun searchDeclared(code:String,keyword:String):List<Song>{
+  val kw=keyword.trim().lowercase();if(kw.isEmpty())return emptyList()
+  val words=kw.split(Regex("\\s+")).filter{it.isNotEmpty()}
+  return PlatformRegistry.declaredSongs(code)
+   .filter{s->words.all{w->s.name.lowercase().contains(w)||s.singer.lowercase().contains(w)}}
+   .take(30)}
  // 榜单内存缓存(10分钟):搜索页热门每次进页重拉整榜200首与搜索抢带宽,缓存后秒出不抢
  private val chartCache=object:LinkedHashMap<String,Pair<Long,List<Song>>>(16,0.75f,true){
   override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Pair<Long,List<Song>>>)=size>16}
@@ -479,6 +550,18 @@ object MusicApi{
  fun validCover(u:String)=u.startsWith("http")&&!u.contains("M000.jpg")&&!u.contains("{size}")
  fun cover(song:Song):String{
   if(validCover(song.cover))return song.cover
+  // 按id直查优先(2026-12-31队列封面缺失根因):种子索引636首/酷我搜索/历史熟歌cover多为空,
+  // 旧版只靠跨源模糊搜索补图,慢且易被无封面结果截断。网易id直查专辑图一请求命中;
+  // QQ raw带albumMid直接拼图。直查失败才落跨源搜索兜底。全异步,不挡点歌秒播。
+  if(song.source=="wy"&&song.id.isNotEmpty()&&song.id.all{it.isDigit()}){
+   val u=runCatching{JSONObject(Net.get(
+    "https://music.163.com/api/song/detail/?id=${song.id}&ids=%5B${song.id}%5D",
+    mapOf("Referer" to "https://music.163.com"),4000))
+    .optJSONArray("songs")?.optJSONObject(0)?.optJSONObject("album")?.optString("picUrl")?:""}.getOrDefault("")
+   if(validCover(u))return u}
+  if(song.source=="tx"){
+   val alb=runCatching{JSONObject(song.raw).optString("albumMid")}.getOrDefault("")
+   if(alb.isNotEmpty())return "https://y.gtimg.cn/music/photo_new/T002R300x300M000$alb.jpg"}
   if(song.source=="kg"&&song.raw.isNotEmpty()&&song.raw.all{it.isDigit()}){
    val u=runCatching{JSONObject(Net.get(
     "http://mobilecdn.kugou.com/api/v3/album/info?albumid=${song.raw}",timeout=8000))
@@ -486,8 +569,9 @@ object MusicApi{
    if(validCover(u))return u}
   val queries=listOf(song.name+" "+song.singer,cleanName(song.name)+" "+song.singer).distinct()
   for(q in queries){
-   val cands=runCatching{search(q,timeoutMs=3500,minResults=6)}.getOrDefault(emptyList())
-    .filter{it.name==song.name||cleanName(it.name)==cleanName(song.name)}
+   val cands=runCatching{search(q,timeoutMs=4000,minResults=12,minCovered=3)}.getOrDefault(emptyList())
+    .filter{it.name==song.name||cleanName(it.name)==cleanName(song.name)||
+     (it.singer==song.singer&&cleanName(it.name).contains(cleanName(song.name)))}
     .sortedBy{if(song.duration>0&&it.duration>0)kotlin.math.abs(it.duration-song.duration) else 9999}
    // 酷狗候选封面为空但带 album_id，递归走专辑接口（只一层，候选已带封面或 album_id）
    for(alt in cands){if(validCover(alt.cover))return alt.cover

@@ -161,10 +161,14 @@ object Player{
  private val provisionalJobs=java.util.concurrent.ConcurrentHashMap<String,Deferred<String?>>()
  fun preResolveProvisional(c:Context,songs:List<Song>){
   init(c)
-  songs.filter{it.source!="dt"}.take(3).forEach{song-> // 直播台不预解析,不污染线路轮换
-   if(cachedUrl(song)!=null||memCached(song.key))return@forEach
-   if(provisionalJobs.containsKey(song.key))return@forEach
+  songs.filter{it.source!="dt"}.take(3).forEachIndexed{idx,song-> // 直播台不预解析,不污染线路轮换
+   if(cachedUrl(song)!=null||memCached(song.key))return@forEachIndexed
+   if(provisionalJobs.containsKey(song.key))return@forEachIndexed
+   // 0.3.313:首歌立即全源竞速,备选延后700ms再加入。旧版3首同时全源竞速,
+   // 每源引擎单线程排队,备选任务堵在首歌后、首歌任务又被备选HTTP扇出抢带宽,
+   // 2.5秒慢切到备选时备选根本还没开始解析,连环慢切十多秒。
    provisionalJobs[song.key]=scope.async{
+    if(idx>0)delay(700)
     runCatching{LxEngine.resolveUrl(c,song,quality(),fast=true,protect=true)
      .also{putUrl(song,it)}}.getOrNull()}}}
  // 种子首曲+备选提前解析(0.3.312第一批):开App后台串行解析53分类首曲与备选进
@@ -189,12 +193,15 @@ object Player{
      .filter{UrlCache.ageMs(it,quality())>10*60*1000L&&!memCached(it.key)&&
       DiskCache.audioFile(it)==null}
     var done=0
-    for(song in targets){
+    // 0.3.313:双路并行预解析(旧串行106首,每首1-3秒要3-5分钟才覆盖完,
+    // 用户开App一分钟内点歌大多没命中缓存)。前台点播pri0插队+loading让路不变。
+    for(chunk in targets.chunked(2)){
      var waited=0L
      while(loading&&waited<20000){delay(300);waited+=300} // 前台起播优先
-     if(UrlCache.ageMs(song,quality())<=10*60*1000L)continue
-     if(runCatching{LxEngine.resolveUrl(app,song,quality(),
-       prefetch=true,fast=true)}.isSuccess)done++
+     val jobs=chunk.filter{UrlCache.ageMs(it,quality())>10*60*1000L}.map{song->
+      scope.async{runCatching{LxEngine.resolveUrl(app,song,quality(),
+       prefetch=true,fast=true)}.isSuccess}}
+     jobs.forEach{if(it.await())done++}
      delay(120)}
     if(targets.isNotEmpty())
      Stage.log(app,"seed pre-resolve targets=${targets.size} ok=$done cache=${UrlCache.size()}")
@@ -480,7 +487,14 @@ object Player{
        // 0.3.312:首曲2.5秒未出声切备选(备选已并行预解析/预置缓存),慢线最多
        // 占首曲2.5秒,不再烧4.5/9秒;还在解析=慢不是失败,慢切不记失败不冷却,
        // 后台解析成功入缓存下次命中;已完成无结果=真失败才记账跳下一首。
-       val awaited=runCatching{withTimeoutOrNull(2500){provisional.await()}}.getOrNull()
+       var awaited=runCatching{withTimeoutOrNull(2500){provisional.await()}}.getOrNull()
+       if(awaited==null&&provisional.isActive){
+        // 0.3.313:备选已就绪(地址缓存/暂定解析完成)才2.5秒慢切;备选也没好时
+        // 切过去只会再等一轮,改为继续等首歌到6秒(对齐307的4.5秒量级+解析修复),
+        // 不再2.5+2.5+2.5连环慢切。慢切仍不记失败不冷却。
+        val backupReady=queue.drop(index+1).take(3).any{s->
+         cachedUrl(s)!=null||provisionalJobs[s.key]?.isCompleted==true}
+        if(!backupReady)awaited=runCatching{withTimeoutOrNull(3500){provisional.await()}}.getOrNull()}
        awaited?:if(provisional.isActive)throw SlowCut()
         else throw IllegalStateException("首歌解析失败,跳下一首")}
       else provisional?.let{runCatching{

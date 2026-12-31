@@ -444,23 +444,44 @@ object Brain{
   val favList=fav(c);val fa=JSONArray();favList.forEach{fa.put(it.toJson())}
   c.getSharedPreferences("wmusic",Context.MODE_PRIVATE).edit().putString("fav",fa.toString()).apply()
   return "AI大脑已还原：收藏${favList.size}首 · 记忆${stats(c).size}首 · 歌单${Store.playlists(c).size}个"}
- /** AI大脑逐项清理(总表25):类别->条数;清理只删勾选类,收藏/歌单不在默认清理类。 */
- @Synchronized fun cleanCounts(c:Context):Map<String,Int>{
+ /** AI大脑六项计数(0.3.313定稿三弹窗共用):收藏/记忆/歌单/分类习惯/听过历史/反馈,真实条数。 */
+ @Synchronized fun brainCounts(c:Context):Map<String,Int>{
   val d=db(c);fun n(t:String)=runCatching{
    d.rawQuery("SELECT COUNT(*) FROM $t",null).use{cur->if(cur.moveToFirst())cur.getInt(0) else 0}}.getOrDefault(0)
-  return linkedMapOf("memory" to n("song_stat"),"events" to n("play_event"),
-   "habit" to (n("cat_stat")+n("cat_aff")+n("singer_aff")),
+  val pls=Store.playlists(c)
+  return linkedMapOf("fav" to fav(c).size,"memory" to n("song_stat"),
+   "playlists" to pls.size,"playlistSongs" to pls.sumOf{it.songs.size},
+   "habit" to n("cat_stat"),"history" to n("play_event"),
    "feedback" to (n("user_block")+n("reco_delete_mark")))}
+ @Synchronized fun cleanCounts(c:Context):Map<String,Int>=brainCounts(c)
+ /** 备份文件预览(还原定稿弹窗):不导入只读计数与备份时间,格式不对抛错。 */
+ fun preview(text:String):Pair<Long,Map<String,Int>>{
+  val root=JSONObject(text)
+  require(root.optString("app")=="wmusic-brain"){"不是万律归宗AI大脑备份文件"}
+  fun len(k:String)=root.optJSONArray(k)?.length()?:0
+  val pls=root.optJSONArray("playlists")
+  var plSongs=0;if(pls!=null)for(i in 0 until pls.length())
+   plSongs+=pls.optJSONObject(i)?.optJSONArray("songs")?.length()?:0
+  return root.optLong("exportedAt") to linkedMapOf("fav" to len("fav"),
+   "memory" to len("song_stat"),"playlists" to (pls?.length()?:0),
+   "playlistSongs" to plSongs,"habit" to len("cat_stat"),
+   "history" to len("play_event"),
+   "feedback" to (len("user_block")+len("reco_delete_mark")))}
+ /** 逐项清理(定稿六项):只删勾选项;一键总清=六项全选,调用方二次确认。 */
  @Synchronized fun clean(c:Context,cats:Set<String>):Int{
-  val before=cleanCounts(c).filterKeys{it in cats}.values.sum();val d=db(c)
+  val before=brainCounts(c).filterKeys{it in cats}.values.sum();val d=db(c)
   d.beginTransaction();try{
+   if("fav" in cats)d.execSQL("DELETE FROM fav")
    if("memory" in cats)d.execSQL("DELETE FROM song_stat")
-   if("events" in cats)d.execSQL("DELETE FROM play_event")
+   if("history" in cats||"events" in cats)d.execSQL("DELETE FROM play_event")
    if("habit" in cats){d.execSQL("DELETE FROM cat_stat")
     runCatching{d.execSQL("DELETE FROM cat_aff")};runCatching{d.execSQL("DELETE FROM singer_aff")}}
    if("feedback" in cats){runCatching{d.execSQL("DELETE FROM user_block")}
     runCatching{d.execSQL("DELETE FROM reco_delete_mark")}}
    d.setTransactionSuccessful()}finally{d.endTransaction()}
+  if("fav" in cats)Store.setFav(c,emptyList())
+  if("playlists" in cats)Store.setPlaylists(c,emptyList())
+  if("history" in cats||"events" in cats)Store.setHeard(c,emptyList())
   invalidateDecideCache();return before}
  // ---- 收藏单独备份/还原（与AI大脑全量备份分开，入口在收藏页+我的页）----
  @Synchronized fun exportFavorites(c:Context):String{

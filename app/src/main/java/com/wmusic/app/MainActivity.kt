@@ -767,9 +767,12 @@ fun decodeCover(bytes:ByteArray,maxPx:Int):androidx.compose.ui.graphics.ImageBit
   android.graphics.BitmapFactory.Options().apply{inSampleSize=sample})?.asImageBitmap()}
 fun loadCoverBytes(url:String,large:Boolean):ByteArray{
  DiskCache.coverBytes(url)?.let{return it}
- val u=if(url.contains("music.126.net")&&!url.contains("param="))
-  url+(if(large)"?param=500y500" else "?param=200y200") else url
- val b=Net.bytes(u,max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)
+ // 网易picUrl多为http://p*.music.126.net,升https更稳;已有?时param用&拼,旧版拼出双?加载失败占位
+ fun sized(u:String)=if(u.contains("music.126.net")&&!u.contains("param="))
+  u+(if(u.contains("?"))"&" else "?")+(if(large)"param=500y500" else "param=200y200") else u
+ val https=if(url.startsWith("http://"))"https://"+url.removePrefix("http://") else url
+ val b=runCatching{Net.bytes(sized(https),max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)}
+  .getOrElse{Net.bytes(sized(url),max=2_000_000,timeoutMs=6000,readTimeoutMs=8000)} // https失败回原协议重试一次
  if(large)DiskCache.putCover(url,b) // 磁盘只存大图原字节,小图由大图采样
  return b}
 val coverUrlCache=object:LinkedHashMap<String,String>(32,0.75f,true){
@@ -780,15 +783,20 @@ val coverDlSemaphore=java.util.concurrent.Semaphore(6)
 val coverFailCache=object:LinkedHashMap<String,Long>(64,0.75f,true){
  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Long>)=size>300}
 fun coverRecentlyFailed(key:String)=synchronized(coverFailCache){
- val t=coverFailCache[key]?:0L;System.currentTimeMillis()-t<5*60*1000L}
+ // 负缓存只压60秒:旧版5分钟,播放忙时一次补图超时,队列整批占位5分钟不重试
+ val t=coverFailCache[key]?:0L;System.currentTimeMillis()-t<60*1000L}
+fun cachedCoverUrl(key:String):String=synchronized(coverUrlCache){coverUrlCache[key]}
+ ?:DiskCache.coverUrl(key)?.takeIf{MusicApi.validCover(it)}
+  ?.also{u->synchronized(coverUrlCache){coverUrlCache[key]=u}}?:""
+fun rememberCoverUrl(key:String,url:String){
+ synchronized(coverUrlCache){coverUrlCache[key]=url};DiskCache.putCoverUrl(key,url)}
 // 封面进内存:预取下一首封面位图+URL,切歌立马呈现不等网络(与歌词LRU同级120张)
 fun prefetchCoverMemory(song:Song){
- var u=if(MusicApi.validCover(song.cover))song.cover else synchronized(coverUrlCache){coverUrlCache[song.key]}?:""
+ var u=if(MusicApi.validCover(song.cover))song.cover else cachedCoverUrl(song.key)
  if(u.isEmpty()&&!coverRecentlyFailed(song.key)){
   if(!coverFillSemaphore.tryAcquire())return // 补图忙就跳过,播放页CoverImage会自己补,不排队抢带宽
   try{u=runCatching{MusicApi.cover(song)}.getOrDefault("")}finally{coverFillSemaphore.release()}
-  if(u.isNotEmpty())synchronized(coverUrlCache){coverUrlCache[song.key]=u}
-  else synchronized(coverFailCache){coverFailCache[song.key]=System.currentTimeMillis()}}
+  if(u.isNotEmpty())rememberCoverUrl(song.key,u)} // 预取失败不写负缓存,队列行打开时还能自己补
  if(u.isEmpty()||coverCache.contains(u))return
  if(!coverDlSemaphore.tryAcquire())return
  try{runCatching{decodeCover(loadCoverBytes(u,true),512)?.also{coverCache[u]=it}}}
@@ -796,21 +804,25 @@ fun prefetchCoverMemory(song:Song){
 @Composable fun CoverImage(url:String,modifier:Modifier,song:Song?=null){
  // 封面为空（酷狗搜索/酷我榜单无字段）时自动补图，列表封面饱满显示不留占位
  var realUrl by remember(url,song?.key){mutableStateOf(
-  if(MusicApi.validCover(url))url else song?.let{synchronized(coverUrlCache){coverUrlCache[it.key]}}?:"")}
+  if(MusicApi.validCover(url))url else song?.let{synchronized(coverUrlCache){coverUrlCache[it.key]}}?:"")} // 组合期只读内存,落盘读在下面IO
  LaunchedEffect(song?.key){val s=song
   if(s!=null&&realUrl.isEmpty()&&!coverRecentlyFailed(s.key)){
    // 限流排队移IO阻塞等待:旧版每行主线程delay轮询,几十行同时轮询重组=列表页卡
    val u=withContext(Dispatchers.IO){coverFillSemaphore.acquire()
-    try{synchronized(coverUrlCache){coverUrlCache[s.key]}?:runCatching{MusicApi.cover(s)}.getOrDefault("")}
+    try{cachedCoverUrl(s.key).ifEmpty{runCatching{MusicApi.cover(s)}.getOrDefault("")}}
     finally{coverFillSemaphore.release()}}
-   if(u.isNotEmpty()){synchronized(coverUrlCache){coverUrlCache[s.key]=u};realUrl=u}
+   if(u.isNotEmpty()){rememberCoverUrl(s.key,u);realUrl=u}
    else synchronized(coverFailCache){coverFailCache[s.key]=System.currentTimeMillis()}}}
  var bmp by remember(realUrl){mutableStateOf(coverCacheSmall[realUrl])}
  LaunchedEffect(realUrl){if(realUrl.isNotEmpty()&&bmp==null){
   val url=realUrl
-  bmp=withContext(Dispatchers.IO){coverDlSemaphore.acquire();try{runCatching{
-   decodeCover(loadCoverBytes(url,false),150)?.also{coverCacheSmall[url]=it}
-  }.getOrNull()}finally{coverDlSemaphore.release()}}}}
+  // 下载/解码失败隔1.2秒重试一次:旧版失败即占位到底,队列开着永不重试
+  repeat(2){attempt->
+   bmp=withContext(Dispatchers.IO){coverDlSemaphore.acquire();try{runCatching{
+    decodeCover(loadCoverBytes(url,false),150)?.also{coverCacheSmall[url]=it}
+   }.getOrNull()}finally{coverDlSemaphore.release()}}
+   if(bmp!=null)return@LaunchedEffect
+   if(attempt==0)delay(1200)}}}
  Box(modifier.background(Brush.linearGradient(listOf(Color(0xFF2A1160),Color(0xFF4A0E4E)))),contentAlignment=Alignment.Center){
   if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
   else Text("♪",color=Gold,fontSize=22.sp,fontWeight=FontWeight.Bold)}}
@@ -1324,7 +1336,7 @@ object SearchState{
       modifier=Modifier.offset(x=(62*u).dp,y=(420*u).dp))
      if(isDownload)Box(Modifier.align(Alignment.TopEnd)
       .offset(x=(-6*u).dp,y=(34*u).dp).size((120*u).dp).clickable{batch=!batch})}}}
-  Spacer(Modifier.height(8.dp));SearchField();Spacer(Modifier.height(8.dp))
+  if(!searching)Spacer(Modifier.height(8.dp));SearchField();Spacer(Modifier.height(8.dp)) // 搜索态搜索框贴状态栏下零间隙,两页同距;默认大卡贴顶后8dp同距
   if(batch&&isDownload)Row(Modifier.padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
    Button(onClick={confirmBatch=true}){Text("批量删除全部")}
    OutlinedButton(onClick={batch=false}){Text("取消")}}
@@ -1448,16 +1460,19 @@ object SearchState{
    placeholder={Text("在线导入：粘贴音源脚本链接",color=Color.Gray)},singleLine=true,
    shape=RoundedCornerShape(12.dp),colors=TextFieldDefaults.colors(focusedContainerColor=Color(0xFF1B123D),unfocusedContainerColor=Color(0xFF1B123D),focusedTextColor=Color.White,unfocusedTextColor=Color.White,
     focusedIndicatorColor=Pink,unfocusedIndicatorColor=Color.Transparent))
+  // 三按钮按屏宽等分:默认Button左右内边距24dp*2吃掉窄屏文字区(真机漏字:
+  // 本地导/全面测),改小内边距+15sp不换行,320dp宽每钮89dp也完整显示四字
   Row(Modifier.padding(16.dp).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
-   Button(modifier=Modifier.weight(1f),enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
+   val btnPad=PaddingValues(horizontal=2.dp,vertical=10.dp)
+   Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
     val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
-    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入",maxLines=1)}
-   Button(modifier=Modifier.weight(1f),enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入",maxLines=1)}
-   Button(modifier=Modifier.weight(1f),enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
+    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入",maxLines=1,softWrap=false,fontSize=15.sp)}
+   Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入",maxLines=1,softWrap=false,fontSize=15.sp)}
+   Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
     for(src in sources){testing=testing+src.file
      val r=withContext(Dispatchers.IO){LxEngine.testSource(ctx,src)}
      testResults=testResults+(src.file to r);testing=testing-src.file}
-    showToast("全面测速完成") }}){Text("全面测速",maxLines=1)}}
+    showToast("全面测速完成") }}){Text("全面测速",maxLines=1,softWrap=false,fontSize=15.sp)}}
   if(busy)Text("处理中…",color=Cyan,modifier=Modifier.padding(horizontal=20.dp))
   if(sources.isEmpty()&&!busy)Text("暂无音源，点右上更新图标手动更新，或在线/本地导入",
    color=Color.Gray,fontSize=15.sp,modifier=Modifier.padding(20.dp))
@@ -1526,95 +1541,182 @@ object SearchState{
  fun writeBackup(uri:Uri,text:String){
   val out=ctx.contentResolver.openOutputStream(uri)?:error("无法写入备份文件")
   out.use{it.write(text.toByteArray(Charsets.UTF_8))}}
- val brainExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri:Uri?->
+ var restoreText by remember{mutableStateOf("")}
+ var restoreName by remember{mutableStateOf("")}
+ var restoreAt by remember{mutableLongStateOf(0L)}
+ var restoreCounts by remember{mutableStateOf<Map<String,Int>>(emptyMap())}
+ var restoreConfirm by remember{mutableStateOf(false)}
+ val brainExporter=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri:Uri?->
   if(uri!=null){brainBusy=true;scope.launch{
    val r=withContext(Dispatchers.IO){runCatching{writeBackup(uri,Brain.export(ctx))}}
    brainBusy=false;showToast(r.fold({"AI大脑备份完成（收藏+记忆+分类习惯+歌单）"},{"备份失败：${it.message}"}))}}}
  val brainImporter=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
   if(uri!=null){brainBusy=true;scope.launch{
-   val r=withContext(Dispatchers.IO){runCatching{Brain.import(ctx,readBackup(uri))}}
-   brainBusy=false;showToast(r.fold({it},{"还原失败：${it.message}"}))}}}
- @Composable fun BrainDialog(title:String,body:String,confirm:String,onConfirm:()->Unit){
-  androidx.compose.ui.window.Dialog(onDismissRequest={brainDialog=""}){
-   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-    .background(Brush.verticalGradient(listOf(Color(0xFF2A1160),Color(0xFF12082B))))
-    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(24.dp)).padding(22.dp)){
-    Text(title,color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
-    Spacer(Modifier.height(12.dp))
-    Text(body,color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
-    Spacer(Modifier.height(18.dp))
-    Row(Modifier.align(Alignment.End)){
-     Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
-      .clickable{brainDialog=""}.padding(horizontal=20.dp,vertical=8.dp)){
-      Text("取消",color=Color.LightGray,fontSize=15.sp)}
-     Spacer(Modifier.width(10.dp))
-     Box(Modifier.clip(RoundedCornerShape(50))
-      .background(Brush.linearGradient(listOf(Pink,Cyan)))
-      .clickable{brainDialog="";onConfirm()}.padding(horizontal=22.dp,vertical=8.dp)){
-      Text(confirm,color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}
- if(brainDialog=="backup")BrainDialog("备份AI大脑",
-  "收藏、记忆、分类习惯、歌单一起备份成文件，换机可还原。","去备份"){
-  brainExporter.launch("wmusic-ai-brain-backup.json")}
- if(brainDialog=="restore")BrainDialog("还原AI大脑",
-  "从备份文件恢复全部数据，将覆盖当前收藏、记忆与歌单。建议先备份当前数据。","去还原"){
-  brainImporter.launch(arrayOf("application/json","*/*"))}
+   // 定稿还原流程:先选文件预览计数,不直接导入;确认+再次确认后才覆盖
+   val r=withContext(Dispatchers.IO){runCatching{
+    val text=readBackup(uri);val (at,counts)=Brain.preview(text);Triple(text,at,counts)}}
+   brainBusy=false
+   r.onSuccess{(text,at,counts)->restoreText=text;restoreAt=at;restoreCounts=counts
+    restoreName=uri.lastPathSegment?.substringAfterLast('/')?:"备份文件"}
+    .onFailure{showToast("无法读取备份：${it.message}")}}}}
+ // ---- AI大脑三弹窗(0.3.313按定稿图:三窗同深紫背景同高亮,真实大脑小图+真实计数)----
+ var brainCounts by remember{mutableStateOf<Map<String,Int>>(emptyMap())}
+ LaunchedEffect(brainDialog){if(brainDialog.isNotEmpty())
+  brainCounts=withContext(Dispatchers.IO){Brain.brainCounts(ctx)}}
+ fun fmtCount(n:Int)="%,d".format(n)
+ @Composable fun BrainShell(title:String,sub:String,content:@Composable ()->Unit){
+  androidx.compose.ui.window.Dialog(onDismissRequest={brainDialog="";restoreConfirm=false},
+   properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+   Column(Modifier.fillMaxWidth(0.92f).verticalScroll(rememberScrollState())
+    .clip(RoundedCornerShape(28.dp))
+    .background(Brush.verticalGradient(listOf(Color(0xFF1D1145),Color(0xFF140A33))))
+    .border(1.dp,Color(0xFF8A6DFF).copy(.55f),RoundedCornerShape(28.dp))
+    .padding(horizontal=22.dp,vertical=26.dp)){
+    Row(Modifier.align(Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
+     Image(painterResource(R.drawable.brain_real),null,
+      Modifier.size(width=40.dp,height=31.dp),contentScale=ContentScale.Fit)
+     Spacer(Modifier.width(12.dp))
+     Text(title,color=Color.White,fontSize=25.sp,fontWeight=FontWeight.Bold)}
+    Spacer(Modifier.height(8.dp))
+    Text(sub,color=Color(0xFFB9A8FF),fontSize=15.sp,
+     modifier=Modifier.align(Alignment.CenterHorizontally))
+    Spacer(Modifier.height(20.dp));content()}}}
+ @Composable fun BrainRow(label:String,value:String,highlight:Boolean){
+  Row(Modifier.fillMaxWidth()
+   .then(if(highlight)Modifier.background(Color(0xFF35206E),RoundedCornerShape(16.dp)) else Modifier)
+   .padding(horizontal=18.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically){
+   Text(label,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,
+    modifier=Modifier.weight(1f))
+   Text(value,color=Color(0xFFFFB3E2),fontSize=17.sp)}}
+ @Composable fun BrainButtons(left:String,right:String,onLeft:()->Unit,onRight:()->Unit){
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(14.dp)){
+   Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+    .background(Color(0xFF2A1B52))
+    .border(1.dp,Color(0xFF8A6DFF).copy(.6f),RoundedCornerShape(18.dp))
+    .clickable{onLeft()}.padding(vertical=17.dp),contentAlignment=Alignment.Center){
+    Text(left,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)}
+   Box(Modifier.weight(1.25f).clip(RoundedCornerShape(18.dp))
+    .background(Brush.linearGradient(listOf(Color(0xFFFF5FC8),Color(0xFF35C4FF))))
+    .clickable{onRight()}.padding(vertical=17.dp),contentAlignment=Alignment.Center){
+    Text(right,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,maxLines=1)}}}
+ @Composable fun BrainFooter(text:String){
+  Spacer(Modifier.height(16.dp))
+  Text(text,color=Color(0xFF9A8ACD),fontSize=13.5.sp,textAlign=TextAlign.Center,
+   modifier=Modifier.fillMaxWidth())}
+ fun brainRows(c:Map<String,Int>)=listOf(
+  "收藏夹" to "${fmtCount(c["fav"]?:0)} 首",
+  "听歌记忆" to "${fmtCount(c["memory"]?:0)} 条",
+  "歌单" to "${fmtCount(c["playlists"]?:0)} 个 · ${fmtCount(c["playlistSongs"]?:0)} 首",
+  "分类习惯" to "${fmtCount(c["habit"]?:0)} 类",
+  "听过历史" to "${fmtCount(c["history"]?:0)} 首",
+  "反馈记录" to "不喜欢 / 减少 · ${fmtCount(c["feedback"]?:0)} 条")
+ if(brainDialog=="backup")BrainShell("音乐AI大脑 · 备份","将以下数据一起备份为一个文件"){
+  brainRows(brainCounts).forEachIndexed{i,(label,value)->BrainRow(label,value,i%2==0)}
+  Spacer(Modifier.height(18.dp))
+  Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+   .border(1.dp,Color(0xFF8A6DFF).copy(.65f),RoundedCornerShape(18.dp))
+   .clickable{brainExporter.launch("AI大脑备份_"+
+    java.text.SimpleDateFormat("yyyyMMdd").format(java.util.Date())+".wmusic")}
+   .padding(horizontal=18.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Text("保存到文件夹",color=Color(0xFFB9A8FF),fontSize=14.sp)
+    Text("Wmusic / AI大脑备份",color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}
+   Text("选择 ›",color=Color(0xFFFF8AD4),fontSize=17.sp,fontWeight=FontWeight.Bold)}
+  Spacer(Modifier.height(20.dp))
+  BrainButtons("取消","开始备份",{brainDialog=""}){
+   brainExporter.launch("AI大脑备份_"+
+    java.text.SimpleDateFormat("yyyyMMdd").format(java.util.Date())+".wmusic")}
+  BrainFooter("备份文件只保存在你选择的位置")}
+ if(brainDialog=="restore")BrainShell("音乐AI大脑 · 还原","从备份文件恢复全部数据"){
+  Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+   .border(1.dp,Color(0xFF8A6DFF).copy(.65f),RoundedCornerShape(18.dp))
+   .clickable{brainImporter.launch(arrayOf("*/*"))}
+   .padding(horizontal=18.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){
+    Text("备份文件",color=Color(0xFFB9A8FF),fontSize=14.sp)
+    Text(restoreName.ifEmpty{"尚未选择备份文件"},color=Color.White,
+     fontSize=17.sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)}
+   Text("选择 ›",color=Color(0xFFFF8AD4),fontSize=17.sp,fontWeight=FontWeight.Bold)}
+  Spacer(Modifier.height(18.dp))
+  Column(Modifier.fillMaxWidth().background(Color(0xFF35206E),RoundedCornerShape(18.dp))
+   .padding(horizontal=6.dp,vertical=8.dp)){
+   val atText=if(restoreAt>0)java.text.SimpleDateFormat("yyyy-MM-dd HH:mm")
+    .format(java.util.Date(restoreAt)) else "—"
+   listOf("备份时间" to atText,
+    "收藏夹" to "${fmtCount(restoreCounts["fav"]?:0)} 首",
+    "听歌记忆" to "${fmtCount(restoreCounts["memory"]?:0)} 条",
+    "歌单 / 历史" to "${fmtCount(restoreCounts["playlists"]?:0)} 个 · ${fmtCount(restoreCounts["history"]?:0)} 首"
+   ).forEach{(label,value)->
+    Row(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=13.dp),
+     verticalAlignment=Alignment.CenterVertically){
+     Text(label,color=Color(0xFFB9A8FF),fontSize=17.sp,modifier=Modifier.weight(1f))
+     Text(value,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold)}}}
+  Spacer(Modifier.height(18.dp))
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+   .background(Color(0xFF3D1030))
+   .border(1.dp,Color(0xFFFF5FC8).copy(.7f),RoundedCornerShape(18.dp))
+   .padding(horizontal=18.dp,vertical=16.dp)){
+   Text("！还原将覆盖当前数据",color=Color(0xFFFFB3E2),fontSize=19.sp,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.height(6.dp))
+   Text("现有收藏、记忆与反馈会被备份内容替换，此操作不可撤销。",
+    color=Color(0xFFF2D7EA),fontSize=15.sp,lineHeight=22.sp)}
+  Spacer(Modifier.height(20.dp))
+  if(!restoreConfirm)BrainButtons("取消","确认还原",{brainDialog=""}){
+   if(restoreText.isEmpty())showToast("请先选择备份文件") else restoreConfirm=true}
+  else BrainButtons("返回","再次确认还原",{restoreConfirm=false}){
+   val text=restoreText;brainDialog="";restoreConfirm=false;brainBusy=true
+   scope.launch{val r=withContext(Dispatchers.IO){runCatching{Brain.import(ctx,text)}}
+    brainBusy=false;restoreText="";restoreName="";restoreCounts=emptyMap();restoreAt=0L
+    brainInfo=withContext(Dispatchers.IO){
+     "收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}
+    showToast(r.fold({it},{"还原失败：${it.message}"}))}}
+  BrainFooter("点击「确认还原」后将再次确认")}
  if(brainDialog=="clean"){
-  var counts by remember{mutableStateOf<Map<String,Int>>(emptyMap())}
-  var checked by remember{mutableStateOf(setOf("memory","events","habit","feedback"))}
-  var confirm by remember{mutableStateOf(false)}
-  LaunchedEffect(Unit){counts=withContext(Dispatchers.IO){Brain.cleanCounts(ctx)}}
-  val cats=listOf("memory" to "听歌记忆","events" to "播放记录",
-   "habit" to "分类与歌手习惯","feedback" to "不喜欢/减少反馈")
-  androidx.compose.ui.window.Dialog(onDismissRequest={brainDialog=""}){
-   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
-    .background(Brush.verticalGradient(listOf(Color(0xFF2A1160),Color(0xFF12082B))))
-    .border(1.dp,Pink.copy(.55f),RoundedCornerShape(24.dp)).padding(22.dp)){
-    Text("清理AI大脑",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
-    Text("逐项勾选清理；收藏、歌单、下载歌曲不在清理列表。清理前建议先备份。",
-     color=Color(0xFFB9A8FF),fontSize=13.sp,lineHeight=19.sp)
-    Spacer(Modifier.height(10.dp))
-    cats.forEach{(key,label)->
-     Row(Modifier.fillMaxWidth().clickable{
-      checked=if(key in checked)checked-key else checked+key}.padding(vertical=7.dp),
-      verticalAlignment=Alignment.CenterVertically){
-      Checkbox(checked=key in checked,onCheckedChange={v->
-       checked=if(v)checked+key else checked-key},
-       colors=CheckboxDefaults.colors(checkedColor=Pink,uncheckedColor=Color.Gray))
-      Text(label,color=Color.White,fontSize=15.sp,modifier=Modifier.weight(1f))
-      Text("${counts[key]?:0} 条",color=Cyan,fontSize=14.sp)}}
-    Spacer(Modifier.height(12.dp))
-    if(!confirm)Row(verticalAlignment=Alignment.CenterVertically){
-     Text("全选",color=Cyan,fontSize=15.sp,modifier=Modifier.clickable{
-      checked=cats.map{it.first}.toSet()}.padding(6.dp))
-     Spacer(Modifier.weight(1f))
-     Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
-      .clickable{brainDialog=""}.padding(horizontal=18.dp,vertical=8.dp)){
-      Text("取消",color=Color.LightGray,fontSize=15.sp)}
-     Spacer(Modifier.width(10.dp))
-     Box(Modifier.clip(RoundedCornerShape(50))
-      .background(Brush.linearGradient(listOf(Pink,Cyan)))
-      .clickable{if(checked.isNotEmpty())confirm=true}
-      .padding(horizontal=20.dp,vertical=8.dp)){
-      Text(if(checked.size==cats.size)"总清" else "清理所选",
-       color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}
-    else Column{
-     Text("确认清理所选 ${checked.size} 类？清理后推荐记忆将重新学习。建议先点备份保存当前AI大脑。",
-      color=Color(0xFFD8E6F2),fontSize=15.sp,lineHeight=22.sp)
-     Spacer(Modifier.height(14.dp))
-     Row(Modifier.align(Alignment.End)){
-      Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
-       .clickable{confirm=false}.padding(horizontal=18.dp,vertical=8.dp)){
-       Text("返回",color=Color.LightGray,fontSize=15.sp)}
-      Spacer(Modifier.width(10.dp))
-      Box(Modifier.clip(RoundedCornerShape(50))
-       .background(Brush.linearGradient(listOf(Pink,Cyan)))
-       .clickable{val sel=checked;brainDialog="";scope.launch{
-        val n=withContext(Dispatchers.IO){Brain.clean(ctx,sel)}
-        brainInfo=withContext(Dispatchers.IO){
-         "收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}
-        showToast("已清理 $n 条")}}
-       .padding(horizontal=20.dp,vertical=8.dp)){
-       Text("确认清理",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}}}
+  var checked by remember{mutableStateOf(setOf("memory","history","feedback"))}
+  var confirmAll by remember{mutableStateOf<Boolean?>(null)} // null未确认 false清勾选 true总清
+  val keys=listOf("fav","memory","playlists","habit","history","feedback")
+  BrainShell("音乐AI大脑 · 清理","勾选要清理的数据"){
+   brainRows(brainCounts).forEachIndexed{i,(label,value)->val key=keys[i];val sel=key in checked
+    Row(Modifier.fillMaxWidth()
+     .then(if(sel)Modifier.background(Color(0xFF35206E),RoundedCornerShape(16.dp)) else Modifier)
+     .clickable{checked=if(sel)checked-key else checked+key}
+     .padding(horizontal=18.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+     Box(Modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
+      .background(if(sel)Color(0xFFFF5FC8) else Color.Transparent)
+      .border(1.5.dp,if(sel)Color(0xFFFF5FC8) else Color(0xFFB9A8FF),RoundedCornerShape(7.dp)),
+      contentAlignment=Alignment.Center){
+      if(sel)Text("✓",color=Color.White,fontSize=17.sp,fontWeight=FontWeight.Bold)}
+     Spacer(Modifier.width(16.dp))
+     Text(label,color=Color.White,fontSize=18.sp,fontWeight=FontWeight.Bold,
+      modifier=Modifier.weight(1f))
+     Text(value,color=Color(0xFFFFB3E2),fontSize=16.sp)}}
+   Spacer(Modifier.height(18.dp))
+   Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+    .background(Color(0xFF3D1030))
+    .border(1.dp,Color(0xFFFF5FC8).copy(.7f),RoundedCornerShape(18.dp))
+    .padding(horizontal=18.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.weight(1f)){
+     Text("！清理后不可撤销",color=Color(0xFFFFB3E2),fontSize=19.sp,fontWeight=FontWeight.Bold)
+     Spacer(Modifier.height(6.dp))
+     Text("点击清理后将再次确认。建议先备份，再回来清理，以免误删收藏与记忆。",
+      color=Color(0xFFF2D7EA),fontSize=14.5.sp,lineHeight=21.sp)}
+    Spacer(Modifier.width(10.dp))
+    Box(Modifier.clip(RoundedCornerShape(50))
+     .border(1.dp,Color(0xFFFFB3E2),RoundedCornerShape(50))
+     .clickable{brainDialog="backup"}.padding(horizontal=14.dp,vertical=8.dp)){
+     Text("先去备份 ›",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Bold,maxLines=1)}}
+   Spacer(Modifier.height(20.dp))
+   if(confirmAll==null)BrainButtons("清理已勾选（${checked.size}项）","一键总清",
+    {if(checked.isNotEmpty())confirmAll=false}){confirmAll=true}
+   else BrainButtons("返回",if(confirmAll==true)"确认总清全部6项" else "确认清理${checked.size}项",
+    {confirmAll=null}){
+    val sel=if(confirmAll==true)keys.toSet() else checked
+    brainDialog="";confirmAll=null;scope.launch{
+     val n=withContext(Dispatchers.IO){Brain.clean(ctx,sel)}
+     brainInfo=withContext(Dispatchers.IO){
+      "收藏 ${Brain.fav(ctx).size} 首 · 听过 ${Brain.stats(ctx).size} 首 · 分类习惯已记录"}
+     showToast("已清理 $n 条")}}
+   BrainFooter("一键总清将清理以上全部 6 项，同样需二次确认")}}
  if(showGuide)androidx.compose.ui.window.Dialog(onDismissRequest={showGuide=false}){
   Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
    .background(Brush.verticalGradient(listOf(Color(0xFF2A1160),Color(0xFF12082B))))
@@ -1699,7 +1801,7 @@ object SearchState{
   item{
    Column(Modifier.padding(start=px(14),end=px(14),top=px(14))){
     Row(verticalAlignment=Alignment.CenterVertically){
-     Image(painterResource(R.drawable.brain_backup),null,Modifier.size(px(34)).clip(CircleShape),contentScale=ContentScale.Crop)
+     Image(painterResource(R.drawable.brain_real),null,Modifier.size(width=px(36),height=px(28)),contentScale=ContentScale.Fit) // 定稿真实大脑小图,不用云朵图冒充
      Spacer(Modifier.width(px(8)))
      Text("音乐AI大脑",color=Color.White,fontSize=fs(21f),fontWeight=FontWeight.Bold,
       modifier=Modifier.weight(1f))
@@ -1719,9 +1821,9 @@ object SearchState{
    LaunchedEffect(Unit){val r=withContext(Dispatchers.IO){(runCatching{java.io.File(ctx.filesDir,"crash.log").inputStream().use{ins->
      val b=ByteArray(4000);var n=0;while(n<4000){val rr=ins.read(b,n,4000-n);if(rr<0)break;n+=rr}
      String(b,0,n,Charsets.UTF_8)}}.getOrDefault("")) to Stage.tail(ctx,1)};crash=r.first;stage=r.second}
-   MineRow("关于","万律归宗 0.3.312"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else "",
+   MineRow("关于","万律归宗 0.3.313"+if(crash.isNotEmpty())" · 有崩溃日志" else if(stage.isNotEmpty())" · $stage" else "",
     R.drawable.mine_icon_about,u){
-    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.312\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
+    showToast(if(crash.isNotEmpty())crash.take(300) else "万律归宗 0.3.313\n歌词字体：OPPO Sans Fonts\n标题字体：思源宋体 Heavy（OFL）\n"+Stage.tail(ctx,6))}}
  }
 }
 @Composable fun MineRow(t:String,s:String,icon:Int,u:Float=1f,grouped:Boolean=false,onClick:()->Unit){
@@ -1761,8 +1863,11 @@ fun parseLyric(raw:String):List<LyricLine>{
 
 @Composable fun CoverImage(url:String,alpha:Float=1f){
  var bmp by remember(url){mutableStateOf(coverCache[url])}
- LaunchedEffect(url){if(bmp==null&&url.isNotEmpty())bmp=withContext(Dispatchers.IO){runCatching{
-  decodeCover(loadCoverBytes(url,true),512)?.also{coverCache[url]=it}}.getOrNull()}}
+ LaunchedEffect(url){if(bmp==null&&url.isNotEmpty())repeat(2){attempt->
+  bmp=withContext(Dispatchers.IO){runCatching{
+   decodeCover(loadCoverBytes(url,true),512)?.also{coverCache[url]=it}}.getOrNull()}
+  if(bmp!=null)return@LaunchedEffect
+  if(attempt==0)delay(1200)}}
  if(bmp!=null)Image(bmp!!,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
  else Image(painterResource(R.drawable.cover_placeholder),null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,alpha=alpha)
 }
@@ -1963,9 +2068,14 @@ fun parseLyric(raw:String):List<LyricLine>{
  val lines=remember(Player.lyricText){parseLyric(Player.lyricText)}
  val curLine=lines.indexOfLast{it.timeMs<=Player.position}
  // 封面补图：酷狗搜索/酷我榜单无封面字段，进播放页异步补（专辑接口/跨源匹配），补到自动换上
- var coverUrl by remember(song?.key){mutableStateOf(if(song!=null&&MusicApi.validCover(song.cover))song.cover else "")}
+ var coverUrl by remember(song?.key){mutableStateOf(
+  if(song!=null&&MusicApi.validCover(song.cover))song.cover
+  else song?.let{synchronized(coverUrlCache){coverUrlCache[it.key]}}?:"")}
  LaunchedEffect(song?.key){val s=song
-  if(s!=null&&coverUrl.isEmpty())coverUrl=withContext(Dispatchers.IO){runCatching{MusicApi.cover(s)}.getOrDefault("")}}
+  if(s!=null&&coverUrl.isEmpty()){
+   val u=withContext(Dispatchers.IO){cachedCoverUrl(s.key)
+    .ifEmpty{runCatching{MusicApi.cover(s)}.getOrDefault("")}}
+   if(u.isNotEmpty()){rememberCoverUrl(s.key,u);coverUrl=u}}}
  // 播放器不用手绘:定稿图1000502662_39_cehq.jpg(928x2048)原切素材+清版底图play_panel2,
  // 保留返回/⋮/封面框/波浪线,动态区清版;坐标按定稿图实测比例
  // +透明点击区转链接,动态歌名/歌手/封面/歌词/进度叠加在素材对应位置
