@@ -453,7 +453,7 @@ object Brain{
    "playlists" to pls.size,"playlistSongs" to pls.sumOf{it.songs.size},
    "habit" to n("cat_stat"),"history" to n("play_event"),
    "feedback" to (n("user_block")+n("reco_delete_mark")))}
- @Synchronized fun cleanCounts(c:Context):Map<String,Int>=brainCounts(c)
+ @Synchronized fun cleanCounts(c:Context):Map<String,Int>{return brainCounts(c)}
  /** 备份文件预览(还原定稿弹窗):不导入只读计数与备份时间,格式不对抛错。 */
  fun preview(text:String):Pair<Long,Map<String,Int>>{
   val root=JSONObject(text)
