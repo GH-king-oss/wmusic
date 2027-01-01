@@ -344,7 +344,7 @@ object RadioEngine{
   rest.forEach{cat->finished[finishedKey(cat,"默认")]?.songs?.take(3)?.let{out+=it}}
   rest.forEach{cat->listOf("熟悉","新鲜").forEach{m->
    finished[finishedKey(cat,m)]?.songs?.firstOrNull()?.let{out+=it}}}
-  out+=VariantStore.heads() // V3.0变体队首一并预解析pin,选中即headReady
+  out+=VariantStore.headsOrdered(ctx) // V3.0变体队首162键轮转全覆盖预解析pin
   return out.distinctBy{it.key}}
  /** 点击取成品队列:O(1)定位,零搜索零IO。队首优先在前6首里轮换已预解析
   * 就绪者(地址缓存命中);无就绪者用锁定的成品队首(预解析目标同一首),
@@ -1518,6 +1518,19 @@ object SearchState{
  var url by remember{mutableStateOf("")}
  var busy by remember{mutableStateOf(false)}
  var testResults by remember{mutableStateOf<Map<String,String>>(emptyMap())}
+ // 同名导入弹窗(覆盖/共存/取消):pending=脚本+来源+地址+同名已有数
+ var pendingImport by remember{mutableStateOf<List<String>?>(null)}
+ fun doImport(script:String,origin:String,srcUrl:String,overwrite:Boolean){
+  busy=true;scope.launch{
+   val r=withContext(Dispatchers.IO){runCatching{
+    LxEngine.importScript(ctx,script,origin,url=srcUrl,overwrite=overwrite)}}
+   sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
+   showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}
+ fun offerImport(script:String,origin:String,srcUrl:String){
+  scope.launch{val (name,existing)=withContext(Dispatchers.IO){
+   runCatching{LxEngine.peekImport(ctx,script)}.getOrDefault("" to emptyList())}
+   if(existing.isEmpty())doImport(script,origin,srcUrl,false)
+   else pendingImport=listOf(script,origin,srcUrl,name,existing.size.toString())}}
  var testing by remember{mutableStateOf<Set<String>>(emptySet())}
  val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri:Uri?->
   if(uri!=null){busy=true;scope.launch{
@@ -1527,9 +1540,9 @@ object SearchState{
      val out=java.io.ByteArrayOutputStream();val buf=ByteArray(65536)
      while(true){val n=ins.read(buf);if(n<0)break;out.write(buf,0,n)
       require(out.size()<=2_000_000){"音源脚本过大（超过2MB）"}};out.toByteArray()}?:ByteArray(0)
-    LxEngine.importScript(ctx,String(bytes,Charsets.UTF_8),"本地")}}
-   sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false
-   showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}}
+    String(bytes,Charsets.UTF_8)}}
+   busy=false
+   r.fold({offerImport(it,"本地","")},{showToast("导入失败：${it.message}")})}}}
  Column{
   Row(Modifier.padding(start=20.dp,end=16.dp,top=14.dp),verticalAlignment=Alignment.CenterVertically){
    Column(Modifier.weight(1f)){
@@ -1553,8 +1566,10 @@ object SearchState{
   Row(Modifier.padding(16.dp).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
    val btnPad=PaddingValues(horizontal=2.dp,vertical=10.dp)
    Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy&&url.isNotBlank(),onClick={busy=true;scope.launch{
-    val r=withContext(Dispatchers.IO){runCatching{LxEngine.importOnline(ctx,url)}}
-    sources=withContext(Dispatchers.IO){LxEngine.sources(ctx)};busy=false;showToast(r.fold({"已导入 ${it.name}"},{"导入失败：${it.message}"}))}}){Text("在线导入",maxLines=1,softWrap=false,fontSize=15.sp)}
+    val u=url.trim()
+    val r=withContext(Dispatchers.IO){runCatching{LxEngine.fetchScript(u)}}
+    busy=false
+    r.fold({offerImport(it,"在线",u)},{showToast("导入失败：${it.message}")})}}){Text("在线导入",maxLines=1,softWrap=false,fontSize=15.sp)}
    Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy,onClick={picker.launch(arrayOf("*/*"))}){Text("本地导入",maxLines=1,softWrap=false,fontSize=15.sp)}
    Button(modifier=Modifier.weight(1f),contentPadding=btnPad,enabled=!busy&&testing.isEmpty()&&sources.isNotEmpty(),onClick={scope.launch{
     for(src in sources){testing=testing+src.file
@@ -1582,6 +1597,29 @@ object SearchState{
      scope.launch{sources=withContext(Dispatchers.IO){LxEngine.delete(ctx,s);LxEngine.sources(ctx)}
       showToast("音源已删除")}}.padding(start=8.dp))}}}
  }
+ val pending=pendingImport
+ if(pending!=null)androidx.compose.ui.window.Dialog(
+  onDismissRequest={pendingImport=null}){
+  Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+   .background(Color(0xFF160B38)).border(1.dp,Pink.copy(.45f),RoundedCornerShape(24.dp))
+   .padding(20.dp)){
+   Text("同名音源已存在",color=Color.White,fontSize=19.sp,fontWeight=FontWeight.Bold)
+   Spacer(Modifier.height(10.dp))
+   Text("「${pending[3]}」已有 ${pending[4]} 条。覆盖将删除同名旧源只留新导入；共存将两条都保留，手动导入排前优先。",
+    color=Color.LightGray,fontSize=15.sp)
+   Spacer(Modifier.height(18.dp))
+   Row(Modifier.align(Alignment.End),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Color.Gray,RoundedCornerShape(50))
+     .clickable{pendingImport=null}.padding(horizontal=18.dp,vertical=8.dp)){
+     Text("取消",color=Color.LightGray,fontSize=15.sp)}
+    Box(Modifier.clip(RoundedCornerShape(50)).border(1.dp,Cyan,RoundedCornerShape(50))
+     .clickable{pendingImport=null;doImport(pending[0],pending[1],pending[2],false)}
+     .padding(horizontal=18.dp,vertical=8.dp)){
+     Text("共存",color=Cyan,fontSize=15.sp,fontWeight=FontWeight.Bold)}
+    Box(Modifier.clip(RoundedCornerShape(50)).background(Pink.copy(.85f))
+     .clickable{pendingImport=null;doImport(pending[0],pending[1],pending[2],true)}
+     .padding(horizontal=18.dp,vertical=8.dp)){
+     Text("覆盖",color=Color.White,fontSize=15.sp,fontWeight=FontWeight.Bold)}}}}
 }
 
 @Composable fun MinePage(openPlaylists:()->Unit,openSources:()->Unit,openFav:()->Unit,openDownload:()->Unit,showToast:(String)->Unit){

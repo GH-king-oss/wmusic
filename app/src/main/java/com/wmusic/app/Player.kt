@@ -204,7 +204,7 @@ object Player{
     var done=0
     // 0.3.313:双路并行预解析(旧串行106首,每首1-3秒要3-5分钟才覆盖完,
     // 用户开App一分钟内点歌大多没命中缓存)。前台点播pri0插队+loading让路不变。
-    for(chunk in targets.chunked(2)){
+    for(chunk in targets.chunked(4)){ // 162键队首全覆盖:4路并行,尾部类不排队饿死
      var waited=0L
      while(loading&&waited<20000){delay(300);waited+=300} // 前台起播优先
      val jobs=chunk.filter{UrlCache.ageMs(it,quality())>10*60*1000L}.map{song->
@@ -280,12 +280,28 @@ object Player{
   persistQueue()}
  /** 换一批(第2次):预备批已备好就整批秒换(首歌已预解析);没备好只拉先出20/30首
   * 立即换,后台补满100+再预备下一批。旧版等满100首才换=真机13秒。失败保留旧队列。 */
+ /** 下一批本地常驻预备(换一批毫秒切换):内存变体/成品队列同步组批,
+  * 不等网络provider;后台ensureRefill再补满/刷新。主线程可调(纯内存)。 */
+ private fun prepareLocalNextBatch(){
+  if(nextBatch.isNotEmpty())return
+  val c=appCtx?:return
+  val local=(VariantStore.select(c,radioCategory,radioModeName)?.songs
+   ?:RadioEngine.fetchFinished(c,radioCategory,radioModeName)?.songs).orEmpty()
+  val add=local.filter{it.key !in radioHistoryKeys&&
+   Reco.workKey(it) !in radioHistoryNames&&!QueueGate.tooShort(it,radioCategory)}
+   .distinctBy{Reco.workKey(it)}.take(preparedBatchSize)
+  if(add.size>=5){nextBatch=add;radioRemember(add)
+   Stage.log(c,"next batch local prepared n=${add.size}")}}
  fun changeBatch(onDone:(Boolean)->Unit){
-  val provider=refillProvider;if(provider==null||changingBatch){onDone(false);return}
+  val t0=System.currentTimeMillis()
+  if(nextBatch.isEmpty())prepareLocalNextBatch() // 本地毫秒出单,不等网络
+  val provider=refillProvider?:genericProvider().also{refillProvider=it;radio=true;radioMode=true}
+  if(changingBatch){onDone(false);return}
   if(nextBatch.isNotEmpty()){
    val acc=nextBatch;nextBatch=emptyList();radioGen++;radioRemember(acc)
    queue=acc;index=0;playedIdx.clear();playedOrder.clear();shuffleHistory.clear()
    predeterminedShuffle=-1;error="";persistQueue();playCurrent();ensureRefill()
+   Stage.log(ctx(),"changeBatch local switch ms=${System.currentTimeMillis()-t0} n=${acc.size}")
    onDone(true);return}
   changingBatch=true;val oldQueue=queue;val oldIndex=index
   scope.launch{try{
@@ -378,6 +394,7 @@ object Player{
  /** 当前批不足100先补满;满100后只在剩<=10首时隐藏预拉下一批,队列始终只显示当前100首 */
  private var refillDeferJob:Job?=null
  private fun ensureRefill(){
+  if(nextBatch.isEmpty()&&radio)prepareLocalNextBatch() // 下一批提前本地常驻
   val provider=refillProvider?:return
   if(refilling||System.currentTimeMillis()-refillFailAt<5000)return
   val needFill=queue.size<radioBatchSize

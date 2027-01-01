@@ -346,11 +346,31 @@ object PlatformRegistry{
 object RadioStations{
  @Volatile private var cache:List<Triple<String,String,String>>?=null // category,name,url
  @Volatile private var linesCache:Map<String,List<String>>?=null // 台名->全部线路(首选在前)
+ fun invalidate(){cache=null;linesCache=null}
+ /** 用户导入的电台JS(启用源里含STATIONS台单的脚本,手动导入排前优先);
+  * 与包内assets内容相同视为内置,不算用户导入。 */
+ private fun importedScript(ctx:Context):String?{
+  val dir=java.io.File(ctx.filesDir,"lx");if(!dir.isDirectory)return null
+  val assetsText=runCatching{ctx.assets.open("lx-radio.js").bufferedReader().use{it.readText()}}
+   .getOrDefault("")
+  // 启用源顺序即优先级(手动导入在前);无清单时扫目录按修改时间
+  val files=runCatching{LxEngine.sources(ctx).filter{it.enabled}
+   .map{java.io.File(dir,it.file)}}.getOrDefault(emptyList())
+   .ifEmpty{dir.listFiles{f->f.extension=="js"}?.sortedByDescending{it.lastModified()}
+    ?.toList().orEmpty()}
+  for(f in files){if(!f.exists())continue
+   val t=runCatching{f.readText()}.getOrDefault("")
+   if(t.contains("STATIONS")&&t!=assetsText)return t}
+  return null}
+ fun hasImported(c:Context):Boolean=importedScript(c)!=null
  fun stations(c:Context?=null):List<Triple<String,String,String>>{
   cache?.let{return it}
   val ctx=c?:appCtxRef?:return emptyList()
   val list=runCatching{
-   val text=ctx.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
+   // 电台排序/台单读用户导入JS优先,没导入才读包内assets(旧版只读assets,
+   // 用户导入的电台排序永远不生效)
+   val text=importedScript(ctx)
+    ?:ctx.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
    val start=text.indexOf("var STATIONS")
    val arrStart=text.indexOf('[',start);val arrEnd=text.indexOf("];",arrStart)
    val a=JSONArray(text.substring(arrStart,arrEnd+1))

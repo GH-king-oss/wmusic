@@ -214,7 +214,9 @@ object LxEngine{
   // 手动更新(标题右图标触发,不自动):电台按包内台单更新,JS按各自地址更新;
   // 同名手动源不同地址不覆盖(手动优先,见importScript身份规则)
   var ok=0;val fails=mutableListOf<String>()
-  runCatching{val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
+  // 用户导入的电台JS优先:手动更新不拿包内台单覆盖用户台单/排序
+  if(RadioStations.hasImported(c))ok++
+  else runCatching{val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
    val src=importScript(c,script,"内置",front=false)
    sources(c).filter{it.name.contains("电台")&&it.file!=src.file}.forEach{delete(c,it)};ok++}
    .onFailure{fails+="电台"}
@@ -280,7 +282,13 @@ object LxEngine{
 
  private fun meta(script:String,key:String):String{
   val m=Regex("""@\s*$key\s+(.+)""").find(script.take(3000));return m?.groupValues?.get(1)?.trim()?:""}
- fun importScript(c:Context,script:String,origin:String,front:Boolean=true,url:String=""):LxSource{
+ /** 导入前预检:脚本名+已有同名源(界面据此弹覆盖/共存/取消,不再静默共存)。 */
+ fun peekImport(c:Context,script:String):Pair<String,List<LxSource>>{
+  val name=meta(script,"name").ifEmpty{"自定义音源"}
+  return name to sources(c).filter{it.name==name}}
+ fun fetchScript(url:String):String=Net.getLimited(url.trim(),2_000_000)
+ fun importScript(c:Context,script:String,origin:String,front:Boolean=true,url:String="",
+  overwrite:Boolean=false):LxSource{
   require(script.length in 100..2_000_000){"音源脚本大小异常"}
   require(script.contains("lx")||script.contains("EVENT_NAMES")||script.contains("send(")){"不是落雪音源脚本"}
   val name=meta(script,"name").ifEmpty{"自定义音源"}
@@ -289,7 +297,11 @@ object LxEngine{
   // 同一地址更新仍原位替换自己那条;本地导入无地址按内容身份(兼容旧文件)
   val f=File(dir,Net.md5(name+url+script.take(500))+".js")
   val tmp=File(dir,f.name+".tmp");tmp.writeText(script);if(!tmp.renameTo(f)){f.writeText(script);tmp.delete()}
-  val l=sources(c)
+  var l=sources(c)
+  if(overwrite){ // 用户弹窗选覆盖:同名旧源全部删除,只留新导入这条
+   l.filter{it.name==name&&it.file!=f.name}.forEach{old->
+    File(dir,old.file).delete();closeEngine(old.file);PlatformRegistry.forget(c,old.file)}
+   l=l.filter{it.name!=name||it.file==f.name}.toMutableList()}
   // 身份规则(总表19):同名不同内容/版本/地址共存不覆盖;只有同一文件(内容相同)
   // 或同一地址(手动更新该源)才原位替换。手动导入(front)排同名前,竞速手动优先。
   val oldIdx=l.indexOfFirst{it.file==f.name||(url.isNotBlank()&&it.url==url)}
@@ -308,10 +320,12 @@ object LxEngine{
   val e=engineFor(f.name)
   runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
   status="已导入 $name（$origin）"
+  if(script.contains("STATIONS"))RadioStations.invalidate() // 导入电台JS后排序读新台单
   return src}
  fun importOnline(c:Context,url:String,front:Boolean=true):LxSource=
   importScript(c,Net.getLimited(url.trim(),2_000_000),"在线",front,url.trim())
  fun delete(c:Context,s:LxSource){closeEngine(s.file);PlatformRegistry.forget(c,s.file)
+  RadioStations.invalidate()
   // 按地址记删除:删一条CDN备用不连坐同名其它地址,删掉的地址不自动塞回
   (builtinSources.firstOrNull{it.second==s.url}
    ?:builtinSources.firstOrNull{it.first==s.name&&s.url.isBlank()})?.let{

@@ -77,6 +77,7 @@ object VariantStore{
   * 其次与recent交集最小,再最近最少使用保出单;同档队首已预解析(headReady)
   * 优先,lastUsed最久优先,sessionSalt只做tie-break。选中记session+recent。 */
  fun select(c:Context,cat:String,mode:String):Reco.Result?{
+  if(!loaded)runCatching{load(c)} // 冷启动首点同步读快照,不等后台线程
   if(!loaded)return null
   val key="$cat|$mode";val fam=families[key]?:return null
   val quality=Store.getStr(c,"quality","320k")
@@ -124,7 +125,24 @@ object VariantStore{
   synchronized(fam){
    val victim=fam.minWithOrNull(compareBy<Variant>({-it.useCount},{it.lastUsedAt}))
    if(victim!=null&&fam.size>=3)fam[fam.indexOf(victim)]=fresh else fam+=fresh}}
- /** 预解析目标:各键变体队首(热键优先由调用方排序截断)。 */
+ /** 预解析目标排序(162键全覆盖不排队饿死尾部类):已选分类/主页4类/纯模式
+  * 变体队首在前;其余键轮转——先每键第1套队首全覆盖,再第2套,依次类推。
+  * 唯一队首约159首,去重保序。 */
+ fun headsOrdered(c:Context):List<Song>{
+  if(!loaded)runCatching{load(c)}
+  val modes=listOf("默认","熟悉","新鲜")
+  val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
+  val sel=Store.getStr(c,"home_cat","")
+  val priKeys=(listOf(sel)+home4).distinct().filter{it.isNotEmpty()}
+   .flatMap{cat->modes.map{m->"$cat|$m"}}+modes.map{"|$it"}
+  val out=mutableListOf<Song>();val seen=mutableSetOf<String>()
+  fun add(s:Song?){if(s!=null&&seen.add(s.key))out+=s}
+  priKeys.forEach{k->families[k]?.forEach{v->add(v.queue.firstOrNull())}}
+  val restKeys=families.keys.filter{it !in priKeys}.sorted()
+  val maxK=restKeys.maxOfOrNull{families[it]?.size?:0}?:0
+  for(vIdx in 0 until maxK)restKeys.forEach{k->
+   add(families[k]?.getOrNull(vIdx)?.queue?.firstOrNull())}
+  return out}
  fun heads():List<Song>=families.values.flatMap{fam->fam.mapNotNull{it.queue.firstOrNull()}}
   .distinctBy{it.key}
 }

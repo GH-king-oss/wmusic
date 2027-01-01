@@ -100,7 +100,7 @@ check("next队尾续批接线","queue end, refill new batch" in pl
       and "index=if(index+1<queue.size)index+1 else 0" not in pl)
 check("通用续批+紧急源","genericProvider" in pl and "freshCandidates" in pl)
 check("变体点击接线",ma.count("VariantStore.select")>=2 and "VariantStore.cover" in ma)
-check("变体预解析目标","VariantStore.heads()" in ma)
+check("变体预解析目标","VariantStore.headsOrdered" in ma)
 for f in ("Player.kt","Variants.kt","Brain.kt","MainActivity.kt"):
     s=(ROOT/f"app/src/main/java/com/wmusic/app/{f}").read_text()
     check(f"{f}括号平衡",s.count("{")==s.count("}"),f"{s.count('{')}/{s.count('}')}")
