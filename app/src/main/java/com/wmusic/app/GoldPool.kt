@@ -385,7 +385,7 @@ object GoldPool{
      if(list.isNotEmpty())out[cat]=list};out}.getOrDefault(emptyMap())
    seed=m;return m}}
  fun seedSongs(c:Context,cat:String):List<Song>{load(c)
-  return seedLoad(c)[cat].orEmpty().filter{!cooled(it)}}
+  return seedLoad(c)[cat].orEmpty().filter{!cooled(it)&&!QueueGate.tooShort(it,cat)}}
  // 模式种子:只取音乐类(形态/助眠/ASMR/播客/儿歌等不混入三模式听歌,防串类),
  // 每类前3首(不同音源),带真实分类进decide按模式配额选。
  private val nonMusicCats=setOf("ASMR/音效素材","播客/有声内容","白噪音/环境音",
@@ -393,18 +393,18 @@ object GoldPool{
   "搞笑/神曲/恶搞","纯人声/合唱","乐器/翻奏","短视频二创形态","深夜电台")
  fun seedModeSongs(c:Context):List<Pair<String,Song>>{load(c)
   return seedLoad(c).entries.filter{it.key !in nonMusicCats}
-   .flatMap{(cat,list)->list.take(3).filter{!cooled(it)}.map{cat to it}}}
+   .flatMap{(cat,list)->list.take(3).filter{!cooled(it)&&!QueueGate.tooShort(it,cat)}.map{cat to it}}}
  fun indexAgeMs(c:Context,cat:String,mode:String):Long{load(c)
   val v=index["$cat|$mode"]?:index["$cat|默认"]?:return Long.MAX_VALUE
   return System.currentTimeMillis()-v.first}
  fun poolSize(c:Context,cat:String):Int{load(c);return pool[cat]?.count{!cooled(it.song)}?:0}
  /** 金池候选(点击本地组队用,不走网络):按金词命中/质量/分类相关排序 */
  fun candidates(c:Context,cat:String):List<Reco.Candidate>{load(c)
-  return pool[cat].orEmpty().filter{!cooled(it.song)}
+  return pool[cat].orEmpty().filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,cat)}
    .sortedByDescending{it.hit*2.0+it.quality+it.match}
    .mapIndexed{r,e->Reco.Candidate(e.song,"search",cat,r)}}
  fun allCandidates(c:Context):List<Reco.Candidate>{load(c)
-  return pool.values.flatten().filter{!cooled(it.song)}
+  return pool.values.flatten().filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,it.level1)}
    .sortedByDescending{it.hit*2.0+it.quality+it.match}.take(300)
    .mapIndexed{r,e->Reco.Candidate(e.song,"search",e.level1,r)}}
  /** 三模式秒播:全量池后台读完前,53类首条索引歌直接作模式候选(内存Map,毫秒级) */
@@ -412,13 +412,13 @@ object GoldPool{
   val seen=mutableSetOf<String>();val out=mutableListOf<Reco.Candidate>()
   index.entries.filter{it.key.endsWith("|默认")}.forEach{(k,v)->
    val cat=k.substringBefore("|")
-   v.second.filter{!cooled(it)&&seen.add(it.key)}
+   v.second.filter{!cooled(it)&&!QueueGate.tooShort(it,cat)&&seen.add(it.key)}
     .forEach{song->out+=Reco.Candidate(song,"search",cat,out.size)}}
   return out}
  /** fallback链:相似分类金池热歌(其它分类池) -> 全局(调用方再接榜单/熟歌);不混入gold池 */
  fun fallbackSongs(c:Context,cat:String,limit:Int=20):List<Song>{load(c)
   return pool.entries.filter{it.key!=cat}.flatMap{it.value}
-   .filter{!cooled(it.song)}.sortedByDescending{it.hit*2.0+it.quality}
+   .filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,it.level1)}.sortedByDescending{it.hit*2.0+it.quality}
    .distinctBy{Reco.workKey(it.song)}.take(limit).map{it.song}}
  private fun deriveIndex(cat:String,entries:List<Entry>){
   val ranked=entries.filter{!cooled(it.song)}

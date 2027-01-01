@@ -151,6 +151,8 @@ object Player{
    if(saved.isNotEmpty()){queue=saved;index=idx.coerceIn(0,saved.size-1);queueType=type
     radioModeName=Store.getStr(c,"saved_mode","默认");radioCategory=Store.getStr(c,"saved_cat","")
     queueReasons=savedReasons(c);queueCats=savedCats(c)
+    radioRemember(queue) // 恢复队列也记历史,续批不重复旧队列
+    if(type=="radio"){radio=true;radioMode=true;refillProvider=genericProvider()}
     position=Store.getStr(c,"saved_pos","0").toLongOrNull()?:0}} // 杀进程重开恢复队列/当前歌/进度/模式分类,不自动播
   DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;DspState.bassLimit=bassLimit;LxEngine.prewarm(c)}
  private fun ctx()=appCtx!!
@@ -221,6 +223,31 @@ object Player{
   refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
+ /** 通用续批(0.3.315队列无限续播):无专属refill的队列(搜索/榜单/收藏/歌单/
+  * 恢复队列)播完也续新一批——按当前模式/分类走RadioEngine组队。 */
+ private fun genericProvider():()->Reco.Result={
+  val app=ctx();val m=radioModeName;val cat=radioCategory
+  if(cat.isNotEmpty())RadioEngine.fetchCategory(app,cat,RadioEngine.clickBatch("cat_$cat"),m)
+  else RadioEngine.fetchMode(app,m,RadioEngine.clickBatch("mode_$m"))}
+ private var freshPage=0
+ /** 紧急新歌源:provider返回全是历史歌续不上时,轮换搜索页/榜单拉真新歌,
+  * 过历史去重+组队时长门。IO线程调。 */
+ private fun freshCandidates():List<Song>{
+  val page=++freshPage
+  val kws=listOf("热歌","新歌","流行热歌","网络热歌")
+  val charts=listOf("3778678","19723756","3779629","2884035","2250011882")
+  val raw=mutableListOf<Song>()
+  raw+=runCatching{MusicApi.search(kws[page%kws.size],page,timeoutMs=6000,minResults=18)}
+   .getOrDefault(emptyList())
+  if(raw.size<18)raw+=runCatching{MusicApi.chart(charts[page%charts.size],5000)}
+   .getOrDefault(emptyList())
+  val cur=current
+  if(cur!=null&&cur.singer.isNotBlank())
+   raw+=runCatching{MusicApi.search(cur.singer,page,timeoutMs=5000,minResults=12)}
+    .getOrDefault(emptyList())
+  return raw.filter{it.source!="dt"&&it.key !in radioHistoryKeys&&
+   Reco.workKey(it) !in radioHistoryNames&&!QueueGate.tooShort(it,radioCategory)}
+   .distinctBy{Reco.workKey(it)}}
  fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?,type:String,reasons:Map<String,String>,catMap:Map<String,String>,slots:Map<String,String>,modeName:String,category:String){
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
   init(c);refillProvider=refill;radio=refill!=null;radioMode=radio&&type=="radio";queueType=type
@@ -229,7 +256,7 @@ object Player{
   if(radio){ // 一次只显示100首:首批不足100首先起播,后台补满100;超过100只取当前起100首
    val uniq=list.distinctBy{Reco.workKey(it)}
    val st=start.coerceIn(0,uniq.size-1);queue=uniq.drop(st).take(radioBatchSize);index=0;radioRemember(queue)
-  }else{queue=list;index=start.coerceIn(0,list.size-1)}
+  }else{queue=list;index=start.coerceIn(0,list.size-1);radioRemember(queue)}
   persistQueue();playCurrent();ensureRefill()}
  fun playListSimple(c:Context,list:List<Song>,start:Int){playListV2(c,list,start,null,"fixed",emptyMap(),emptyMap(),emptyMap(),"","")}
  fun playListSimple(c:Context,list:List<Song>,start:Int,type:String){playListV2(c,list,start,null,type,emptyMap(),emptyMap(),emptyMap(),"","")}
@@ -336,6 +363,10 @@ object Player{
     .distinctBy{Reco.workKey(it)}
     .take(preparedBatchSize-acc.size)
    if(add.isEmpty())zero++ else{zero=0;acc+=add}}
+  if(acc.isEmpty()&&refillProvider===provider&&radioGen==gen){
+   // provider连拉全是已播历史歌(成品池重复)续不上:紧急新歌源补一批真新歌
+   val fresh=freshCandidates().take(preparedBatchSize)
+   if(fresh.isNotEmpty()){acc+=fresh;Stage.log(ctx(),"next batch emergency fresh n=${fresh.size}")}}
   if(refillProvider===provider&&radioGen==gen&&acc.isNotEmpty()){nextBatch=acc;radioRemember(nextBatch)
    // 预备批首2首预解析:换一批点下即命中地址缓存秒出声
    val ptoken=LxEngine.currentToken()
@@ -352,7 +383,7 @@ object Player{
   val needFill=queue.size<radioBatchSize
   // 第2次:当前批满后就后台预备下一批30首(不等剩10首),换一批随时秒换;
   // 预备走先出量级小批搜索,起播READY后才启动不抢首歌解析/缓冲。
-  val needNext=!needFill&&nextBatch.size<preparedBatchSize
+  val needNext=nextBatch.size<preparedBatchSize&&(!needFill||downRemaining()<=10)
   if(!needFill&&!needNext)return
   // 前台首歌/切歌解析加载中,补批的5路搜索x4平台不许齐发抢带宽CPU(0.3.290回归叠加项);
   // 起播READY/prepared会再调ensureRefill,这里再兜底延后重试,队列快见底(剩<=2)不延后。
@@ -361,9 +392,13 @@ object Player{
     withContext(Dispatchers.Main){ensureRefill()}}
    return}
   refilling=true;scope.launch{try{
-   if(!needFill)delay(4000) // 预备下一批延后:首歌缓冲/滚动窗口先跑,不齐发抢带宽
-   val got=if(needFill)fillCurrentBatch(provider) else collectNextBatch(provider)
-   val done=withContext(Dispatchers.Main){if(needFill)queue.size>=radioBatchSize else nextBatch.size>=preparedBatchSize}
+   if(needFill)fillCurrentBatch(provider)
+   if(nextBatch.size<preparedBatchSize&&
+    withContext(Dispatchers.Main){queue.size>=radioBatchSize||downRemaining()<=10}){
+    if(queue.size>=radioBatchSize)delay(4000) // 预备下一批延后:首歌缓冲先跑
+    collectNextBatch(provider)}
+   val done=withContext(Dispatchers.Main){
+    nextBatch.size>=preparedBatchSize||queue.size>=radioBatchSize||downRemaining()>10}
    if(!done)refillFailAt=System.currentTimeMillis() // 没补满/没拉满先冷却,下一首起播再续拉,不连环打源
   }finally{refilling=false}}}
  /** 当前100首播完整批换新批:旧批整批下屏,新批从第1首往下播,绝不绕回旧批第一首。须在主线程调 */
@@ -734,45 +769,51 @@ object Player{
     scope.launch{Brain.recordLateSkip(c,s0,radioModeName,queueCats[s0.key]?:radioCategory,ratio)}}}}
  fun next(auto:Boolean=false){
   if(queue.isEmpty())return
+  if(isLive(current)&&auto)return // 电台断流走切备用线路,不进歌曲续批
   val ctx0=appCtx
   if(auto){flushListen();current?.let{s->if(ctx0!=null)scope.launch{
    if(mode!=PlayMode.SINGLE){Brain.onComplete(ctx0,s);Brain.recordComplete(ctx0,s,radioModeName,queueCats[s.key]?:radioCategory)}}}}
   else recordManualSkip()
-  if(refillProvider!=null&&!(mode==PlayMode.SINGLE&&auto)){
-   // 主页电台无限不循环(不管列表循环还是随机模式,都汽水式一直播新歌;只有单曲循环自动重播本首):当前100首内只往下,播完整批换新100首,
-   // 绝不绕回第一首/已播旧歌(汽水式一直往下播新歌)
-   val n=nextIndexPreview()
-   if(n>=0){shuffleHistory.add(index);index=n;predeterminedShuffle=-1;playCurrent();ensureRefill();return}
-   // 当前100首播完:整批换隐藏预拉的新100首;还没拉到就等预拉/现场拉,拉不到5秒重试,绝不回旧批
-   if(switchToNextBatch())return
-   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
-   loading=true;playing=false;error="正在拉新歌…";val provider=refillProvider
-   refillRetryJob?.cancel();refillRetryJob=scope.launch{
-    while(refillProvider===provider&&provider!=null){
-     val advanced=withContext(Dispatchers.Main){if(refillProvider===provider&&index+1<queue.size){index++;predeterminedShuffle=-1;error="";playCurrent();ensureRefill();true}else false}
-     if(advanced)break
-     if(refilling){delay(500)
-      val switched=withContext(Dispatchers.Main){refillProvider===provider&&switchToNextBatch()}
-      if(switched)break else continue}
-     refilling=true
-     try{collectNextBatch(provider)}finally{refilling=false}
-     if(refillProvider!==provider)break
-     val switched=withContext(Dispatchers.Main){refillProvider===provider&&switchToNextBatch()}
-     if(switched)break
-     delay(5000)}};return}
-  when(mode){
-   PlayMode.SINGLE->if(auto){ // 单曲循环：原地重播，不重新解析/取歌词
-     val e=exo;val p=mp
-     if(e!=null){e.seekTo(0);e.play();playing=true}
-     else if(p!=null){runCatching{p.seekTo(0);p.start()};playing=true}
-     else playCurrent()
-     position=0}
-    else{index=if(index+1<queue.size)index+1 else 0;playCurrent()}
-   PlayMode.SHUFFLE->{
-    if(queue.size==1){if(auto)nextSingleReplay() else playCurrent();return}
+  // 单曲循环自动重播本首(唯一例外);手动下一首照常往下/续批
+  if(mode==PlayMode.SINGLE&&auto){nextSingleReplay();return}
+  // 是否播到队尾:电台/有refill只往下;随机=全部播过;列表循环=到最后一首
+  val atEnd=when{
+   radio||refillProvider!=null->index+1>=queue.size
+   mode==PlayMode.SHUFFLE->unplayedIndices().none{it!=index}
+   else->index+1>=queue.size}
+  if(!atEnd){
+   if(radio||refillProvider!=null){
+    val n=nextIndexPreview()
+    if(n>=0){shuffleHistory.add(index);index=n;predeterminedShuffle=-1;playCurrent();ensureRefill();return}}
+   else if(mode==PlayMode.SHUFFLE){
     shuffleHistory.add(index);if(shuffleHistory.size>100)shuffleHistory.removeAt(0)
-    index=nextIndexPreview();predeterminedShuffle=-1;playCurrent()}
-   PlayMode.LOOP->{index=if(index+1<queue.size)index+1 else 0;playCurrent()}}}
+    index=nextIndexPreview();predeterminedShuffle=-1;playCurrent();return}
+   else{index++;playCurrent();return}}
+  // 队尾无限续播(0.3.315用户定版,汽水式无限不循环):所有队列播完自动续
+  // 新一批新歌,绝不回旧队列第一首。预备批已备好整批秒换;没备好现场拉
+  // (专属refill优先,无refill走通用组队,全历史歌走紧急新歌源),拉不到
+  // 5秒重试,期间停在加载态不回旧批。
+  if(switchToNextBatch())return
+  runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
+  loading=true;playing=false;error="正在拉新歌…"
+  if(refillProvider==null){refillProvider=genericProvider();radio=true;radioMode=true}
+  val provider=refillProvider
+  Stage.log(ctx(),"queue end, refill new batch type=$queueType mode=${mode.name}")
+  refillRetryJob?.cancel();refillRetryJob=scope.launch{
+   while(refillProvider===provider&&provider!=null){
+    val advanced=withContext(Dispatchers.Main){
+     if(refillProvider===provider&&index+1<queue.size){
+      index++;predeterminedShuffle=-1;error="";playCurrent();ensureRefill();true}else false}
+    if(advanced)break
+    if(refilling){delay(500)
+     val switched=withContext(Dispatchers.Main){refillProvider===provider&&switchToNextBatch()}
+     if(switched)break else continue}
+    refilling=true
+    try{collectNextBatch(provider)}finally{refilling=false}
+    if(refillProvider!==provider)break
+    val switched=withContext(Dispatchers.Main){refillProvider===provider&&switchToNextBatch()}
+    if(switched)break
+    delay(5000)}}}
  private fun nextSingleReplay(){
   val e=exo;val p=mp
   if(e!=null){e.seekTo(0);e.play();playing=true}

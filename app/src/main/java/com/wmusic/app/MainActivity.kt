@@ -229,6 +229,7 @@ object RadioEngine{
   // 提前解析锁定实际队首;点击O(1)取成品队列,零搜索零IO。金池只在20秒后
   // 后台补主页4类供续批,其余分类点击后延时造池,不挡首曲出声。
   GoldPool.seedLoad(ctx)
+  VariantStore.loadAsync(ctx) // V3.0初始变体快照后台加载,点击只选不造
   Player.preResolveSeedIndex(ctx)
   val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
   Thread{Thread.sleep(20000)
@@ -311,7 +312,9 @@ object RadioEngine{
     seed=(cat+mode).hashCode().toLong()*1000003L,
     target=if(cat.isNotEmpty())FIRST_CAT else FIRST_MODE)
    if(result.songs.isEmpty())return null
-   val locked=lockHead(ctx,result);finished[key]=locked;return locked}}
+   val locked=lockHead(ctx,result);finished[key]=locked
+   VariantStore.cover(cat,mode,locked.songs) // V3.0金池候选覆盖初始快照变体
+   return locked}}
  /** 后台重建全部成品队列:已选分类/主页4类x三模式与纯模式优先,其余分类随后。 */
  fun rebuildFinished(ctx:android.content.Context){
   val t0=System.currentTimeMillis();var built=0
@@ -341,6 +344,7 @@ object RadioEngine{
   rest.forEach{cat->finished[finishedKey(cat,"默认")]?.songs?.take(3)?.let{out+=it}}
   rest.forEach{cat->listOf("熟悉","新鲜").forEach{m->
    finished[finishedKey(cat,m)]?.songs?.firstOrNull()?.let{out+=it}}}
+  out+=VariantStore.heads() // V3.0变体队首一并预解析pin,选中即headReady
   return out.distinctBy{it.key}}
  /** 点击取成品队列:O(1)定位,零搜索零IO。队首优先在前6首里轮换已预解析
   * 就绪者(地址缓存命中);无就绪者用锁定的成品队首(预解析目标同一首),
@@ -365,6 +369,14 @@ object RadioEngine{
   // 队首+备选提前解析锁定同一批歌。续批(seedFirst=false)走原池/decide。
   if(seedFirst){
    val t0=System.currentTimeMillis()
+   // V3.0主路径:内存变体族选一套(每次不同,session/recent过滤),零搜索零IO
+   val variant=VariantStore.select(ctx,cat,mode)
+   if(variant!=null&&variant.songs.isNotEmpty()){
+    onProvisional(variant.songs.take(3))
+    Thread{Thread.sleep(10000);GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
+     .apply{isDaemon=true;name="gold-cat-later"}.start()
+    Stage.log(ctx,"variant hit cat=$cat mode=$mode head=${variant.songs.first().name} ms=${System.currentTimeMillis()-t0}")
+    return variant}
    val decided=fetchFinished(ctx,cat,mode)
    if(decided!=null&&decided.songs.isNotEmpty()){
     onProvisional(decided.songs.take(3))
@@ -434,6 +446,11 @@ object RadioEngine{
   // 熟歌候选在后台组队时已注入(新鲜不注入),点击不再读DB/decide;续批走原路径。
   if(seedFirst){
    val t0=System.currentTimeMillis()
+   val variant=VariantStore.select(ctx,"",mode)
+   if(variant!=null&&variant.songs.isNotEmpty()){
+    onProvisional(variant.songs.take(3))
+    Stage.log(ctx,"variant mode hit mode=$mode head=${variant.songs.first().name} ms=${System.currentTimeMillis()-t0}")
+    return variant}
    val decided=fetchFinished(ctx,"",mode)
    if(decided!=null&&decided.songs.isNotEmpty()){
     onProvisional(decided.songs.take(3))
@@ -1089,7 +1106,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     .background(Color(0xFF17142E),RoundedCornerShape(16.dp))
     // 主页点歌=汽水式无限续播:点中首先播,其余新歌洗牌跟上,续拉新歌搜索翻页+榜单轮换无限追加,不管列表/随机模式都不限首数(旧版无refill只有50首循环)
     .clickable{val pg=java.util.concurrent.atomic.AtomicInteger(0)
-     Player.playListV2(ctx,listOf(song)+newSongs.filter{it.key!=song.key},0,refill={
+     Player.playListV2(ctx,listOf(song)+newSongs.filter{it.key!=song.key&&!QueueGate.tooShort(it)},0,refill={
       val b=pg.incrementAndGet()
       val r=runCatching{MusicApi.search(if(b%3==0)"热歌" else "新歌",b,timeoutMs=9000,minResults=24)}.getOrDefault(emptyList())
        .ifEmpty{runCatching{MusicApi.chart(listOf("3779629","3778678","19723756","2884035")[b%4],5000)}.getOrDefault(emptyList())}
@@ -1156,7 +1173,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
    }}.getOrDefault(emptyList())}
   if(gen!=chartGen)return@LaunchedEffect // 旧请求不覆盖新榜单
   if(songs.isEmpty())songs=withContext(Dispatchers.IO){
-   GoldPool.seedSongs(ctx,"华语流行")+GoldPool.seedSongs(ctx,"抖音热歌")} // 歌曲层兜底不变空
+   GoldPool.seedSongs(ctx,"华语流行")+GoldPool.seedSongs(ctx,"抖音")} // 歌曲层兜底不变空(0.3.315错键修复:53类实际类名「抖音」,原「抖音热歌」查无此键恒空)
   loading=false}
  Column{
   Image(painterResource(R.drawable.chart_head),null,Modifier.fillMaxWidth().aspectRatio(1152f/495f),contentScale=ContentScale.FillBounds)

@@ -17,6 +17,42 @@ data class Song(val id:String,val name:String,val singer:String,val album:String
  companion object{fun from(o:JSONObject)=Song(o.optString("id"),o.optString("name"),o.optString("singer"),o.optString("album"),o.optString("source","kw"),o.optInt("duration"),o.optString("cover"),o.optString("qualities","128k"),o.optString("raw"),o.optLong("publish"))}
  val key get()="$source:$id"
 }
+/** 组队时长门(0.3.315用户定版):出歌单时就筛选,几秒/十几秒的片段不收入
+ * 自动队列(成品组队/decide/金池/续批)。阈值:普通类<45秒不入队——正常短歌
+ * (儿歌/抖音片段/朋克小品)绝大多数>=60秒,45秒留足余量不误杀;特殊类
+ * (儿歌/助眠/ASMR/播客/白噪音/胎教/戏曲/深夜电台)本身有短素材,<20秒才拦;
+ * 时长未知(0)放行,靠解析时提示音频拦截兜底;电台(dt)不拦。
+ * 用户显式点选的歌(搜索/榜单/收藏/下载点播)不走此门,只拦自动组队。 */
+object QueueGate{
+ private val shortOkCats=setOf("儿歌亲子","助眠","ASMR/音效素材","播客/有声内容",
+  "白噪音/环境音","胎教/孕产","戏曲/传统曲艺","深夜电台","冥想/瑜伽/正念")
+ fun tooShort(song:Song,cat:String=""):Boolean{
+  if(song.source=="dt"||song.duration<=0)return false
+  val floor=if(cat in shortOkCats)20 else 45
+  return song.duration<floor}
+}
+
+/** 提示音频识别(0.3.315用户定版:屏蔽,换线路,换平台):酷我等账号过期/失败时
+ * 返回的不是这首歌,而是一段合法提示音频(时长十几秒/约24秒、体积几十KB、
+ * 元数据时长数分钟、部分URL含/lx/resource/)。旧链路只判链接通就当成功出声
+ * 还记成功进缓存清冷却。现组合判定,任一强证据成立即判提示音频:
+ * 1)已知提示路径+/lx/resource/且体积<600KB(或体积未知时读到尾<600KB);
+ * 2)体积与元数据严重不符:平均码率<20kbps且体积<500KB(正常歌最低64kbps
+ *   也有三倍余量,短歌按自身元数据算不误杀);
+ * 3)MP3帧码率估时长<=40秒且元数据>=90秒且估时长<元数据35%且体积<800KB;
+ * 4)元数据未知时体积<100KB且估时长<=40秒(正常整首歌不可能这么小)。
+ * 探活超时/体积未知且无已知路径时不判(不拖秒播、不误杀),只认实测证据。 */
+object NoticeGuard{
+ fun knownPath(url:String)=url.contains("/lx/resource/")
+ fun isNotice(url:String,finalUrl:String,totalBytes:Long,bitrateKbps:Int,metaSec:Int):Boolean{
+  if(totalBytes<=0)return false
+  if((knownPath(url)||knownPath(finalUrl))&&totalBytes<600_000)return true
+  if(metaSec>=45&&totalBytes<500_000&&totalBytes<metaSec*2500L)return true
+  val estSec=if(bitrateKbps>0)totalBytes*8/(bitrateKbps*1000L) else -1L
+  if(estSec in 1..40&&metaSec>=90&&estSec*100<metaSec*35L&&totalBytes<800_000)return true
+  if(metaSec<=0&&totalBytes<100_000&&estSec in 1..40)return true
+  return false}
+}
 data class Playlist(val name:String,val songs:MutableList<Song>)
 
 /** 阶段面包屑：native 闪退无 crash.log 时，关于页看最后一步定位。同步落盘。 */
@@ -158,13 +194,62 @@ object Net{
      val n=r.read(buf);if(n<0)break;sb.append(buf,0,minOf(n,2_000_001-sb.length))};sb.toString()}?:""}
   val hm=mutableMapOf<String,String>();c.headerFields.forEach{(k,v)->if(k!=null)hm[k]=v.joinToString(",")}
   return Resp(code,text,hm,c.url.toString())}
- fun probe(url:String,timeoutMs:Int=900):Int{ // 播放链接探活：Range 1字节，返回状态码，异常返回-1；秒播探活不许拖2.5秒
+ data class Probe(val code:Int,val totalBytes:Long=-1L,val bitrateKbps:Int=0,val finalUrl:String="")
+ fun probe(url:String,timeoutMs:Int=900):Int=probeAudio(url,timeoutMs).code
+ /** 探活升级(0.3.315):Range读头部8KB,同一次请求拿到状态码+总大小
+  * (Content-Range总长/Content-Length)+MP3帧平均码率,供提示音频判定;
+  * 不多发请求、不等整首,秒播探活预算不变。体积未知且是已知提示路径时
+  * 才续读到600KB封顶确认是否小文件(正常歌该路径不存在,不影响秒播)。 */
+ fun probeAudio(url:String,timeoutMs:Int=900):Probe{
   return try{val c=URL(url).openConnection() as HttpURLConnection
    c.connectTimeout=timeoutMs;c.readTimeout=timeoutMs;c.instanceFollowRedirects=true
    c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-   c.setRequestProperty("Range","bytes=0-0");val code=c.responseCode
-   runCatching{(if(code in 200..399)c.inputStream else c.errorStream)?.close()};c.disconnect();code
-  }catch(e:Exception){-1}}
+   c.setRequestProperty("Range","bytes=0-8191");val code=c.responseCode
+   val finalUrl=runCatching{c.url.toString()}.getOrDefault(url)
+   if(code !in 200..399){runCatching{c.disconnect()};return Probe(code,finalUrl=finalUrl)}
+   var total=-1L
+   val cr=c.getHeaderField("Content-Range")?:""
+   if(cr.contains("/"))total=cr.substringAfterLast('/').trim().toLongOrNull()?:-1L
+   if(total<=0&&code==200)total=c.contentLengthLong // 服务器忽略Range回整首长度
+   val head=ByteArray(8192);var hn=0;var eof=false
+   runCatching{c.inputStream.use{ins->
+    while(hn<head.size){val r=ins.read(head,hn,head.size-hn);if(r<0){eof=true;break};hn+=r}
+    if(eof&&total<=0)total=hn.toLong()
+    else if(total<=0&&(NoticeGuard.knownPath(url)||NoticeGuard.knownPath(finalUrl))){
+     // 已知提示路径但无长度头:续读封顶600KB,读到尾=小文件实锤,超了=正常大文件放行
+     var got=hn.toLong();val buf=ByteArray(65536)
+     while(got<600_000){val r=ins.read(buf);if(r<0){total=got;break};got+=r}}}}
+   runCatching{c.disconnect()}
+   Probe(code,total,mp3BitrateKbps(head,hn),finalUrl)
+  }catch(e:Exception){Probe(-1)}}
+ /** MP3头部帧平均码率:跳ID3v2后逐帧走,按帧字节加权平均;非MP3/解析不出回0。
+  * 只读头部8KB估算,判定阈值留足余量(见NoticeGuard),VBR开头波动不误杀。 */
+ private fun mp3BitrateKbps(b:ByteArray,n:Int):Int{
+  var i=0
+  if(n>10&&b[0]==0x49.toByte()&&b[1]==0x44.toByte()&&b[2]==0x33.toByte()){
+   val sz=((b[6].toInt() and 0x7f) shl 21) or ((b[7].toInt() and 0x7f) shl 14) or
+    ((b[8].toInt() and 0x7f) shl 7) or (b[9].toInt() and 0x7f)
+   i=10+sz;if(b[5].toInt() and 0x10!=0)i+=10}
+  val brV1=intArrayOf(0,32,40,48,56,64,80,96,112,128,160,192,224,256,320)
+  val brV2=intArrayOf(0,8,16,24,32,40,48,56,64,80,96,112,128,144,160)
+  val srV1=intArrayOf(44100,48000,32000);val srV2=intArrayOf(22050,24000,16000)
+  val srV25=intArrayOf(11025,12000,8000)
+  var frames=0;var weighted=0L;var bytes=0L;var guard=0
+  while(i+4<=n&&guard++<64){
+   val h0=b[i].toInt() and 0xff;val h1=b[i+1].toInt() and 0xff
+   if(h0!=0xff||(h1 and 0xe0)!=0xe0){i++;continue} // 找帧同步
+   val ver=(h1 shr 3) and 3;val layer=(h1 shr 1) and 3
+   if(ver==1||layer!=1){i++;continue} // 只认MPEG Layer III
+   val h2=b[i+2].toInt() and 0xff
+   val brIdx=(h2 shr 4) and 0xf;val srIdx=(h2 shr 2) and 3;val pad=(h2 shr 1) and 1
+   if(brIdx==0||brIdx==15||srIdx==3){i++;continue}
+   val br=if(ver==3)brV1[brIdx] else brV2[brIdx]
+   val sr=when(ver){3->srV1[srIdx];2->srV2[srIdx];else->srV25[srIdx]}
+   val frameLen=(if(ver==3)144 else 72)*br*1000/sr+pad
+   if(frameLen<24){i++;continue}
+   frames++;weighted+=br.toLong()*frameLen;bytes+=frameLen
+   i+=frameLen}
+  return if(frames>=2&&bytes>0)(weighted/bytes).toInt() else 0}
  /** 电台线路探活(专属通道用,不淘汰):真GET读首部字节,m3u8须含#EXTM3U;
   * 慢台给足超时,探活失败只代表这条线路先不选,不判台死。 */
  fun probeLive(url:String,timeoutMs:Int=8000):Boolean{

@@ -568,9 +568,14 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     val r=evalString(context,"globalThis.__lxResult||''")
     if(r.isNotEmpty()){
      if(action=="musicUrl"){val u=extractUrl(r)
-      val code=if(u.startsWith("http"))Net.probe(u,probeTimeoutMs) else -1
-      if(code>0&&!(code in 200..399||code==403))
-       throw IllegalStateException("链接失效($code)")} // 探活超时(-1)不杀链
+      if(u.startsWith("http")&&song.source!="dt"){
+       val p=Net.probeAudio(u,probeTimeoutMs)
+       if(p.code>0&&!(p.code in 200..399||p.code==403))
+        throw IllegalStateException("链接失效(${p.code})") // 探活超时(-1)不杀链
+       // 提示音频屏蔽(0.3.315):合法音频但不是这首歌,判本源失败不出声、
+       // 不进缓存,竞速继续换线路;failKind记过期冷却,同源同平台垫底
+       if(NoticeGuard.isNotice(u,p.finalUrl,p.totalBytes,p.bitrateKbps,song.duration))
+        throw IllegalStateException("提示音频已屏蔽(账号过期/失败提示,非本歌) bytes=${p.totalBytes} br=${p.bitrateKbps} meta=${song.duration}s")}}
      return r}
     val e=evalString(context,"globalThis.__lxError||''")
     if(e.isNotEmpty())throw IllegalStateException(e)
@@ -669,6 +674,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
  private fun failKind(msg:String?,ms:Long):Int{
   val m=msg?:""
   return when{
+   m.contains("提示音频")->2 // 提示音频=账号过期实锤,重记账进冷却
    m.contains("链接失效")->1
    expiredRe.containsMatchIn(m)->2
    m.contains("超时")||ms>=3000->1
@@ -677,7 +683,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   * 用户侧只见通用文案,换线/跳歌自动出歌。 */
  fun userErr(msg:String?):String{
   val m=msg?:"解析失败"
-  return if(expiredRe.containsMatchIn(m))"该线路不可用，已自动换线" else m}
+  return if(expiredRe.containsMatchIn(m)||m.contains("提示音频"))"该线路不可用，已自动换线" else m}
  @Volatile private var testSongCache:Song?=null
  fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false,noCross:Boolean=false,budgetMs:Long=0):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
@@ -696,6 +702,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    "flac"->listOf("flac","320k","128k")
    "320k"->listOf("320k","128k")
    else->listOf(q)}}
+  var noticeSeen=false // 本次解析见过提示音频:换线路全败后须换平台同首,不直接切下一首
   fun attempt(s:Song,capMs:Long):String?{
    if(capMs<600)return null
    UrlCache.get(s,quality)?.let{return it}
@@ -711,7 +718,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      if(aliasBudget<400)break
      val u=runCatching{extractUrl(call(c,"musicUrl",s,q,
       aliasBudget,token=token,background=bg,prefetchRace=prefetch,protect=protect))}
-      .getOrNull()
+      .onFailure{if((it.message?:"").contains("提示音频"))noticeSeen=true}.getOrNull()
      if(u!=null&&u.startsWith("http")){UrlCache.put(s,quality,u,s.source);return u}
      if(stale(token))throw IllegalStateException("已切歌,旧解析取消")}
     val tail=chain[chain.size-2]
@@ -721,7 +728,8 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
      else minOf(leftMs()*2/3,capMs*40/100).coerceAtLeast(0L)
     if(tailCap>=500){
      val u=runCatching{extractUrl(call(c,"musicUrl",s,tail,tailCap,token=token,
-      background=bg,prefetchRace=prefetch,protect=protect))}.getOrNull()
+      background=bg,prefetchRace=prefetch,protect=protect))}
+      .onFailure{if((it.message?:"").contains("提示音频"))noticeSeen=true}.getOrNull()
      if(u!=null&&u.startsWith("http")){UrlCache.put(s,quality,u,s.source);return u}
      if(stale(token))throw IllegalStateException("已切歌,旧解析取消")}}
    val a0=System.currentTimeMillis()
@@ -733,6 +741,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     else{errs+="${s.source}/$quality 未返回链接"
      ResolveLedger.record(c,"*plat",s.source,ms,false,failKind("未返回链接",ms));null}
    }catch(e:Exception){if(stale(token))throw e
+    if((e.message?:"").contains("提示音频"))noticeSeen=true
     val ms=System.currentTimeMillis()-a0;errs+=e.message?:"解析失败"
     ResolveLedger.record(c,"*plat",s.source,ms,false,failKind(e.message,ms));null}}
   // 0.3.293换线策略(旧版:首选平台独占整个9秒预算,烧完才跨平台且剩<2.5秒直接放弃,
@@ -767,6 +776,17 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    // 已知过期平台(firstCap=0)不重烧同平台,直接切备选;首试快失败才同平台换源再试
    if(firstCap>0&&remain()>=1200)attempt(song,remain())?.let{
     UrlCache.put(song,quality,it,song.source);return it}
+   // 0.3.315用户定版:提示音频屏蔽后先换线路(竞速已换)再换平台播同一首,
+   // 都没有才切下一首。只在实锤提示音频时破例跨平台(预算内),普通慢/失败
+   // 仍走秒播短帽切备选,不动已秒播路径。
+   if(noticeSeen&&remain()>=1800){
+    Stage.log(c,"notice audio: cross-platform same song ${song.name} remain=${remain()}")
+    for(alt in findAlts(minOf(1500L,remain()-1000))){
+     val left=remain();if(left<900)break
+     attempt(alt,minOf(2500L,left))?.let{
+      UrlCache.put(song,quality,it,alt.source)
+      status="提示音频屏蔽,已换平台解析：${alt.source}";return it}
+     if(stale(token))throw IllegalStateException("已切歌,旧解析取消")}}
    Stage.log(c,"resolve head fail fast "+errs.distinct().joinToString("；").take(300))
    throw IllegalStateException("首曲解析失败,切备选")}
   // 跨平台:搜索帽1.8秒(旧版3秒且排在9秒烧完之后),候选按真实解析延迟排序取前3

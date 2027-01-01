@@ -16,9 +16,11 @@ object UrlCache{
  fun get(song:Song,quality:String):String?=synchronized(map){
   val k=key(song,quality);val e=map[k]
   if(e==null){misses++;null}
-  else if(System.currentTimeMillis()-e.at>TTL){map.remove(k);misses++;null}
+  else if(System.currentTimeMillis()-e.at>TTL||NoticeGuard.knownPath(e.url)){
+   map.remove(k);misses++;null} // 旧版误存的提示音频地址命中即驱逐重解析
   else{hits++;e.url}}
- fun put(song:Song,quality:String,url:String,from:String=""){if(!url.startsWith("http"))return
+ fun put(song:Song,quality:String,url:String,from:String=""){
+  if(!url.startsWith("http")||NoticeGuard.knownPath(url))return // 提示音频不进缓存
   synchronized(map){map[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)}}
  fun invalidate(song:Song,quality:String){synchronized(map){map.remove(key(song,quality))}}
  fun size()=synchronized(map){map.size}
@@ -29,11 +31,12 @@ object UrlCache{
  private val backup=object:LinkedHashMap<String,Entry>(32,0.75f,true){
   override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Entry>)=size>200}
  fun putBackup(song:Song,quality:String,url:String,from:String=""){
-  if(!url.startsWith("http"))return
+  if(!url.startsWith("http")||NoticeGuard.knownPath(url))return
   synchronized(backup){backup[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)}}
  fun getBackup(song:Song,quality:String):String?=synchronized(backup){
   val k=key(song,quality);val e=backup[k]
-  if(e==null)null else if(System.currentTimeMillis()-e.at>TTL){backup.remove(k);null}else e.url}
+  if(e==null)null else if(System.currentTimeMillis()-e.at>TTL||NoticeGuard.knownPath(e.url)){
+   backup.remove(k);null}else e.url}
  fun clear(){synchronized(map){map.clear()};synchronized(backup){backup.clear()}}
 }
 

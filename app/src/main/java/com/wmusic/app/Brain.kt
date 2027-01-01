@@ -300,16 +300,25 @@ object Brain{
   val fresh=DecideInputs(memoryMap(c),sa,ca,lessS,lessC,System.currentTimeMillis())
   decideCache=fresh;return fresh}
  @Synchronized fun decide(c:Context,cands:List<Reco.Candidate>,mode:String,cat:String,seed:Long,target:Int=100):Reco.Result{
-  if(!recoEnabled(c)){val songs=cands.map{it.song}.distinctBy{Reco.workKey(it)}.take(target)
+  // 组队时长门(0.3.315):几秒/十几秒片段不收入自动歌单,所有组队路径统一过门
+  val gated=cands.filter{!QueueGate.tooShort(it.song,it.category.ifEmpty{cat})}
+  if(!recoEnabled(c)){val songs=gated.map{it.song}.distinctBy{Reco.workKey(it)}.take(target)
    return Reco.Result(songs,songs.associate{it.key to "风格接近"},songs.associate{it.key to cat},emptyMap())}
   val inp=decideInputs(c);val sa=inp.sa;val ca=inp.ca;val lessS=inp.lessS;val lessC=inp.lessC
   val prefs=if(timeLearning(c))timePrefs(c) else emptyMap()
   val bucket=timeBucket(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
   val preferred=prefs[bucket].orEmpty()
-  val decided=Reco.decide(cands,mode,cat,exploreLevel(c),inp.mem,sa,ca,lessS,lessC,
+  val decided=Reco.decide(gated,mode,cat,exploreLevel(c),inp.mem,sa,ca,lessS,lessC,
    timeBonus={cand->if(cat.isEmpty()&&cand.category in preferred)4.0 else 0.0},
    now=System.currentTimeMillis(),seed=seed,target=target)
   return decided}
+ /** 护栏作品指纹(不喜欢/早跳/完播窗口):变体快照选择逐首过滤,护栏不放宽。 */
+ fun guardedWorkKeys(c:Context,mode:String):Set<String>{
+  val inp=decideInputs(c);val now=System.currentTimeMillis();val day=24L*3600*1000
+  return inp.mem.entries.filter{(_,m)->
+   m.dislikeUntil>now||m.earlyGuardUntil>now||m.lateGuardUntil>now||
+   (mode=="新鲜"&&m.lastComplete>0&&now-m.lastComplete<30*day)||
+   (mode=="默认"&&m.lastComplete>0&&now-m.lastComplete<7*day)}.map{it.key}.toSet()}
  data class MemorySummary(val totalListenMs:Long,val todayListenMs:Long,val heardSongs:Int,
   val topSingers:List<Pair<String,Double>>,val topCats:List<Pair<String,Double>>,
   val recent:List<Song>,val disliked:List<Song>,val timePrefs:Map<String,List<String>>)
