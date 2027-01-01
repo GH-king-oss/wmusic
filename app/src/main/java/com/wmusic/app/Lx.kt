@@ -679,11 +679,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   val m=msg?:"解析失败"
   return if(expiredRe.containsMatchIn(m))"该线路不可用，已自动换线" else m}
  @Volatile private var testSongCache:Song?=null
- fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false):String{
+ fun resolveUrl(c:Context,song:Song,quality:String="320k",prefetch:Boolean=false,fast:Boolean=false,token:Int=0,protect:Boolean=false,noCross:Boolean=false,budgetMs:Long=0):String{
   // 统一地址缓存400条:播放/预解析/下载谁解析谁存,命中直接出声不竞速
   UrlCache.get(song,quality)?.let{return it}
   val t0=System.currentTimeMillis();val errs=mutableListOf<String>()
-  val budget=if(prefetch)7000L else if(fast)9000L else 20000L
+  // 0.3.314首曲/备选短帽:noCross时只解析本平台(失败由备选歌曲接替,不做同歌跨平台搜索烧时间),budgetMs封顶总预算
+  val budget=if(budgetMs>0)budgetMs else if(prefetch)7000L else if(fast)9000L else 20000L
   val bg=prefetch||token==0 // 预解析/下载/无令牌调用都是后台,前台点播可随时取消让路
   fun remain()=budget-(System.currentTimeMillis()-t0)
   // 单次平台尝试:记平台级真实解析延迟+成功率(不是累计等待,不是ping);
@@ -754,7 +755,7 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
     .sortedBy{ResolveLedger.platformScore(c,it.source)}.take(3)}
   // 0.3.294:首选平台预计慢(真实延迟EWMA>1.5秒)时,跨平台搜索与首试并行跑,
   // 首试烧帽失败后候选已备好,不再串行多等1.8秒搜索;快平台不预搜,不抢带宽。
-  val altExec=if((fast||prefetch)&&firstCap>0&&platLat>1500)
+  val altExec=if(!noCross&&(fast||prefetch)&&firstCap>0&&platLat>1500)
    java.util.concurrent.Executors.newSingleThreadExecutor{r->
     Thread(r,"alt-search").apply{isDaemon=true}} else null
   val altFuture=altExec?.submit(java.util.concurrent.Callable<List<Song>>{findAlts(1800L)})
@@ -762,6 +763,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
   if(firstCap>0)attempt(song,minOf(firstCap,remain()))?.let{
    UrlCache.put(song,quality,it,song.source);return it}
   if(stale(token))throw IllegalStateException("已切歌,旧解析取消")
+  if(noCross){ // 首曲短帽:本平台失败立即抛,Player毫秒切已预解析备选,不跨平台搜同歌
+   // 已知过期平台(firstCap=0)不重烧同平台,直接切备选;首试快失败才同平台换源再试
+   if(firstCap>0&&remain()>=1200)attempt(song,remain())?.let{
+    UrlCache.put(song,quality,it,song.source);return it}
+   Stage.log(c,"resolve head fail fast "+errs.distinct().joinToString("；").take(300))
+   throw IllegalStateException("首曲解析失败,切备选")}
   // 跨平台:搜索帽1.8秒(旧版3秒且排在9秒烧完之后),候选按真实解析延迟排序取前3
   if(remain()>=1800){
    val alts=if(altFuture!=null)runCatching{altFuture.get(

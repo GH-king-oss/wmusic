@@ -198,10 +198,13 @@ object ResolveLedger{
    if(s.deadUntil>System.currentTimeMillis())" 过期冷却中" else ""}}
 }
 
-/** 平台自动识别：JS 在 inited 里声明支持什么平台，App 就显示什么平台，不写死。
- * 含咪咕/汽水/电台等未知平台；JS 若在 sources[平台].charts 里声明排行榜子目录
- * （可带 songs 列表），排行榜自动出现该平台与子目录。默认四平台只作兜底，
- * JS 声明的名称优先。声明按源文件存 prefs，重启后不依赖脚本先跑完才显示。 */
+/** 平台自动识别：JS 在 inited 里声明支持什么平台就登记什么，不写死。
+ * 排行榜列表定版：固定网易云/QQ音乐/酷狗音乐/酷我音乐/电台在前顺序不变，
+ * 其后仅当 JS 在 sources[平台] 声明子目录（charts/topLists/categories，
+ * 可带 songs 列表）才自动加进列表；没子目录不加、只参加搜索。
+ * 已知平台显示名锁死中文
+ * （0.3.314：刷新后 JS 声明的英文名/字母代码不许覆盖中文显示）。
+ * 声明按源文件存 prefs，重启后不依赖脚本先跑完才显示。 */
 data class PlatformInfo(val code:String,val name:String,
  val charts:List<Pair<String,String>> =emptyList(),
  val chartSongs:Map<String,List<Song>> =emptyMap(),
@@ -210,6 +213,14 @@ object PlatformRegistry{
  private val knownNames=mapOf("wy" to "网易云","tx" to "QQ音乐","kg" to "酷狗音乐",
   "kw" to "酷我音乐","mg" to "咪咕音乐","qs" to "汽水音乐","dt" to "电台",
   "local" to "本地")
+ // 0.3.314平台名改回中文:已知平台一律中文名,JS声明的字母代码(wy/tx/kg/kw等)
+ // 不得覆盖显示;未知平台声明名若就是代码本身也不显示字母,兜底"音乐平台",
+ // 声明了真实名称(如Spotify)的未知平台保留其名称。内部代码不变,只改显示。
+ fun displayName(code:String,declared:String=""):String{
+  knownNames[code]?.let{return it}
+  val n=declared.trim()
+  if(n.isEmpty()||n.equals(code,true)||n.lowercase() in knownNames.keys)return "音乐平台"
+  return n}
  // file -> (platform -> info)
  private val byFile=java.util.concurrent.ConcurrentHashMap<String,Map<String,PlatformInfo>>()
  @Volatile private var loaded=false
@@ -243,8 +254,7 @@ object PlatformRegistry{
            so.optString("album"),code,so.optInt("duration"),
            so.optString("cover").ifEmpty{so.optString("img")},"128k,320k,flac",so.toString())}
         if(list.isNotEmpty())songs[id]=list}}}}}
-   out[code]=PlatformInfo(code,
-    v.optString("name").ifBlank{knownNames[code]?:code.uppercase()},
+   out[code]=PlatformInfo(code,displayName(code,v.optString("name")),
     charts,songs,setOf(file))}
   return out}
  /** 脚本 inited 后调用：记录该源声明的全部平台（含未知平台），落盘。 */
@@ -288,30 +298,43 @@ object PlatformRegistry{
   return byFile.entries.filter{en==null||it.key in en}
    .mapNotNull{it.value[code]}.flatMap{it.chartSongs.values.flatten()}
    .distinctBy{it.id}}
- /** 全部平台：默认四平台兜底在前（带内置榜单），JS 新声明的平台随后自动出现。 */
+ /** 全部平台（内部登记，含无子目录的搜索平台）：固定四平台+电台在前，
+  * JS 新声明平台随后合并；排行榜是否显示由 chartPlatforms 按子目录过滤。 */
  fun all(c:Context):List<PlatformInfo>{
   init(c)
   val merged=linkedMapOf<String,PlatformInfo>()
   MusicApi.chartSources.forEach{(code,_,charts)->
    merged[code]=PlatformInfo(code,knownNames[code]?:code,charts)}
   // 电台平台：内置电台 JS 声明 dt，子目录=电台分类（190台按分类,全国+国际,欧洲整合一类）
-  val radioCats=RadioStations.categories()
+  // 传 c 读台单:prewarm 未跑 appCtxRef 为空时电台也不能从固定五项里掉出去
+  val radioCats=RadioStations.categories(c)
   if(radioCats.isNotEmpty())
    merged["dt"]=PlatformInfo("dt","电台",radioCats.map{it to it})
-  byFile.values.forEach{map->map.values.forEach{p->
+  // 只合并启用源的声明:停用源声明的平台不进列表(启用集未同步时按全部算,不误杀)
+  val en=enabledFiles
+  byFile.entries.filter{en==null||it.key in en}.forEach{(_,map)->map.values.forEach{p->
    val old=merged[p.code]
-   merged[p.code]=if(old==null)p else PlatformInfo(p.code,
-    // JS 声明的名称优先于兜底名（电台保持“电台”）
-    if(p.code=="dt")"电台" else p.name,
+   merged[p.code]=if(old==null)
+    PlatformInfo(p.code,displayName(p.code,p.name),p.charts,p.chartSongs,p.fromFiles)
+    else PlatformInfo(p.code,displayName(p.code,p.name),
     // 子目录取并集：内置目录不丢，JS 新子目录自动追加
     (old.charts+p.charts).distinctBy{it.second},
     old.chartSongs+p.chartSongs,old.fromFiles+p.fromFiles)}}
   return merged.values.toList()}
- /** 排行榜显示的平台：有子目录的才进排行榜（默认四平台+电台+JS声明带榜单的新平台）。 */
- fun chartPlatforms(c:Context):List<PlatformInfo> = all(c).filter{it.charts.isNotEmpty()}
+ /** 排行榜显示的平台（0.3.314定版）：前面固定五项顺序不变——
+  * 网易云/QQ音乐/酷狗音乐/酷我音乐/电台；后面自动识别：启用源声明带
+  * 子目录（charts/topLists/categories 解析出非空 charts）才自动加进列表，
+  * 没子目录（如咪咕mg/汽水qs只声明解析）不加、不给「推荐」子目录，
+  * 只参加搜索（searchJobs 走 declaredCodes，不受此处过滤影响）。
+  * 停用源声明不算数（all已按启用集过滤，其子目录也不合并进来）。 */
+ fun chartPlatforms(c:Context):List<PlatformInfo>{
+  val fixed=listOf("wy","tx","kg","kw","dt")
+  return all(c).filter{it.charts.isNotEmpty()}
+   .sortedBy{fixed.indexOf(it.code).let{i->if(i<0)fixed.size else i}}}
  fun label(code:String):String{
-  byFile.values.forEach{map->map[code]?.let{return it.name}}
-  return knownNames[code]?:code}
+  knownNames[code]?.let{return it}
+  byFile.values.forEach{map->map[code]?.let{return displayName(code,it.name)}}
+  return displayName(code)}
 }
 
 /** 内置电台 190 台（全国76+国际114，欧洲整合一类）：台单在 assets/lx-radio.js
@@ -345,7 +368,7 @@ object RadioStations{
   if(linesCache==null)stations(c)
   return linesCache?.get(name)?.filter{it.startsWith("http")}.orEmpty()}
  @Volatile var appCtxRef:Context?=null
- fun categories():List<String> = stations().map{it.first}.distinct()
+ fun categories(c:Context?=null):List<String> = stations(c).map{it.first}.distinct()
  fun songs(category:String):List<Song> = stations().filter{it.first==category}
   .map{(cat,name,_)->Song(name,name,"直播电台",cat,"dt",0,"","128k",cat)}
 }

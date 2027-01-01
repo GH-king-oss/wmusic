@@ -357,6 +357,8 @@ object GoldPool{
     .put("at",v.first).put("source_layer","gold").put("songs",sa))}
   atomicWrite(File(dir(c),"first_track_index.json"),ia.toString())}}
  private fun cooled(song:Song)= (cooldown[song.key]?:0L)>System.currentTimeMillis()
+ /** 成品索引点击过滤用:只读内存冷却表,不触发load文件IO。 */
+ fun isCooled(song:Song)=cooled(song)
  /** 失败负缓存+冷却30分钟:同一首不重复进首条;Player连跳3首后切fallback */
  fun markFailed(c:Context,song:Song){load(c)
   cooldown[song.key]=System.currentTimeMillis()+30*60*1000L

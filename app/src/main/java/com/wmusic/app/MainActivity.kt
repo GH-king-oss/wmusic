@@ -225,9 +225,9 @@ object RadioEngine{
   Thread{while(true){runCatching{Brain.warmDecideCache(ctx)};runCatching{Thread.sleep(25000)}}}.apply{isDaemon=true;name="brain-warm"}.start() // decide输入预填充+周期刷新,点击毫秒级
   chartIds.take(5).forEach{id->Thread{runCatching{MusicApi.chart(id,3000)}}
    .apply{isDaemon=true;name="chart-prewarm"}.start()}
-  // 0.3.312第一批:首曲靠包内预置索引(零搜索)+开机串行预解析首曲/备选;
-  // 撤307开机53类x2造池洪峰(106任务抢带宽堵首曲解析)。金池只在20秒后后台
-  // 补主页4类供续批,其余分类点击后延时造池,不挡首曲出声。
+  // 0.3.314本地秒播:成品歌单索引常驻(分类x模式+模式,后台重建)+队首/备选
+  // 提前解析锁定实际队首;点击O(1)取成品队列,零搜索零IO。金池只在20秒后
+  // 后台补主页4类供续批,其余分类点击后延时造池,不挡首曲出声。
   GoldPool.seedLoad(ctx)
   Player.preResolveSeedIndex(ctx)
   val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
@@ -265,35 +265,112 @@ object RadioEngine{
    result.reasons+(head.key to (result.reasons[head.key]?:"风格接近")),
    result.categories+(head.key to (result.categories[head.key]?:cat)),
    result.slots+(head.key to (result.slots[head.key]?:"fit")))}
- /** 种子组队(0.3.312):种子候选一律过Brain.decide护栏(不喜欢/减少歌手/风格硬过滤,
-  * 熟悉/新鲜按模式配额区分,不绕过);首曲优先已预解析缓存命中者,其次解析成本最低者,
-  * 再按解析成本挑,备选不同音源并行预解析。护栏全滤空返回null落回金池路径。 */
- private fun seedDecide(ctx:android.content.Context,cands:List<Reco.Candidate>,mode:String,
-  cat:String,batch:Long,target:Int):Reco.Result?{
-  if(cands.isEmpty())return null
-  val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+(cat+mode).hashCode(),target=target)
-  if(result.songs.isEmpty())return null
+ // ===== 0.3.314 成品歌单索引常驻(本地秒播完整方案,全新) =====
+ // 后台预先把每个 分类x模式 / 纯模式 的成品队列组好常驻内存(候选=包内种子
+ // 索引+本地金池+熟歌,过Brain.decide护栏/配额,不绕过不喜欢/减少歌手/风格);
+ // 队首在组队时锁定(已缓存优先,否则前8首解析成本最低),备选=队列第2/3首
+ // (优先不同音源/低成本),预解析目标与实际队首严格同一批歌。点击只做
+ // ConcurrentHashMap O(1)定位+内存过滤,零搜索/零文件IO/零DB/零decide,毫秒出单;
+ // 后台每5分钟重建成品+补预解析,续批走原refill后台补队列,不挡首曲。
+ private val finished=java.util.concurrent.ConcurrentHashMap<String,Reco.Result>()
+ private val finishedBuildLock=Object()
+ private val clickCounters=java.util.concurrent.ConcurrentHashMap<String,java.util.concurrent.atomic.AtomicLong>()
+ @Volatile var finishedBuiltAt=0L;private set
+ /** 点击批次号走内存计数,不再点歌时写DB取种子(零IO);续批仍用持久种子。 */
+ fun clickBatch(key:String):Long=
+  clickCounters.getOrPut(key){java.util.concurrent.atomic.AtomicLong(0)}.incrementAndGet()
+ private fun finishedKey(cat:String,mode:String)="$cat|$mode"
+ private fun lockHead(ctx:android.content.Context,result:Reco.Result):Reco.Result{
+  if(result.songs.isEmpty())return result
   val quality=Store.getStr(ctx,"quality","320k")
-  val head=result.songs.firstOrNull{UrlCache.get(it,quality)!=null}
-   ?:result.songs.take(8).minByOrNull{resolveCost(ctx,it)}?:result.songs.first()
-  val queue=listOf(head)+result.songs.filter{it.key!=head.key}
-  return Reco.Result(queue,result.reasons,result.categories,result.slots)}
+  val head=result.songs.firstOrNull{UrlCache.get(it,quality)!=null&&!Player.headRecentlyFailed(it.key)}
+   ?:result.songs.take(8).filter{!Player.headRecentlyFailed(it.key)}
+     .minByOrNull{resolveCost(ctx,it)}
+   ?:result.songs.first()
+  val backups=result.songs.take(10).filter{it.key!=head.key}
+   .sortedWith(compareBy({s:Song->if(s.source==head.source)1 else 0},
+    {s:Song->resolveCost(ctx,s)})).take(2)
+  val rest=result.songs.filter{s->s.key!=head.key&&backups.none{it.key==s.key}}
+  return Reco.Result(listOf(head)+backups+rest,result.reasons,result.categories,result.slots)}
+ private fun buildFinishedOne(ctx:android.content.Context,cat:String,mode:String):Reco.Result?{
+  val key=finishedKey(cat,mode)
+  synchronized(finishedBuildLock){
+   val cands=if(cat.isNotEmpty()){
+    val seed=GoldPool.seedSongs(ctx,cat)
+    (seed.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+
+     GoldPool.candidates(ctx,cat)).distinctBy{it.song.key}
+   }else{
+    val seed=GoldPool.seedModeSongs(ctx)
+     .shuffled(kotlin.random.Random(mode.hashCode().toLong()*1000003L))
+    val familiar=if(mode=="新鲜")emptyList() else Brain.familiarSeed(ctx,40)
+     .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
+    (seed.mapIndexed{r,(c,song)->Reco.Candidate(song,"search",c,r)}+
+     familiar+GoldPool.allCandidates(ctx)).distinctBy{it.song.key}}
+   if(cands.isEmpty())return null
+   val result=Brain.decide(ctx,cands,mode,cat,
+    seed=(cat+mode).hashCode().toLong()*1000003L,
+    target=if(cat.isNotEmpty())FIRST_CAT else FIRST_MODE)
+   if(result.songs.isEmpty())return null
+   val locked=lockHead(ctx,result);finished[key]=locked;return locked}}
+ /** 后台重建全部成品队列:已选分类/主页4类x三模式与纯模式优先,其余分类随后。 */
+ fun rebuildFinished(ctx:android.content.Context){
+  val t0=System.currentTimeMillis();var built=0
+  val modes=listOf("默认","熟悉","新鲜")
+  val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
+  val sel=Store.getStr(ctx,"home_cat","")
+  val cats=MusicCats.map{it.name}
+  val pri=(listOf(sel)+home4).distinct().filter{it in cats}
+  pri.forEach{cat->modes.forEach{m->if(buildFinishedOne(ctx,cat,m)!=null)built++}}
+  modes.forEach{m->if(buildFinishedOne(ctx,"",m)!=null)built++}
+  cats.filter{it !in pri}.forEach{cat->modes.forEach{m->
+   if(buildFinishedOne(ctx,cat,m)!=null)built++}}
+  finishedBuiltAt=System.currentTimeMillis()
+  Stage.log(ctx,"finished index built n=$built/${finished.size} ms=${finishedBuiltAt-t0}")}
+ /** 预解析目标=成品队列队首+备选(顺序:优先分类三模式/纯模式在前,其余分类
+  * 默认队首+备选、再其它模式队首),与点击实际队首严格对齐。 */
+ fun finishedHeads(ctx:android.content.Context):List<Song>{
+  val modes=listOf("默认","熟悉","新鲜")
+  val home4=listOf("甜美女声","DJ/电音","浪漫情歌","深夜电台")
+  val sel=Store.getStr(ctx,"home_cat","")
+  val cats=MusicCats.map{it.name}
+  val pri=(listOf(sel)+home4).distinct().filter{it in cats}
+  val rest=cats.filter{it !in pri}
+  val out=mutableListOf<Song>()
+  pri.forEach{cat->modes.forEach{m->finished[finishedKey(cat,m)]?.songs?.take(3)?.let{out+=it}}}
+  modes.forEach{m->finished[finishedKey("",m)]?.songs?.take(3)?.let{out+=it}}
+  rest.forEach{cat->finished[finishedKey(cat,"默认")]?.songs?.take(3)?.let{out+=it}}
+  rest.forEach{cat->listOf("熟悉","新鲜").forEach{m->
+   finished[finishedKey(cat,m)]?.songs?.firstOrNull()?.let{out+=it}}}
+  return out.distinctBy{it.key}}
+ /** 点击取成品队列:O(1)定位,零搜索零IO。队首优先在前6首里轮换已预解析
+  * 就绪者(地址缓存命中);无就绪者用锁定的成品队首(预解析目标同一首),
+  * 刚失败的跳过。整队随队首轮换,备选即队首后两首。成品未建好时只建本键
+  * (本地候选decide,仍零搜索),建不出返回null落回金池/fallback路径。 */
+ fun fetchFinished(ctx:android.content.Context,cat:String,mode:String):Reco.Result?{
+  val base=finished[finishedKey(cat,mode)]?:buildFinishedOne(ctx,cat,mode)?:return null
+  val songs=base.songs.filter{!GoldPool.isCooled(it)}
+  if(songs.isEmpty())return null
+  val quality=Store.getStr(ctx,"quality","320k")
+  val seg=songs.take(6)
+  val ready=seg.filter{UrlCache.get(it,quality)!=null&&!Player.headRecentlyFailed(it.key)}
+  val n=clickBatch("fin_${cat}_$mode")
+  val head=if(ready.isNotEmpty())ready[(n%ready.size).toInt()]
+   else seg.firstOrNull{!Player.headRecentlyFailed(it.key)}?:songs.first()
+  val idx=songs.indexOfFirst{it.key==head.key}.coerceAtLeast(0)
+  val queue=songs.drop(idx)+songs.take(idx)
+  return Reco.Result(queue,base.reasons,base.categories,base.slots)}
  fun fetchCategory(ctx:android.content.Context,cat:String,batch:Long,mode:String,
   onProvisional:(List<Song>)->Unit={},seedFirst:Boolean=false):Reco.Result{
-  // 点击短路(0.3.312):只读包内种子索引+本地池,零搜索毫秒出队马上播;
-  // 续批(seedFirst=false)走原池/decide不重复种子批。
+  // 点击短路(0.3.314成品索引):O(1)取常驻成品队列,零搜索零IO毫秒出单;
+  // 队首+备选提前解析锁定同一批歌。续批(seedFirst=false)走原池/decide。
   if(seedFirst){
    val t0=System.currentTimeMillis()
-   val seed=GoldPool.seedSongs(ctx,cat)
-   val poolC=GoldPool.candidates(ctx,cat)
-   val cands=(seed.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+poolC)
-    .distinctBy{it.song.key}
-   val decided=seedDecide(ctx,cands,mode,cat,batch,FIRST_CAT)
-   if(decided!=null){
+   val decided=fetchFinished(ctx,cat,mode)
+   if(decided!=null&&decided.songs.isNotEmpty()){
     onProvisional(decided.songs.take(3))
     Thread{Thread.sleep(10000);GoldPool.buildAsync(ctx,cat,::strictCatFilter)}
      .apply{isDaemon=true;name="gold-cat-later"}.start()
-    Stage.log(ctx,"seed hit cat=$cat mode=$mode batch=$batch head=${decided.songs.first().name} ms=${System.currentTimeMillis()-t0}")
+    Stage.log(ctx,"finished hit cat=$cat mode=$mode batch=$batch head=${decided.songs.first().name} ms=${System.currentTimeMillis()-t0}")
     return decided}}
   // 0.3.295金池秒播:点击只读本地first_track_index+gold_pool,不实时搜平台;
   // 索引命中本地组队(<500ms),过期后台刷新;未命中后台造池并等800ms硬超时,
@@ -353,21 +430,14 @@ object RadioEngine{
   return frontProvisional(result,prov,cat,ctx)}
  fun fetchMode(ctx:android.content.Context,mode:String,batch:Long,
   onProvisional:(List<Song>)->Unit={},seedFirst:Boolean=false):Reco.Result{
-  // 模式点击短路(0.3.312):音乐类种子(每类前3)+本地池毫秒出队零搜索;
-  // 熟悉/默认注入熟歌候选由decide配额选,新鲜不注入熟歌;续批走原路径。
+  // 模式点击短路(0.3.314成品索引):O(1)取常驻成品队列,零搜索零IO毫秒出单;
+  // 熟歌候选在后台组队时已注入(新鲜不注入),点击不再读DB/decide;续批走原路径。
   if(seedFirst){
    val t0=System.currentTimeMillis()
-   val seed=GoldPool.seedModeSongs(ctx)
-    .shuffled(kotlin.random.Random(batch*1000003L+mode.hashCode()))
-   val familiar=if(mode=="新鲜")emptyList() else Brain.familiarSeed(ctx,40)
-    .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
-   val poolC=GoldPool.allCandidates(ctx)
-   val cands=(seed.mapIndexed{r,(cat,song)->Reco.Candidate(song,"search",cat,r)}+
-    familiar+poolC).distinctBy{it.song.key}
-   val decided=seedDecide(ctx,cands,mode,"",batch,FIRST_MODE)
-   if(decided!=null){
+   val decided=fetchFinished(ctx,"",mode)
+   if(decided!=null&&decided.songs.isNotEmpty()){
     onProvisional(decided.songs.take(3))
-    Stage.log(ctx,"seed mode hit mode=$mode batch=$batch head=${decided.songs.first().name} ms=${System.currentTimeMillis()-t0}")
+    Stage.log(ctx,"finished mode hit mode=$mode batch=$batch head=${decided.songs.first().name} ms=${System.currentTimeMillis()-t0}")
     return decided}}
   // 金池/首条索引够量时三模式点击本地组队毫秒出,不等网络;不足才走原多路(搜索词全换金词)
   val poolCands=(GoldPool.allCandidates(ctx)+GoldPool.indexCandidates(ctx))
@@ -490,8 +560,8 @@ object RadioEngine{
      val m=Store.getStr(ctx,"home_mode","默认");val cat=Store.getStr(ctx,"home_cat","")
      Player.beginPending(m+"模式");scope.launch{
       val result=withContext(Dispatchers.IO){runCatching{
-       if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"),{Player.preResolveProvisional(ctx,it)},seedFirst=true)
-       else RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m,{Player.preResolveProvisional(ctx,it)},seedFirst=true)}.getOrNull()}
+       if(cat.isEmpty())RadioEngine.fetchMode(ctx,m,RadioEngine.clickBatch("mode_$m"),{Player.preResolveProvisional(ctx,it)},seedFirst=true)
+       else RadioEngine.fetchCategory(ctx,cat,RadioEngine.clickBatch("cat_$cat"),m,{Player.preResolveProvisional(ctx,it)},seedFirst=true)}.getOrNull()}
       if(result!=null&&result.songs.isNotEmpty())
        Player.playListV2(ctx,result.songs,0,refill=radioRefillFn(ctx,m,cat),type="radio",
         reasons=result.reasons,catMap=result.categories,slots=result.slots,modeName=m,category=cat)
@@ -903,10 +973,11 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   val m=mode;val gen=pickGen.incrementAndGet();Store.putStr(ctx,"home_mode",m)
   Player.beginPending(m+" · "+cat);goPlay()
   radioScope.launch{
-   val result=withContext(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat)
-    var r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m,{Player.preResolveProvisional(ctx,it)},seedFirst=true)
-    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,Brain.nextSeed(ctx,"cat_$cat"),m,{Player.preResolveProvisional(ctx,it)})
+   val result=withContext(Dispatchers.IO){runCatching{
+    var r=RadioEngine.fetchCategory(ctx,cat,RadioEngine.clickBatch("cat_$cat"),m,{Player.preResolveProvisional(ctx,it)},seedFirst=true)
+    if(r.songs.isEmpty())r=RadioEngine.fetchCategory(ctx,cat,RadioEngine.clickBatch("cat_$cat"),m,{Player.preResolveProvisional(ctx,it)})
     r}.getOrNull()}
+   radioScope.launch(Dispatchers.IO){runCatching{Brain.onCategory(ctx,cat)}} // 分类亲和记录移出点击链路,后台记
    catTick++
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
@@ -918,8 +989,8 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
   if(cat.isNotEmpty()){playCategory(cat);return} // 已选分类时点模式=新模式+原分类
   val gen=pickGen.incrementAndGet();Player.beginPending(m+"模式");goPlay();radioScope.launch{
    val result=withContext(Dispatchers.IO){runCatching{
-    var r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"),{Player.preResolveProvisional(ctx,it)},seedFirst=true)
-    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,Brain.nextSeed(ctx,"mode_$m"),{Player.preResolveProvisional(ctx,it)})
+    var r=RadioEngine.fetchMode(ctx,m,RadioEngine.clickBatch("mode_$m"),{Player.preResolveProvisional(ctx,it)},seedFirst=true)
+    if(r.songs.isEmpty())r=RadioEngine.fetchMode(ctx,m,RadioEngine.clickBatch("mode_$m"),{Player.preResolveProvisional(ctx,it)})
     r}.getOrNull()}
    if(gen!=pickGen.get())return@launch
    if(result==null||result.songs.isEmpty()){Player.loading=false;Player.pendingLabel=""
@@ -1049,7 +1120,7 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
  var songs by remember{mutableStateOf<List<Song>>(emptyList())}
  var loading by remember{mutableStateOf(false)}
  val commonCats=listOf("热歌榜","新歌榜","飙升榜","电音榜","说唱榜")
- // 平台自动识别:默认四平台兜底+JS声明的新平台(咪咕/汽水/电台等)与子目录自动出现,不写死
+ // 平台列表定版:固定网易云/QQ音乐/酷狗音乐/酷我音乐/电台在前,后面仅带子目录(charts/topLists/categories)的声明平台自动加,无子目录不加只参加搜索
  var platforms by remember{mutableStateOf<List<PlatformInfo>>(
   MusicApi.chartSources.map{(code,name,charts)->PlatformInfo(code,name,charts)})} // 内置兜底先显示,JS声明后合并,不变空
  LaunchedEffect(Unit){val declared=withContext(Dispatchers.IO){

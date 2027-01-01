@@ -203,10 +203,10 @@ object MusicApi{
  // 网易云榜单 id：热歌/新歌/飙升/原创
  // 各音源排行榜（2026-12-24 接口实测有数据才列）：网易15/QQ13/酷狗5/酷我7
  val chartSources=listOf(
-  Triple("wy","网易",listOf("热歌榜" to "3778678","新歌榜" to "3779629","飙升榜" to "19723756","原创榜" to "2884035","说唱榜" to "991319590","电音榜" to "10520166","抖音榜" to "2250011882","国风榜" to "5059642708","ACG榜" to "3001835560","古典榜" to "71384707","民谣榜" to "5059661515","摇滚榜" to "5059633707","Billboard" to "60198","UK榜" to "180106","Oricon" to "60131")),
-  Triple("tx","QQ",listOf("热歌榜" to "26","新歌榜" to "27","飙升榜" to "62","原创榜" to "52","流行指数" to "4","内地榜" to "5","DJ舞曲" to "63","国风榜" to "65","动漫榜" to "72","KTV榜" to "101","Billboard" to "108","UK榜" to "107","日本榜" to "105","韩国榜" to "129")),
-  Triple("kg","酷狗",listOf("TOP500" to "8888","飙升榜" to "6666","网络红歌" to "23784","DJ热歌" to "24971","说唱榜" to "44412")),
-  Triple("kw","酷我",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
+  Triple("wy","网易云",listOf("热歌榜" to "3778678","新歌榜" to "3779629","飙升榜" to "19723756","原创榜" to "2884035","说唱榜" to "991319590","电音榜" to "10520166","抖音榜" to "2250011882","国风榜" to "5059642708","ACG榜" to "3001835560","古典榜" to "71384707","民谣榜" to "5059661515","摇滚榜" to "5059633707","Billboard" to "60198","UK榜" to "180106","Oricon" to "60131")),
+  Triple("tx","QQ音乐",listOf("热歌榜" to "26","新歌榜" to "27","飙升榜" to "62","原创榜" to "52","流行指数" to "4","内地榜" to "5","DJ舞曲" to "63","国风榜" to "65","动漫榜" to "72","KTV榜" to "101","Billboard" to "108","UK榜" to "107","日本榜" to "105","韩国榜" to "129")),
+  Triple("kg","酷狗音乐",listOf("TOP500" to "8888","飙升榜" to "6666","网络红歌" to "23784","DJ热歌" to "24971","说唱榜" to "44412")),
+  Triple("kw","酷我音乐",listOf("热歌榜" to "16","新歌榜" to "17","飙升榜" to "93","抖音榜" to "158","先锋榜" to "104","热评榜" to "284","铃声榜" to "292")))
  val charts=chartSources[0].third
  // 搜索结果内存缓存(10分钟):同关键词重复搜/返回再搜秒出,不再四平台重跑一遍
  private val searchCache=object:LinkedHashMap<String,Pair<Long,List<Song>>>(32,0.75f,true){
@@ -493,9 +493,28 @@ object MusicApi{
  fun chartByCtx(c:Context,source:String,id:String):List<Song>{
   if(source=="dt"){RadioStations.stations(c);return chartBy(source,id)}
   if(source in listOf("wy","tx","kg","kw"))return chartBy(source,id)
-  // JS声明带songs的新平台子目录直接显示;没带歌曲列表的只显示目录,点开为空如实提示
-  return PlatformRegistry.all(c).firstOrNull{it.code==source}
-   ?.chartSongs?.get(id)?:emptyList()}
+  // 定版:无子目录平台不进排行榜列表(无「推荐」子目录),只参加搜索;
+  // 能走到这里的自动平台必带声明子目录,按子目录取歌/搜索兜底
+  val declared=PlatformRegistry.all(c).firstOrNull{it.code==source}
+  val songs=declared?.chartSongs?.get(id)
+  if(!songs.isNullOrEmpty())return songs
+  // 声明了子目录但没带歌曲的咪咕/汽水:按子目录名搜索兜底,不空屏
+  if(source=="mg"||source=="qs")return recommend(source,id)
+  return emptyList()}
+ /** 声明平台推荐:该平台搜索热歌/流行,接口空回时回退JS声明自带歌曲。 */
+ private fun recommend(source:String,keyword:String="热歌"):List<Song>{
+  val kw=keyword.ifBlank{"热歌"}
+  val out=when(source){
+   "mg"->searchMg(kw,1,8000)
+   "qs"->searchQs(kw,1,8000)
+   else->searchDeclared(source,kw)}
+  if(out.isNotEmpty())return out.distinctBy{it.name+"|"+it.singer}.take(50)
+  val alt=when(source){
+   "mg"->searchMg("流行",1,8000)
+   "qs"->searchQs("流行",1,8000)
+   else->emptyList()}
+  return (alt+PlatformRegistry.declaredSongs(source))
+   .distinctBy{it.name+"|"+it.singer}.take(50)}
  private fun chartTx(id:String):List<Song>{
   val j=JSONObject(Net.get("https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?g_tk=5381&uin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=h5&needNewCode=1&tpl=3&page=detail&type=top&topid=$id",mapOf("Referer" to "https://y.qq.com")))
   val arr=j.optJSONArray("songlist")?:JSONArray();val out=mutableListOf<Song>()
