@@ -419,7 +419,7 @@ object GoldPool{
   return out}
  /** fallback链:相似分类金池热歌(其它分类池) -> 全局(调用方再接榜单/熟歌);不混入gold池 */
  fun fallbackSongs(c:Context,cat:String,limit:Int=20,
-  exclude:Set<String>=emptySet()):List<Song>{load(c)
+  exclude:Set<String> =emptySet()):List<Song>{load(c)
   // 上一批零重合硬排除(0.3.316二次回炉):fallback本身统一剔除上一批+
   // 调用方排除集(skipFailed传电台全部历史+当前队列),过滤在take(limit)
   // 之前,被排除的热门歌不占名额,后面干净的歌顶上,不少出也不重复。

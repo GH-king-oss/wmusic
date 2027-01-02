@@ -367,7 +367,7 @@ object RadioStations{
   * 检查函数(isRadioScript/importedScript/radioScriptCount)逐份试脚本时
   * 不污染生效台单的线路缓存;只有stations()选定生效台单后才同源写缓存。 */
  private fun parseStations(text:String):
-  Pair<List<Triple<String,String,String>>,Map<String,List<String>>>=
+  Pair<List<Triple<String,String,String>>,Map<String,List<String>>> =
   runCatching{
    val empty=emptyList<Triple<String,String,String>>() to
     emptyMap<String,List<String>>()

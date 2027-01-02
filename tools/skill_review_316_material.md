@@ -270,3 +270,24 @@ batch316_rework2_lab 94/94、batch316_rework3_lab 61/61 ALL PASS。
 保留、内置是否不复活；原声开至臻是否直接生效、切原声/切回
 音效/杀进程重开至臻状态是否保留；原声+至臻与各音效+至臻同歌
 同音量听感（响度/低频/临场/破音），人声+至臻低频是否过量。
+
+## 构建失败修复（Run #364 / 53246466155，commit 1788bfd）
+
+- 首条 error 注解：GoldPool.kt:421 Function 'fallbackSongs' without
+  a body must be abstract。根因：泛型闭合 `>` 紧贴赋值 `=` 写成
+  `Set<String>=emptySet()`，Kotlin 词法把 `>=` 当比较运算符，
+  解析在 `=` 处报 Expecting a '>'，函数体被吞、连带报无函数体。
+  同类共 6 处（0.3.315 两次失败 Variants heads 亦同因）：
+  GoldPool fallbackSongs 参数默认值、Speed parseStations 返回类型
+  `Map<String,List<String>>>=`、Variants lastBatch/poolFor/select
+  参数默认值/heads 返回类型。修复仅在 `>` 与 `=` 间加一个空格
+  （`> =`），不改功能/UI/版本号（仍 0.3.316/616）。
+- 本机验证：临时装 Temurin JRE17 + kotlinc 2.0.21（与 CI 同版）
+  全量编译 15 个 kt：修复前 syntax error 集中于上述 6 处；
+  修复后 syntax/without-a-body 错误为 0。加 android.jar
+  (platform-35) 后 Brain/GoldPool/Speed/Variants/Core/Reco 等
+  11 文件零错误；Dsp/Lx/Player/MainActivity 剩余报错均为本机缺
+  media3/quickjs/coroutines/compose 库的连带 unresolved，
+  非本次改动引入，CI 为准。
+- 实验室复跑：batch316 五套 + master316 全部 ALL PASS，无回归。
+- 待 CI 构建结果与真机验证，不宣称已修好。

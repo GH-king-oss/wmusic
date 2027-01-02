@@ -59,7 +59,7 @@ object VariantStore{
   if(songs.isEmpty())return;loadRecent(c)
   synchronized(lastBatchFps){songs.forEach{lastBatchFps+=Reco.workKey(it)}}
   saveRecent(c)}
- fun lastBatch():Set<String>=synchronized(lastBatchFps){lastBatchFps.toSet()}
+ fun lastBatch():Set<String> =synchronized(lastBatchFps){lastBatchFps.toSet()}
  /** 带Context读上一批:先确保持久化记账已加载,冷启动成品兜底不读空集放行。 */
  fun lastBatch(c:Context):Set<String>{loadRecent(c);return lastBatch()}
  fun poolSize(cat:String)=pools[cat]?.size?:0
@@ -113,7 +113,7 @@ object VariantStore{
  fun keyCount()=families.size
  fun variantCount(key:String)=families[key]?.size?:0
 
- private fun poolFor(cat:String):List<Song>=
+ private fun poolFor(cat:String):List<Song> =
   if(cat.isNotEmpty())pools[cat].orEmpty()
   else pools.entries.filter{it.key !in nonMusicCats}
    .flatMap{it.value}.distinctBy{Reco.workKey(it)}
@@ -125,7 +125,7 @@ object VariantStore{
   * 被连点新点击作废/加载失败未开播,提前记账会顶掉真正在播批的硬排除;
   * lastBatch只认实际开播(Player.playListV2新批/换一批/播完切换)。
   * record=false连轮换窗口也不记(下一批预备)。 */
- fun select(c:Context,cat:String,mode:String,exclude:Set<String>=emptySet(),
+ fun select(c:Context,cat:String,mode:String,exclude:Set<String> =emptySet(),
   record:Boolean=true):Reco.Result?{
   if(!loaded)runCatching{load(c)} // 冷启动首点同步读快照,不等后台预热
   if(!loaded)return null
@@ -217,6 +217,6 @@ object VariantStore{
   for(vIdx in 0 until 2)restKeys.forEach{k->
    add(families[k]?.getOrNull(vIdx)?.queue?.firstOrNull())}
   return out}
- fun heads():List<Song>=families.values.flatMap{fam->fam.mapNotNull{it.queue.firstOrNull()}}
+ fun heads():List<Song> =families.values.flatMap{fam->fam.mapNotNull{it.queue.firstOrNull()}}
   .distinctBy{it.key}
 }
