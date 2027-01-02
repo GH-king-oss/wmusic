@@ -8,8 +8,18 @@ import org.json.JSONObject
  * 谁解析谁存、处处复用。键=歌曲键+音质档，同音质竞速不降档，缓存也不串档。 */
 object UrlCache{
  private data class Entry(val url:String,val at:Long,val from:String)
- private val map=object:LinkedHashMap<String,Entry>(64,0.75f,true){
-  override fun removeEldestEntry(e:MutableMap.MutableEntry<String,Entry>)=size>400}
+ private val map=LinkedHashMap<String,Entry>(64,0.75f,true)
+ // 队首地址钉住区(0.3.316):162键x2套队首预解析地址钉住不被普通LRU挤掉,
+ // 点击命中直接出声;钉住区上限400,普通区400,总上限800。TTL过期照常失效
+ // 由预解析周期刷新,不靠钉住续命过期地址。
+ private val pinned=java.util.Collections.synchronizedSet(mutableSetOf<String>())
+ fun pinHeads(songs:List<Song>,quality:String){
+  synchronized(pinned){pinned.clear();songs.forEach{pinned+=key(it,quality)}}}
+ fun pinnedCount()=synchronized(pinned){pinned.size}
+ private fun trimLocked(){
+  while(map.size>400+pinned.size){
+   val eldest=map.keys.firstOrNull{it !in pinned}?:break
+   map.remove(eldest)}}
  private const val TTL=15*60*1000L
  @Volatile var hits=0;@Volatile var misses=0
  private fun key(song:Song,quality:String)=song.key+"|"+quality
@@ -21,7 +31,8 @@ object UrlCache{
   else{hits++;e.url}}
  fun put(song:Song,quality:String,url:String,from:String=""){
   if(!url.startsWith("http")||NoticeGuard.knownPath(url))return // 提示音频不进缓存
-  synchronized(map){map[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)}}
+  synchronized(map){map[key(song,quality)]=Entry(url,System.currentTimeMillis(),from)
+   trimLocked()}}
  fun invalidate(song:Song,quality:String){synchronized(map){map.remove(key(song,quality))}}
  fun size()=synchronized(map){map.size}
  // 第2次:地址年龄(滚动窗口临过期刷新)+备用地址槽(失效三级切换第一级)+清理
@@ -347,7 +358,40 @@ object RadioStations{
  @Volatile private var cache:List<Triple<String,String,String>>?=null // category,name,url
  @Volatile private var linesCache:Map<String,List<String>>?=null // 台名->全部线路(首选在前)
  fun invalidate(){cache=null;linesCache=null}
- /** 用户导入的电台JS(启用源里含STATIONS台单的脚本,手动导入排前优先);
+ // 真台单声明才算电台JS:注释/变量名里带STATIONS子串不劫持台单(0.3.316
+ // Skill阻断);且台单须能解析出有效台行,解析不出跳过该脚本看下一份。
+ private val stationsDecl=Regex("""(?m)^\s*(?:var|let|const)\s+STATIONS\s*=\s*\[""")
+ fun isRadioScript(text:String):Boolean=stationsDecl.containsMatchIn(text)&&
+  parseStations(text).first.isNotEmpty()
+ /** 纯解析无副作用(0.3.316回炉):只返回台行+线路表,绝不写linesCache。
+  * 检查函数(isRadioScript/importedScript/radioScriptCount)逐份试脚本时
+  * 不污染生效台单的线路缓存;只有stations()选定生效台单后才同源写缓存。 */
+ private fun parseStations(text:String):
+  Pair<List<Triple<String,String,String>>,Map<String,List<String>>>=
+  runCatching{
+   val empty=emptyList<Triple<String,String,String>>() to
+    emptyMap<String,List<String>>()
+   val m=stationsDecl.find(text)?:return@runCatching empty
+   val arrStart=text.indexOf('[',m.range.first)
+   val arrEnd=text.indexOf("];",arrStart)
+   if(arrStart<0||arrEnd<0)return@runCatching empty
+   val a=JSONArray(text.substring(arrStart,arrEnd+1))
+   val parsed=List(a.length()){i->val o=a.optJSONObject(i)
+     ?:return@List Triple("","","") to emptyList<String>()
+    val urls=o.optJSONArray("urls")?.let{u->List(u.length()){u.optString(it)}}
+     ?.filter{it.startsWith("http")}?.distinct().orEmpty()
+    val lineUrls=urls.ifEmpty{
+     o.optJSONArray("lines")?.let{u->List(u.length()){
+      u.optJSONObject(it)?.optString("url")?:""}}?.filter{it.startsWith("http")}
+      .orEmpty()}
+    Triple(o.optString("category"),o.optString("name"),o.optString("url")) to
+     lineUrls.ifEmpty{listOf(o.optString("url"))}}
+    .filter{it.first.second.isNotBlank()&&it.first.third.startsWith("http")}
+   // 线路表只收生效台行(无效行不进缓存),与台单逐台一致
+   parsed.map{it.first} to parsed.associate{it.first.second to it.second}}
+   .getOrDefault(emptyList<Triple<String,String,String>>() to
+    emptyMap<String,List<String>>())
+ /** 用户导入的电台JS(启用源里真声明STATIONS台单的脚本,手动导入排前优先);
   * 与包内assets内容相同视为内置,不算用户导入。 */
  private fun importedScript(ctx:Context):String?{
   val dir=java.io.File(ctx.filesDir,"lx");if(!dir.isDirectory)return null
@@ -360,32 +404,31 @@ object RadioStations{
     ?.toList().orEmpty()}
   for(f in files){if(!f.exists())continue
    val t=runCatching{f.readText()}.getOrDefault("")
-   if(t.contains("STATIONS")&&t!=assetsText)return t}
+   if(t!=assetsText&&isRadioScript(t))return t}
   return null}
  fun hasImported(c:Context):Boolean=importedScript(c)!=null
+ /** 全部台单脚本数(不分启用/停用,删除保护专用):用户台单启用+内置停用
+  * 时启用只剩1份,按启用数会把用户那份当旧内置删掉;数全部才看得见
+  * 停用的内置,>=2份含用户导入不删。播放选用仍只认启用(importedScript)。 */
+ fun radioScriptCount(ctx:Context):Int{
+  val dir=java.io.File(ctx.filesDir,"lx")
+  return runCatching{LxEngine.sources(ctx)}.getOrDefault(emptyList())
+   .count{src->val f=java.io.File(dir,src.file)
+    f.exists()&&isRadioScript(runCatching{f.readText()}.getOrDefault(""))}}
  fun stations(c:Context?=null):List<Triple<String,String,String>>{
-  cache?.let{return it}
+  // 台单与线路缓存必须同源同批写入;任一缺失都重解析生效台单自愈,不拼凑
+  cache?.let{if(linesCache!=null)return it}
   val ctx=c?:appCtxRef?:return emptyList()
-  val list=runCatching{
-   // 电台排序/台单读用户导入JS优先,没导入才读包内assets(旧版只读assets,
-   // 用户导入的电台排序永远不生效)
-   val text=importedScript(ctx)
-    ?:ctx.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
-   val start=text.indexOf("var STATIONS")
-   val arrStart=text.indexOf('[',start);val arrEnd=text.indexOf("];",arrStart)
-   val a=JSONArray(text.substring(arrStart,arrEnd+1))
-   val lm=mutableMapOf<String,List<String>>()
-   val rows=List(a.length()){i->val o=a.getJSONObject(i)
-    val urls=o.optJSONArray("urls")?.let{u->List(u.length()){u.optString(it)}}
-     ?.filter{it.startsWith("http")}?.distinct().orEmpty()
-    lm[o.optString("name")]=urls.ifEmpty{listOf(o.optString("url"))}
-    Triple(o.optString("category"),o.optString("name"),o.optString("url"))}
-    .filter{it.second.isNotBlank()&&it.third.startsWith("http")}
-   if(rows.isNotEmpty())linesCache=lm
-   rows
-  }.getOrDefault(emptyList())
-  if(list.isNotEmpty())cache=list
-  return list}
+  // 电台排序/台单读用户导入JS优先;导入台单解析为空回落包内assets,不变空台单
+  var (list,lm)=importedScript(ctx)?.let{parseStations(it)}
+   ?: (emptyList<Triple<String,String,String>>() to
+    emptyMap<String,List<String>>())
+  if(list.isEmpty()){val r=runCatching{
+   parseStations(ctx.assets.open("lx-radio.js").bufferedReader().use{it.readText()})}
+   .getOrDefault(emptyList<Triple<String,String,String>>() to
+    emptyMap<String,List<String>>());list=r.first;lm=r.second}
+  if(list.isNotEmpty()){cache=list;linesCache=lm} // 唯一写缓存处:生效台单同源
+  return list.ifEmpty{cache.orEmpty()}}
  /** 该台全部线路（首选在前，全国台多线路/国际台单线路）；台单未加载先触发加载。 */
  fun lines(name:String,c:Context?=null):List<String>{
   if(linesCache==null)stations(c)

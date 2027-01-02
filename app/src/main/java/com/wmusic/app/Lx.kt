@@ -151,28 +151,39 @@ object LxEngine{
    val e=engineFor(src.file)
    runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
    Thread.sleep(500)}}}.apply{isDaemon=true;name="lx-prewarm"}.start()}
- /** 内置电台 JS（完整205台，音乐 JS 格式）：首次自动导入为一个启用源，
-  * 之后用户删掉/停用都尊重，不重复塞回。v4升级:已装旧190台的原位替换
-  * 为205台(保留启用状态),已删掉的不塞回。 */
+ /** 内置电台 JS（完整207台，音乐 JS 格式）：首次自动导入为一个启用源，
+  * 之后用户删掉/停用都尊重，不重复塞回。升级只撤记录在案的旧内置文件
+  * (radio_builtin_file),绝不删用户导入的电台JS(0.3.316 Skill阻断:
+  * 旧版按名字含「电台」全删,用户台单/排序被升级清掉)。删除保护计数
+  * 数全部台单(不分启用/停用):用户台单启用+内置停用时启用只剩1份,
+  * 按启用数会误删用户那份并复活内置。无记录时只要有用户台单迹象
+  * (全部台单>=2份,或启用中的导入台单与包内不同)就共存不动、不塞回
+  * 内置——含内置已被删、只剩用户那份同名台单的情形,宁可不升级旧
+  * 内置也不删用户台单;仅剩一份停用的旧内置时照常升级并保留停用。 */
  private fun ensureRadioSource(c:Context){
-  if(Store.getStr(c,"radio_js_v5").isNotEmpty())return
+  if(Store.getStr(c,"radio_js_v6").isNotEmpty())return
   runCatching{
-   val old=sources(c).firstOrNull{it.name.contains("电台")}
+   val recorded=Store.getStr(c,"radio_builtin_file")
+   val userRadio=RadioStations.radioScriptCount(c)>=2||
+    RadioStations.hasImported(c)
+   val recordedSrc=sources(c).firstOrNull{it.file==recorded}
+   val oldBuiltin=recordedSrc
+    ?:sources(c).firstOrNull{it.name=="万律归宗完整电台"}
    val wasInstalled=Store.getStr(c,"radio_js_v1").isNotEmpty()||
     Store.getStr(c,"radio_js_v2").isNotEmpty()||
     Store.getStr(c,"radio_js_v3").isNotEmpty()
-   if(old!=null||!wasInstalled){
+   if(recordedSrc!=null||(!userRadio&&(oldBuiltin!=null||!wasInstalled))){
     val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
     val src=importScript(c,script,"内置",front=false)
-    // 207台升级:只撤旧电台源(同名不同内容共存规则不适用于内置台单,防两份台单)
-    sources(c).filter{it.name.contains("电台")&&it.file!=src.file}.forEach{delete(c,it)}
-    if(old!=null&&!old.enabled) // 停用状态保留,不擅自启用
+    Store.putStrSync(c,"radio_builtin_file",src.file)
+    // 只撤旧内置:有记录删记录那份;无记录且无用户台单才清同名旧拷贝
+    sources(c).filter{it.file!=src.file&&
+     (it.file==recorded||(!userRadio&&recorded.isEmpty()&&
+      it.name=="万律归宗完整电台"))}.forEach{delete(c,it)}
+    if(oldBuiltin!=null&&!oldBuiltin.enabled) // 停用状态保留,不擅自启用
      saveSources(c,sources(c).map{if(it.file==src.file)it.copy(enabled=false) else it})}
-   Store.putStrSync(c,"radio_js_v5","1")
-   Store.putStrSync(c,"radio_js_v4","1")
-   Store.putStrSync(c,"radio_js_v3","1")
-   Store.putStrSync(c,"radio_js_v2","1")
-   Store.putStrSync(c,"radio_js_v1","1")}}
+   listOf("v6","v5","v4","v3","v2","v1").forEach{
+    Store.putStrSync(c,"radio_js_$it","1")}}}
  // 内置源按地址添加(不塞脚本进APK):首次后台按地址下载JS到本地并启用,
  // 解析读本地JS,不每次访问服务器拿脚本;成功/该地址已存在即记标记,之后
  // 用户删掉/停用都尊重不塞回;下载失败不记标记下次重试。
@@ -214,11 +225,17 @@ object LxEngine{
   // 手动更新(标题右图标触发,不自动):电台按包内台单更新,JS按各自地址更新;
   // 同名手动源不同地址不覆盖(手动优先,见importScript身份规则)
   var ok=0;val fails=mutableListOf<String>()
-  // 用户导入的电台JS优先:手动更新不拿包内台单覆盖用户台单/排序
-  if(RadioStations.hasImported(c))ok++
+  // 用户导入的电台JS优先:手动更新不拿包内台单覆盖用户台单/排序;
+  // 计数数全部台单(不分启用/停用),用户启用+内置停用/已删都保护
+  if(RadioStations.radioScriptCount(c)>=2||
+   RadioStations.hasImported(c))ok++ // 用户台单优先,手动更新不覆盖不删
   else runCatching{val script=c.assets.open("lx-radio.js").bufferedReader().use{it.readText()}
+   val recorded=Store.getStr(c,"radio_builtin_file")
    val src=importScript(c,script,"内置",front=false)
-   sources(c).filter{it.name.contains("电台")&&it.file!=src.file}.forEach{delete(c,it)};ok++}
+   Store.putStrSync(c,"radio_builtin_file",src.file)
+   sources(c).filter{it.file!=src.file&&
+    (it.file==recorded||(recorded.isEmpty()&&it.name=="万律归宗完整电台"))}
+    .forEach{delete(c,it)};ok++}
    .onFailure{fails+="电台"}
   val targets=sources(c).filter{it.url.isNotBlank()}
   targets.forEach{src->runCatching{importOnline(c,src.url,front=false);ok++}
@@ -278,13 +295,16 @@ object LxEngine{
   // 停用的源关引擎释放内存;重新启用时竞速/预热按需重建,不写死池大小
   val enabledFiles=l.filter{it.enabled}.map{it.file}.toSet()
   PlatformRegistry.setEnabledFiles(enabledFiles)
+  RadioStations.invalidate() // 开关停用/启用电台JS立即生效,不读旧台单缓存
   engines.keys.filter{it !in enabledFiles}.forEach{closeEngine(it)}}
 
  private fun meta(script:String,key:String):String{
   val m=Regex("""@\s*$key\s+(.+)""").find(script.take(3000));return m?.groupValues?.get(1)?.trim()?:""}
  /** 导入前预检:脚本名+已有同名源(界面据此弹覆盖/共存/取消,不再静默共存)。 */
  fun peekImport(c:Context,script:String):Pair<String,List<LxSource>>{
-  val name=meta(script,"name").ifEmpty{"自定义音源"}
+  val name=meta(script,"name")
+  // 无名源不误报同名:旧版统一叫「自定义音源」,任意两份无名脚本都弹覆盖弹窗
+  if(name.isBlank())return "" to emptyList()
   return name to sources(c).filter{it.name==name}}
  fun fetchScript(url:String):String=Net.getLimited(url.trim(),2_000_000)
  fun importScript(c:Context,script:String,origin:String,front:Boolean=true,url:String="",
@@ -320,7 +340,7 @@ object LxEngine{
   val e=engineFor(f.name)
   runCatching{submitEngine(e,2){runCatching{ensure(c,e,src)}}}
   status="已导入 $name（$origin）"
-  if(script.contains("STATIONS"))RadioStations.invalidate() // 导入电台JS后排序读新台单
+  if(RadioStations.isRadioScript(script))RadioStations.invalidate() // 导入真电台JS后排序读新台单,子串不算
   return src}
  fun importOnline(c:Context,url:String,front:Boolean=true):LxSource=
   importScript(c,Net.getLimited(url.trim(),2_000_000),"在线",front,url.trim())
@@ -673,8 +693,12 @@ globalThis.__lxCall=function(action,source,infoJson,quality){
    raceCancels.remove(raceId);backgroundRaces.remove(raceId);prefetchRaces.remove(raceId)
    protectedRaces.remove(raceId)
    if(token!=0)tokenRaces[token]?.remove(raceId)}
-  throw IllegalStateException(if(errs.isEmpty())"音源解析失败"
-   else errs.map{userErr(it)}.distinct().joinToString("；"))}
+  // 0.3.316:汇总前保留提示音频内部标记。旧版userErr清洗后标记消失,
+  // resolveUrl的noticeSeen恒false,换平台同首是死代码;界面显示仍走userErr清洗。
+  throw IllegalStateException(when{
+   errs.isEmpty()->"音源解析失败"
+   errs.any{it.contains("提示音频")}->"提示音频已屏蔽，已自动换线"
+   else->errs.map{userErr(it)}.distinct().joinToString("；")})}
  private fun extractUrl(r:String):String{
   if(r.startsWith("http"))return r
   val o=runCatching{JSONObject(r)}.getOrNull()

@@ -400,8 +400,10 @@ object GoldPool{
  fun poolSize(c:Context,cat:String):Int{load(c);return pool[cat]?.count{!cooled(it.song)}?:0}
  /** 金池候选(点击本地组队用,不走网络):按金词命中/质量/分类相关排序 */
  fun candidates(c:Context,cat:String):List<Reco.Candidate>{load(c)
+  val heard=Brain.heardWorkKeys(c)
   return pool[cat].orEmpty().filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,cat)}
-   .sortedByDescending{it.hit*2.0+it.quality+it.match}
+   .sortedWith(compareBy<Entry>({if(Reco.workKey(it.song) in heard)1 else 0})
+    .thenByDescending{it.hit*2.0+it.quality+it.match})
    .mapIndexed{r,e->Reco.Candidate(e.song,"search",cat,r)}}
  fun allCandidates(c:Context):List<Reco.Candidate>{load(c)
   return pool.values.flatten().filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,it.level1)}
@@ -416,9 +418,15 @@ object GoldPool{
     .forEach{song->out+=Reco.Candidate(song,"search",cat,out.size)}}
   return out}
  /** fallback链:相似分类金池热歌(其它分类池) -> 全局(调用方再接榜单/熟歌);不混入gold池 */
- fun fallbackSongs(c:Context,cat:String,limit:Int=20):List<Song>{load(c)
+ fun fallbackSongs(c:Context,cat:String,limit:Int=20,
+  exclude:Set<String>=emptySet()):List<Song>{load(c)
+  // 上一批零重合硬排除(0.3.316二次回炉):fallback本身统一剔除上一批+
+  // 调用方排除集(skipFailed传电台全部历史+当前队列),过滤在take(limit)
+  // 之前,被排除的热门歌不占名额,后面干净的歌顶上,不少出也不重复。
+  val banned=VariantStore.lastBatch(c)+exclude
   return pool.entries.filter{it.key!=cat}.flatMap{it.value}
-   .filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,it.level1)}.sortedByDescending{it.hit*2.0+it.quality}
+   .filter{!cooled(it.song)&&!QueueGate.tooShort(it.song,it.level1)&&
+    Reco.workKey(it.song) !in banned}.sortedByDescending{it.hit*2.0+it.quality}
    .distinctBy{Reco.workKey(it.song)}.take(limit).map{it.song}}
  private fun deriveIndex(cat:String,entries:List<Entry>){
   val ranked=entries.filter{!cooled(it.song)}
@@ -446,10 +454,11 @@ object GoldPool{
   if(!building.add(bkey))return
   (if(urgent)urgentExec else exec).execute{try{
    // 执行时再查新鲜度(排队期间可能已造好/落盘池已读入):索引新鲜跳索引阶段,池>=40跳整池
-   if(!force&&((firstSubOnly&&indexAgeMs(app,cat,"默认")<FRESH_MS)||(!firstSubOnly&&poolSize(app,cat)>=40)))return@execute
+   if(!force&&((firstSubOnly&&indexAgeMs(app,cat,"默认")<FRESH_MS)||(!firstSubOnly&&poolSize(app,cat)>=80)))return@execute
    val mc=MusicCats.firstOrNull{it.name==cat}?:return@execute
    val subsAll=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
    val subs=if(firstSubOnly)subsAll.take(1) else subsAll
+   val heard=Brain.heardWorkKeys(app) // 后台补新:听过的排除,不当新候选入池
    val acc=mutableListOf<Entry>()
    for(sub in subs){
     val ws=words(cat,sub.name)
@@ -464,6 +473,7 @@ object GoldPool{
       val (slot,list)=runCatching{f.get()}.getOrDefault(-1 to emptyList())
       if(slot<0)return@repeat
       filter(cat,list).forEachIndexed{r,song->
+       if(Reco.workKey(song) in heard)return@forEachIndexed
        if(song.name.isBlank()||clipRe.containsMatchIn(song.name))return@forEachIndexed
        if(cat !in longOk&&song.duration in 1..59)return@forEachIndexed
        if(cat !in longOk&&song.duration>900)return@forEachIndexed
@@ -480,7 +490,9 @@ object GoldPool{
      val old=pool[cat].orEmpty()
      // 索引阶段不缩水已有池、也不把池撑过40冒充整池;整池新结果够量才替换旧池
      val cap=if(firstSubOnly)maxOf(30,old.size) else 150
-     val src=if(!firstSubOnly&&acc.size>=40)acc else acc+old
+     val oldFresh=old.filter{Reco.workKey(it.song) !in heard}
+     val src=if(!firstSubOnly&&acc.size>=40)acc
+      else acc+(if(oldFresh.size>=20)oldFresh else old)
      val merged=src.distinctBy{Reco.variantKey(it.song)}
       .sortedByDescending{it.hit*2.0+it.quality+it.match}.take(cap)
      pool[cat]=merged;deriveIndex(cat,merged);save(app)}}

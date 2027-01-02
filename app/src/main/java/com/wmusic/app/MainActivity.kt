@@ -144,6 +144,7 @@ class MainActivity:ComponentActivity(){
   // Player.init(读存档+DNS预热+音源引擎预热)与通知权限延到首帧后,不堵冷启动
   // (点歌路径playList/prefetch自带init,首帧后立刻点也不会缺初始化)
   window.decorView.setBackgroundColor(0xFF050510.toInt())
+  VariantStore.loadAsync(this) // 冷启动秒播:变体快照与首帧并行加载,点击不等预热
   setContent{App()}
   android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
    runCatching{Player.init(this@MainActivity)}},300)
@@ -299,6 +300,8 @@ object RadioEngine{
    val cands=if(cat.isNotEmpty()){
     val seed=GoldPool.seedSongs(ctx,cat)
     (seed.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+
+     VariantStore.poolSongs(ctx,cat).mapIndexed{r,song->
+      Reco.Candidate(song,"search",cat,r)}+
      GoldPool.candidates(ctx,cat)).distinctBy{it.song.key}
    }else{
     val seed=GoldPool.seedModeSongs(ctx)
@@ -306,6 +309,8 @@ object RadioEngine{
     val familiar=if(mode=="新鲜")emptyList() else Brain.familiarSeed(ctx,40)
      .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)}
     (seed.mapIndexed{r,(c,song)->Reco.Candidate(song,"search",c,r)}+
+     VariantStore.poolSongs(ctx,"").mapIndexed{r,song->
+      Reco.Candidate(song,"search","",r)}+
      familiar+GoldPool.allCandidates(ctx)).distinctBy{it.song.key}}
    if(cands.isEmpty())return null
    val result=Brain.decide(ctx,cands,mode,cat,
@@ -352,7 +357,14 @@ object RadioEngine{
   * (本地候选decide,仍零搜索),建不出返回null落回金池/fallback路径。 */
  fun fetchFinished(ctx:android.content.Context,cat:String,mode:String):Reco.Result?{
   val base=finished[finishedKey(cat,mode)]?:buildFinishedOne(ctx,cat,mode)?:return null
-  val songs=base.songs.filter{!GoldPool.isCooled(it)}
+  // 成品兜底与变体选套同一护栏(0.3.316回炉):上一批零重合+不喜欢/早跳/完播
+  // 护栏+冷却+时长门,成品建好后新产生的护栏也逐首过滤,不放行被护栏的歌。
+  val last=VariantStore.lastBatch(ctx)
+  val guarded=Brain.guardedWorkKeys(ctx,mode)
+  val songs=base.songs.filter{!GoldPool.isCooled(it)&&!QueueGate.tooShort(it,cat)&&
+   Reco.workKey(it) !in last&&Reco.workKey(it) !in guarded}
+   .distinctBy{Reco.workKey(it)}
+  if(songs.size<5)return null // 与上一批零重合,过滤后不够量不硬凑重复歌
   if(songs.isEmpty())return null
   val quality=Store.getStr(ctx,"quality","320k")
   val seg=songs.take(6)
@@ -396,8 +408,10 @@ object RadioEngine{
     (idx.mapIndexed{r,song->Reco.Candidate(song,"search",cat,r)}+poolC)
      .distinctBy{it.song.key}
    if(cands.isEmpty())return null
-   val prov=(idx+cands.take(8).map{it.song}).distinctBy{it.key}
-    .sortedBy{resolveCost(ctx,it)}.take(3)
+   val last=VariantStore.lastBatch(ctx)
+   val prov=(idx+cands.take(8).map{it.song})
+    .filter{Reco.workKey(it) !in last}.distinctBy{it.key}
+    .sortedBy{resolveCost(ctx,it)}.take(3) // 暂定预解析也不碰上一批歌
    if(prov.isNotEmpty())onProvisional(prov)
    val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
    if(result.songs.isEmpty())return null // 护栏全滤空:落到urgent/fallback,不报加载失败
@@ -418,11 +432,14 @@ object RadioEngine{
    .getOrDefault(emptyList()).take(30)+Brain.familiarSeed(ctx,20))
    .distinctBy{Reco.workKey(it)}
   if(global.isNotEmpty()){
-   val prov=global.sortedBy{resolveCost(ctx,it)}.take(3);onProvisional(prov)
+   val last=VariantStore.lastBatch(ctx)
+   val prov=global.filter{Reco.workKey(it) !in last}
+    .sortedBy{resolveCost(ctx,it)}.take(3);onProvisional(prov)
    val cands=global.mapIndexed{r,song->Reco.Candidate(song,"chart",cat,r)}
    val result=Brain.decide(ctx,cands,mode,cat,seed=batch*1000003L+cat.hashCode(),target=FIRST_CAT)
    Stage.log(ctx,"first-track fallback cat=$cat mode=$mode n=${global.size} ms=${System.currentTimeMillis()-t0}")
-   return frontProvisional(result,prov,cat,ctx)}
+   // decide已硬排除上一批:全被滤空不返回空批凑数,落下面冷启动实时搜真新歌
+   if(result.songs.isNotEmpty())return frontProvisional(result,prov,cat,ctx)}
   // 全无兜底(首次冷启动且无网/无池):最后一路金词实时搜,不用旧关键词
   val mc=MusicCats.firstOrNull{it.name==cat}?:return Reco.Result(emptyList(),emptyMap(),emptyMap(),emptyMap())
   val ordered=mc.subs.sortedBy{when(it.pri){"P0"->0;"P1"->1;else->2}}
@@ -460,13 +477,16 @@ object RadioEngine{
   val poolCands=(GoldPool.allCandidates(ctx)+GoldPool.indexCandidates(ctx))
    .distinctBy{it.song.key}
   if(poolCands.distinctBy{Reco.workKey(it.song)}.size>=24){ // 0.3.307门槛48->24,熟歌种子补量,模式点击不等造满池
-   val prov0=poolCands.take(8).map{it.song}.sortedBy{resolveCost(ctx,it)}.take(3)
+   val last=VariantStore.lastBatch(ctx)
+   val prov0=poolCands.take(8).map{it.song}
+    .filter{Reco.workKey(it) !in last}.sortedBy{resolveCost(ctx,it)}.take(3)
    if(prov0.isNotEmpty())onProvisional(prov0)
    val cands=if(mode=="熟悉"||mode=="默认")poolCands+Brain.familiarSeed(ctx,80)
     .mapIndexed{r,song->Reco.Candidate(song,"familiar","",r)} else poolCands
    val result=Brain.decide(ctx,cands,mode,"",seed=batch*1000003L+mode.hashCode(),target=FIRST_MODE)
    Stage.log(ctx,"first-track mode-pool mode=$mode pool=${poolCands.size}")
-   return frontProvisional(result,prov0,"",ctx)}
+   // decide硬排除上一批后滤空:不返回空批,落下面网络多路拉真新歌
+   if(result.songs.isNotEmpty())return frontProvisional(result,prov0,"",ctx)}
   var prov=emptyList<Song>()
   // 熟悉/默认:本地熟歌种子零网络先暂定预解析,网络候选回来再定版置首
   if(mode=="熟悉"||mode=="默认"){
@@ -568,10 +588,11 @@ object RadioEngine{
     val savedMode=Store.getStr(ctx,"saved_mode",Store.getStr(ctx,"home_mode","默认"))
     val savedCat=Store.getStr(ctx,"saved_cat",Store.getStr(ctx,"home_cat",""))
     if(saved.isNotEmpty()){
-     // 中央播放续上次队列/位置；电台队列恢复续拉上下文
+     // 中央播放续上次队列/位置；电台队列恢复续拉上下文。restore=true显式
+     // 标记恢复(idx=0也整批保留不覆盖记账,不靠idx猜,三次回炉)
      Player.resumePosMs=Store.getStr(ctx,"saved_pos","0").toLongOrNull()?:0;Player.playListV2(ctx,saved,savedIdx.coerceIn(0,saved.size-1),
       if(savedType=="radio")radioRefillFn(ctx,savedMode,savedCat) else null,
-      savedType,Player.savedReasons(ctx),Player.savedCats(ctx),emptyMap(),savedMode,savedCat)
+      savedType,Player.savedReasons(ctx),Player.savedCats(ctx),emptyMap(),savedMode,savedCat,restore=true)
     }else{
      // 无历史才默认模式（尊重已选分类）
      val m=Store.getStr(ctx,"home_mode","默认");val cat=Store.getStr(ctx,"home_cat","")
@@ -1106,7 +1127,9 @@ fun radioRefillFn(ctx:android.content.Context,mode:String,cat:String):()->Reco.R
     .background(Color(0xFF17142E),RoundedCornerShape(16.dp))
     // 主页点歌=汽水式无限续播:点中首先播,其余新歌洗牌跟上,续拉新歌搜索翻页+榜单轮换无限追加,不管列表/随机模式都不限首数(旧版无refill只有50首循环)
     .clickable{val pg=java.util.concurrent.atomic.AtomicInteger(0)
-     Player.playListV2(ctx,listOf(song)+newSongs.filter{it.key!=song.key&&!QueueGate.tooShort(it)},0,refill={
+     // 点中首歌是用户明确选择保留;自动跟上的新歌尾巴同样硬排除上一批零重合
+     Player.playListV2(ctx,listOf(song)+newSongs.filter{it.key!=song.key&&
+      !QueueGate.tooShort(it)&&Reco.workKey(it) !in VariantStore.lastBatch(ctx)},0,refill={
       val b=pg.incrementAndGet()
       val r=runCatching{MusicApi.search(if(b%3==0)"热歌" else "新歌",b,timeoutMs=9000,minResults=24)}.getOrDefault(emptyList())
        .ifEmpty{runCatching{MusicApi.chart(listOf("3779629","3778678","19723756","2884035")[b%4],5000)}.getOrDefault(emptyList())}
@@ -2217,12 +2240,13 @@ fun parseLyric(raw:String):List<LyricLine>{
   Image(painterResource(R.drawable.play_panel2),null,Modifier.fillMaxSize(),contentScale=ContentScale.FillBounds)
   // 顶部转链接:返回回主页 / 至臻母带开关盖住素材「正在播放」胶囊 / ⋮反馈菜单
   Box(Modifier.offset(x=W*0.01f,y=H*0.002f).size(W*0.12f,H*0.055f).clickable{goHome()})
-  val liujinOn=Player.masterOn&&Player.effect!=Effect.NONE // 至臻只能与其它音效叠加,原声下不能开
+  val liujinOn=Player.masterOn // 至臻可单独使用,原声下直接生效
   Box(Modifier.offset(x=W*0.366f,y=H*0.026f).size(W*0.267f,H*0.030f)
    .clickable{
-     val ok=Player.applyMaster(!liujinOn)
-     showToast(when{!liujinOn&&!ok->"至臻只能与音效叠加，先选音效"
+     Player.applyMaster(!liujinOn)
+     showToast(when{!liujinOn&&Player.effect==Effect.NONE->"至臻母带开"
       !liujinOn->"至臻母带开 · 与${Player.effect.label}叠加"
+      Player.effect==Effect.NONE->"至臻母带关"
       else->"至臻母带关 · ${Player.effect.label}"})},
    contentAlignment=Alignment.Center){
    Image(painterResource(if(liujinOn)R.drawable.switch_on else R.drawable.switch_off),null,
@@ -2250,7 +2274,7 @@ fun parseLyric(raw:String):List<LyricLine>{
    Text(if(song!=null&&song.qualities.contains("flac"))"Hi-Res" else "标准音质",
     color=Color(0xFFBFEFFF),fontSize=(W.value*0.028f).sp,fontWeight=FontWeight.Bold,fontFamily=LyricFont,
     maxLines=1,modifier=Modifier.offset(x=-W*0.021f))}
-  val fxLabel=Player.effect.label+(if(Player.effect==Effect.BASS)if(Player.bassLimit)" ·B 最早" else " ·A 酒吧" else "")+if(Player.masterOn&&Player.effect!=Effect.NONE)" +至臻" else "" // 0.3.236临时A/B当前档显示
+  val fxLabel=Player.effect.label+(if(Player.effect==Effect.BASS)if(Player.bassLimit)" ·B 最早" else " ·A 酒吧" else "")+if(Player.masterOn)" +至臻" else "" // 0.3.236临时A/B当前档显示
   // 0.3.226量像素:外框同高同顶(截图青372-422/粉373-422),显大在粉字高33>Hi-Res30+图标大,内部收10%
   // 0.3.223胶囊与Hi-Res一样大:同高0.0586W同顶边,字重/图标/描边/非文字区按Hi-Res比例收,消除显大
   // 0.3.221音效徽章胶囊形状修正(用户2026-12-26反馈胶囊变形):
@@ -2616,7 +2640,7 @@ fun parseLyric(raw:String):List<LyricLine>{
     Box(Modifier.offset(x=W*0.045f,y=H*0.162f).size(W*0.911f,H*0.194f)
      .clickable{Player.applyEffect(Effect.PANORAMA_51)})
     Box(Modifier.offset(x=W*0.78f,y=H*0.360f).size(W*0.18f,H*0.030f)
-     .clickable{Player.applyEffect(Effect.NONE);showToast("已切原声，至臻已关")})
+     .clickable{Player.applyEffect(Effect.NONE);showToast(if(Player.masterOn)"已切原声，至臻保留" else "已切原声")})
     listOf(Triple(Effect.VOCAL,0.045f,0.396f),Triple(Effect.BASS,0.507f,0.396f),
      Triple(Effect.HIFI,0.045f,0.523f),Triple(Effect.LIVE,0.507f,0.523f)).forEach{(e,fx,fy)->
      Box(Modifier.offset(x=W*fx,y=H*fy).size(W*0.449f,H*0.116f).clickable{Player.applyEffect(e)})}

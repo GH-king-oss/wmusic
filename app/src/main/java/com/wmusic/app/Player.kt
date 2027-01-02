@@ -40,7 +40,7 @@ object Player{
  var duration by mutableLongStateOf(0L)
  var error by mutableStateOf("")
  var effect by mutableStateOf(Effect.NONE)
- var masterOn by mutableStateOf(false) // 至臻母带叠加开关:只能与其它音效叠加,原声下不能开(0.3.148)
+ var masterOn by mutableStateOf(false) // 至臻母带开关:可单独(原声+至臻)也可与其它音效组合,切原声不清除
  var bassLimit by mutableStateOf(false) // 0.3.236临时A/B:false=A酒吧档 true=B最早五音效版,只影响超重低音
  var headphone by mutableStateOf(Headphone.NONE)
  var mode by mutableStateOf(PlayMode.LOOP)
@@ -57,14 +57,27 @@ object Player{
  var queueSlots by mutableStateOf<Map<String,String>>(emptyMap())
  var radioModeName by mutableStateOf("默认");var radioCategory by mutableStateOf("")
  @Volatile var changingBatch=false
+ // changeBatch独立代次令牌(0.3.316四次回炉):网络换批飞行中用户明确操作
+ // (队列点歌playAt/手动next·prev/移除/撤销恢复,以及换分类/模式/播完切批
+ // 等已radioGen++的路径)即bump令牌作废迟到批,不让它整批盖掉用户刚点的
+ // 歌;只bump本令牌不bump radioGen,后台collectNextBatch备批不受误杀。
+ // changingBatch令牌持有式:只有占位飞行(owner=其令牌)能在finally清占位,
+ // 中断即清占位——旧飞行未回来也可立刻再点换一批(本地备批就绪直接切),
+ // 旧飞行回来只丢弃不弹失败、不清新飞行的占位。
+ @Volatile private var changeBatchGen=0
+ @Volatile private var changeBatchOwner=0 // 当前占位飞行令牌,0=无飞行占位
+ private val changeBatchLock=Any()
+ private fun invalidateChangeBatch(){synchronized(changeBatchLock){
+  changeBatchGen++;changeBatchOwner=0;changingBatch=false}}
  private var currentStartedAt=0L;private var currentListenedMs=0L;private var lastTickAt=0L
  private val recentManualSkips=mutableListOf<Long>()
  private var pendingSkipSong:Song?=null;private var pendingSkipJob:Job?=null
  private var lastSkippedSong:Song?=null;private var lastSkippedAt=0L
  private var listenFlushMs=0L
  @Volatile private var refilling=false;private var consecutiveFails=0;private var predeterminedShuffle=-1;private var refillFailAt=0L
- // 汽水式一批100首:队列一次只显示100首,播完第100首整批换新100首,绝不在同一列表里追加变长/绕回第一首
- private val radioBatchSize=100
+ // 每批定版(0.3.316):分类一批20首/纯模式一批30首,播完整批换新批零重合,
+ // 不等补满100首;下一批首曲播稳后后台备好,播完直接换不空窗。
+ private fun batchTarget()=if(radioCategory.isNotEmpty())20 else 30
  @Volatile private var nextBatch:List<Song> = emptyList()
  @Volatile private var radioGen=0 // 换批/换电台代次:旧预拉迟到结果直接作废,不把刚上屏的批又塞回下一批
  // 本次电台全部已入队历史(key+歌名歌手):新批与历史去重,播过的/显示过的绝不重复进下一批=无限不循环
@@ -142,16 +155,17 @@ object Player{
   headphone=runCatching{Headphone.valueOf(Store.getStr(c,"headphone","NONE").replace("SAMSUNG","SONY"))}.getOrDefault(Headphone.NONE)
   mode=runCatching{PlayMode.valueOf(Store.getStr(c,"playmode","LOOP"))}.getOrDefault(PlayMode.LOOP) // 旧版存的SEQUENCE已删,回退列表循环
   if(Store.getStr(c,"playmode","LOOP")=="SEQUENCE")Store.putStr(c,"playmode","LOOP")
-  // 旧版黑钻占用effect槽位/原声+至臻存档:至臻不能与原声叠加,迁移为原声+至臻关
-  if(effect==Effect.BLACK_DIAMOND){effect=Effect.NONE;masterOn=false;Store.putStr(c,"effect","NONE");Store.putStr(c,"masterOn","0")}
-  else{masterOn=Store.getStr(c,"masterOn","0")=="1"&&effect!=Effect.NONE
-   if(effect==Effect.NONE)Store.putStr(c,"masterOn","0")}
+  // 旧版黑钻占用effect槽位:迁移为原声+至臻开(至臻可单独使用,不丢状态);
+  // 重启恢复含原声基底:masterOn按存档恢复,不因基底是原声而清除
+  if(effect==Effect.BLACK_DIAMOND){effect=Effect.NONE;masterOn=true;Store.putStr(c,"effect","NONE");Store.putStr(c,"masterOn","1")}
+  else masterOn=Store.getStr(c,"masterOn","0")=="1"
   bassLimit=Store.getStr(c,"bass_limit","0")=="1";Brain.sessionNoRecord=false
   if(queue.isEmpty()){val (saved,idx,type)=savedQueue(c)
    if(saved.isNotEmpty()){queue=saved;index=idx.coerceIn(0,saved.size-1);queueType=type
     radioModeName=Store.getStr(c,"saved_mode","默认");radioCategory=Store.getStr(c,"saved_cat","")
     queueReasons=savedReasons(c);queueCats=savedCats(c)
     radioRemember(queue) // 恢复队列也记历史,续批不重复旧队列
+    if(type=="radio")VariantStore.extendBatch(c,queue) // 恢复的电台批整批记入硬排除,重开点新批不与恢复批重合
     if(type=="radio"){radio=true;radioMode=true;refillProvider=genericProvider()}
     position=Store.getStr(c,"saved_pos","0").toLongOrNull()?:0}} // 杀进程重开恢复队列/当前歌/进度/模式分类,不自动播
   DspState.effect=effect;DspState.headphone=headphone;DspState.masterOn=masterOn;DspState.bassLimit=bassLimit;LxEngine.prewarm(c)}
@@ -195,10 +209,12 @@ object Player{
   init(c);val app=c.applicationContext
   scope.launch{
    while(true){
-    // 0.3.314:每周期先后台重建成品歌单索引(分类x模式+模式,常驻内存),
-    // 预解析目标严格取成品队列队首+备选,不再按种子前2首猜队首(313对不上根因)。
-    runCatching{RadioEngine.rebuildFinished(app)}
-    val targets=RadioEngine.finishedHeads(app)
+    // 0.3.316冷启动不等预热:先解析162键x2套变体队首并钉住地址区,
+    // 成品索引重建排在队首解析之后,不挡冷启动首点秒播。
+    val variantHeads=runCatching{VariantStore.headsOrdered(app)}
+     .getOrDefault(emptyList())
+    UrlCache.pinHeads(variantHeads,quality()) // 队首地址钉住区,不被普通缓存挤掉
+    val targets=(variantHeads+RadioEngine.finishedHeads(app)).distinctBy{it.key}
      .filter{UrlCache.ageMs(it,quality())>10*60*1000L&&!memCached(it.key)&&
       !headRecentlyFailed(it.key)&&DiskCache.audioFile(it)==null}
     var done=0
@@ -214,13 +230,14 @@ object Player{
      jobs.forEach{if(it.await())done++}
      delay(120)}
     if(targets.isNotEmpty())
-     Stage.log(app,"seed pre-resolve targets=${targets.size} ok=$done cache=${UrlCache.size()}")
+     Stage.log(app,"seed pre-resolve targets=${targets.size} ok=$done cache=${UrlCache.size()} pinned=${UrlCache.pinnedCount()}")
+    runCatching{RadioEngine.rebuildFinished(app)} // 成品重建在队首解析后,不挡首点
     delay(5*60*1000L)}}}
  fun beginPending(label:String){
   playGen.incrementAndGet();LxEngine.newResolveToken()
   LxEngine.cancelProtectedRaces();provisionalJobs.clear()
   playJob?.cancel();prefetchJob?.cancel();liveRetry=0;liveRetryJob?.cancel() // 新点播重置单线重试;watchdogJob?.cancel();refillRetryJob?.cancel()
-  refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试作废,不往新选歌里塞旧批
+  refillProvider=null;radio=false;radioMode=false;queueType="fixed";nextBatch=emptyList();radioGen++;invalidateChangeBatch();radioHistoryKeys.clear();radioHistoryNames.clear() // 旧电台续拉/重试/换批飞行作废,不往新选歌里塞旧批
   runCatching{exo?.pause()};runCatching{if(mp?.isPlaying==true)mp?.pause()}
   playing=false;loading=true;pendingLabel=label;error=""}
  /** 通用续批(0.3.315队列无限续播):无专属refill的队列(搜索/榜单/收藏/歌单/
@@ -245,17 +262,29 @@ object Player{
   if(cur!=null&&cur.singer.isNotBlank())
    raw+=runCatching{MusicApi.search(cur.singer,page,timeoutMs=5000,minResults=12)}
     .getOrDefault(emptyList())
+  val last=VariantStore.lastBatch(ctx())
   return raw.filter{it.source!="dt"&&it.key !in radioHistoryKeys&&
-   Reco.workKey(it) !in radioHistoryNames&&!QueueGate.tooShort(it,radioCategory)}
+   Reco.workKey(it) !in radioHistoryNames&&Reco.workKey(it) !in last&&
+   !QueueGate.tooShort(it,radioCategory)}
    .distinctBy{Reco.workKey(it)}}
- fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?,type:String,reasons:Map<String,String>,catMap:Map<String,String>,slots:Map<String,String>,modeName:String,category:String){
+ // restore=显式恢复标记(0.3.316三次回炉):恢复上次队列由调用方明说,
+ // 不靠start>0猜——恢复时idx恰为0(刚开播就杀进程)也整批保留不覆盖记账;
+ // 新批start恒0走覆盖记账。默认false,旧调用点语义不变。
+ fun playListV2(c:Context,list:List<Song>,start:Int,refill:(()->Reco.Result)?,type:String,reasons:Map<String,String>,catMap:Map<String,String>,slots:Map<String,String>,modeName:String,category:String,restore:Boolean=false){
   if(list.isEmpty()){error="列表为空";loading=false;pendingLabel="";return}
   init(c);refillProvider=refill;radio=refill!=null;radioMode=radio&&type=="radio";queueType=type
   queueReasons=reasons;queueCats=catMap;queueSlots=slots
-  if(modeName.isNotEmpty())radioModeName=modeName;radioCategory=category;consecutiveFails=0;predeterminedShuffle=-1;shuffleHistory.clear();playedIdx.clear();playedOrder.clear();refillRetryJob?.cancel();nextBatch=emptyList();radioGen++;radioHistoryKeys.clear();radioHistoryNames.clear()
-  if(radio){ // 一次只显示100首:首批不足100首先起播,后台补满100;超过100只取当前起100首
+  if(modeName.isNotEmpty())radioModeName=modeName;radioCategory=category;consecutiveFails=0;predeterminedShuffle=-1;shuffleHistory.clear();playedIdx.clear();playedOrder.clear();refillRetryJob?.cancel();nextBatch=emptyList();radioGen++;invalidateChangeBatch();radioHistoryKeys.clear();radioHistoryNames.clear()
+  if(radio){ // 一批20/30首:不足先起播后台补到批满,超过只取当前起一批
    val uniq=list.distinctBy{Reco.workKey(it)}
-   val st=start.coerceIn(0,uniq.size-1);queue=uniq.drop(st).take(radioBatchSize);index=0;radioRemember(queue)
+   val st=start.coerceIn(0,uniq.size-1)
+   if(restore){ // 恢复上次队列(显式标记,idx=0也算恢复):整批保留不截断
+    // (含补满/兜底插入后超批目标的尾巴),idx前已上屏歌不消失;记账只追加
+    // 合并(extendBatch)不覆盖——靠idx猜时idx=0恢复被误判新批,take截断+
+    // noteBatch覆盖,尾巴与此前extendBatch记账全丢,下批立刻可能重复。
+    queue=uniq;index=st;radioRemember(queue);VariantStore.extendBatch(c,uniq)
+   }else{queue=uniq.take(batchTarget());index=0;radioRemember(queue)
+    VariantStore.noteBatch(c,queue)} // 新批开播记为上一批,下一批零重合硬排除
   }else{queue=list;index=start.coerceIn(0,list.size-1);radioRemember(queue)}
   persistQueue();playCurrent();ensureRefill()}
  fun playListSimple(c:Context,list:List<Song>,start:Int){playListV2(c,list,start,null,"fixed",emptyMap(),emptyMap(),emptyMap(),"","")}
@@ -276,7 +305,7 @@ object Player{
  fun savedCats(c:Context):Map<String,String>{val o=runCatching{org.json.JSONObject(Store.getStr(c,"saved_cats","{}"))}.getOrDefault(org.json.JSONObject())
   return o.keys().asSequence().associateWith{o.optString(it)}}
  fun updateRadioContext(modeName:String,category:String,provider:(()->Reco.Result)?){
-  radioModeName=modeName;radioCategory=category;if(provider!=null){refillProvider=provider;radio=true;radioMode=true;queueType="radio";nextBatch=emptyList();radioGen++}
+  radioModeName=modeName;radioCategory=category;if(provider!=null){refillProvider=provider;radio=true;radioMode=true;queueType="radio";nextBatch=emptyList();radioGen++;invalidateChangeBatch()}
   persistQueue()}
  /** 换一批(第2次):预备批已备好就整批秒换(首歌已预解析);没备好只拉先出20/30首
   * 立即换,后台补满100+再预备下一批。旧版等满100首才换=真机13秒。失败保留旧队列。 */
@@ -285,41 +314,66 @@ object Player{
  private fun prepareLocalNextBatch(){
   if(nextBatch.isNotEmpty())return
   val c=appCtx?:return
-  val local=(VariantStore.select(c,radioCategory,radioModeName)?.songs
+  // 预备不记账(record=false),排除本批全部历史,两套零重合保证备批不含本批歌
+  val local=(VariantStore.select(c,radioCategory,radioModeName,
+    exclude=synchronized(radioHistoryNames){radioHistoryNames.toSet()},record=false)?.songs
    ?:RadioEngine.fetchFinished(c,radioCategory,radioModeName)?.songs).orEmpty()
   val add=local.filter{it.key !in radioHistoryKeys&&
    Reco.workKey(it) !in radioHistoryNames&&!QueueGate.tooShort(it,radioCategory)}
-   .distinctBy{Reco.workKey(it)}.take(preparedBatchSize)
+   .distinctBy{Reco.workKey(it)}.take(batchTarget())
   if(add.size>=5){nextBatch=add;radioRemember(add)
-   Stage.log(c,"next batch local prepared n=${add.size}")}}
+   Stage.log(c,"next batch local prepared n=${add.size}")
+   // 备批队首+备选提前解析,播完/换一批点下即命中缓存不空窗
+   val ptoken=LxEngine.currentToken()
+   add.take(2).forEach{song->if(cachedUrl(song)==null)scope.launch{
+    runCatching{putUrl(song,LxEngine.resolveUrl(c,song,quality(),
+     prefetch=true,fast=true,token=ptoken))}}}}}
  fun changeBatch(onDone:(Boolean)->Unit){
   val t0=System.currentTimeMillis()
   if(nextBatch.isEmpty())prepareLocalNextBatch() // 本地毫秒出单,不等网络
   val provider=refillProvider?:genericProvider().also{refillProvider=it;radio=true;radioMode=true}
-  if(changingBatch){onDone(false);return}
+  if(changeBatchOwner!=0){onDone(false);return} // 真飞行占位中才拦;中断已清占位,旧飞行未回也可再点
   if(nextBatch.isNotEmpty()){
-   val acc=nextBatch;nextBatch=emptyList();radioGen++;radioRemember(acc)
+   val acc=nextBatch.take(batchTarget()) // 防御截批:备批异常超量也不整批上屏超20/30
+   invalidateChangeBatch() // 本地切批作废任何旧网络飞行,迟到批不许盖回来
+   nextBatch=emptyList();radioGen++;radioRemember(acc)
+   VariantStore.noteBatch(ctx(),acc)
    queue=acc;index=0;playedIdx.clear();playedOrder.clear();shuffleHistory.clear()
    predeterminedShuffle=-1;error="";persistQueue();playCurrent();ensureRefill()
    Stage.log(ctx(),"changeBatch local switch ms=${System.currentTimeMillis()-t0} n=${acc.size}")
    onDone(true);return}
-  changingBatch=true;val oldQueue=queue;val oldIndex=index
+  // 网络路径双守卫(0.3.316三/四次回炉):provider要跑数秒,期间点新分类/
+  // 模式、播完自动切批、取消分类都会radioGen++;队列弹窗明确操作
+  // (playAt/手动next·prev/移除/撤销恢复)只bump独立令牌不碰radioGen
+  // (不误杀collectNextBatch备批)。任一不一致=这批已过期,整批丢弃不碰
+  // queue/index/lastBatch/reasons,也不弹失败toast(用户已明确改主意)。
+  // 本地路径同步无此竞态。
+  changingBatch=true;val gen=radioGen
+  val token=synchronized(changeBatchLock){changeBatchGen++;changeBatchOwner=changeBatchGen;changingBatch=true;changeBatchGen}
   scope.launch{try{
    val res=runCatching{provider()}.getOrNull()
+   if(gen!=radioGen||token!=changeBatchGen){Stage.log(ctx(),"changeBatch stale gen=$gen cur=$radioGen token=$token curToken=$changeBatchGen discard")
+    return@launch}
    val acc=res?.songs.orEmpty()
     .filter{it.key !in radioHistoryKeys&&Reco.workKey(it) !in radioHistoryNames}
-    .distinctBy{Reco.workKey(it)}
-   if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
+    .distinctBy{Reco.workKey(it)}.take(batchTarget()) // 防御截批:provider多给也不超20/30上屏
    withContext(Dispatchers.Main){
-    if(acc.isEmpty()){queue=oldQueue;index=oldIndex;error="换一批失败，已保留当前队列";onDone(false)}
-    else{queue=acc;index=0;nextBatch=emptyList();radioGen++;radioRemember(acc)
+    if(gen!=radioGen||token!=changeBatchGen){ // IO检查后到主线程前又被切走:同样丢弃,不盖新批/用户刚点的歌
+     Stage.log(ctx(),"changeBatch stale(main) gen=$gen cur=$radioGen token=$token curToken=$changeBatchGen discard")}
+    else if(acc.isEmpty()){error="换一批失败，已保留当前队列";onDone(false)} // 只提示不恢复快照:本函数从未清空queue,恢复快照反而抹掉等待期间的移除/playAt位置/appendNew·skipFailed插入歌
+    else{if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
+     queue=acc;index=0;nextBatch=emptyList();radioGen++;radioRemember(acc)
+     VariantStore.noteBatch(ctx(),acc)
      playedIdx.clear();playedOrder.clear();shuffleHistory.clear();predeterminedShuffle=-1;error=""
      persistQueue();playCurrent();ensureRefill();onDone(true)}}}
-   finally{changingBatch=false}}}
+   finally{synchronized(changeBatchLock){ // 令牌持有式清占位:只有占位飞行清自己,旧飞行不清新飞行的占位
+    if(changeBatchOwner==token){changeBatchOwner=0;changingBatch=false}}}}}
  fun removeFromQueue(i:Int):Song?{if(i !in queue.indices||i==index)return null
+  invalidateChangeBatch() // 明确移除:作废换批迟到批,空批回来也不许恢复快照把移除的歌塞回
   val removed=queue[i];queue=queue.filterIndexed{idx,_->idx!=i}
   if(i<index)index--;persistQueue();return removed}
  fun restoreToQueue(song:Song,at:Int){if(queue.any{it.key==song.key})return
+  invalidateChangeBatch() // 撤销恢复同为明确操作:迟到批不许整批盖掉刚恢复的队列
   val pos=at.coerceIn(0,queue.size);queue=queue.toMutableList().apply{add(pos,song)}
   if(pos<=index)index++;persistQueue()}
  /** 搜索结果预解析:首批结果上屏即后台预解析前6首链接进缓存,用户点歌命中缓存直接起播,
@@ -341,6 +395,7 @@ object Player{
      putUrl(s,u)}}}}
  /** 队列页点歌:保留电台续拉(旧版走playList无refill,点一次队列无限续播就丢了,播到尾绕回第一首) */
  fun playAt(i:Int){if(i !in queue.indices||i==index)return
+  invalidateChangeBatch() // 队列点歌开播:作废换批迟到批,不把刚点的歌整批顶掉(index打回0)
   val target=queue[i]
   if(lastSkippedSong?.key==target.key&&System.currentTimeMillis()-lastSkippedAt<60000){
    pendingSkipJob?.cancel();pendingSkipSong=null
@@ -349,39 +404,39 @@ object Player{
   shuffleHistory.add(index);index=i;predeterminedShuffle=-1;persistQueue();playCurrent();ensureRefill()}
  private fun unplayedIndices():List<Int>{synchronized(playedIdx){return queue.indices.filter{it !in playedIdx}}}
  private fun unplayedCount()=unplayedIndices().size
- /** 补满当前批:只补到100首为止,绝不追加成101/148/198首的长列表;与本次电台历史去重。须在主线程调 */
+ /** 补满当前批:只补到20/30首为止,绝不追加成长列表;与本次电台历史去重。须在主线程调 */
  private fun appendNew(more:List<Song>):Int{
-  if(queue.size>=radioBatchSize)return 0
+  if(queue.size>=batchTarget())return 0
   val add=more.filter{it.key !in radioHistoryKeys&&Reco.workKey(it) !in radioHistoryNames}
    .distinctBy{Reco.workKey(it)}
-   .take(radioBatchSize-queue.size)
-  if(add.isNotEmpty()){queue=queue+add;radioRemember(add)};return add.size}
- /** 后台补满当前批到100首:provider每调一次换一批/翻一页,连拉到够100或连续3批无新歌为止。IO协程里调 */
+   .take(batchTarget()-queue.size)
+  if(add.isNotEmpty()){queue=queue+add;radioRemember(add)
+   VariantStore.extendBatch(ctx(),add)};return add.size} // 补入歌记入本批硬排除,下一批零重合含补入歌
+ /** 后台补满当前批到20/30首:provider每调一次换一批/翻一页,连拉到够批或连续3批无新歌为止。IO协程里调 */
  private suspend fun fillCurrentBatch(provider:()->Reco.Result):Int{
   var total=0;var zero=0;var tries=0
   while(refillProvider===provider&&tries<10&&zero<3){
-   val size=withContext(Dispatchers.Main){queue.size};if(size>=radioBatchSize)break
+   val size=withContext(Dispatchers.Main){queue.size};if(size>=batchTarget())break
    tries++;val res=runCatching{provider()}.getOrNull();val more=res?.songs.orEmpty();if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
    if(more.isEmpty())break
    var added=0;withContext(Dispatchers.Main){if(refillProvider===provider)added=appendNew(more)}
    total+=added;if(added==0)zero++ else zero=0}
   return total}
- /** 预拉下一批100首(隐藏不上屏):与本次电台全部历史去重,新批绝不含已显示/已播旧歌。IO协程里调 */
- private val preparedBatchSize=30 // 预备批先备30首:换一批/播完秒换,换后后台补满100
+ /** 预拉下一批(隐藏不上屏,分类20/模式30):与本次电台全部历史去重,新批绝不含已显示/已播旧歌。IO协程里调 */
  private suspend fun collectNextBatch(provider:()->Reco.Result):Int{
-  if(nextBatch.size>=preparedBatchSize)return nextBatch.size
+  if(nextBatch.size>=batchTarget())return nextBatch.size
   val gen=radioGen;val acc=nextBatch.toMutableList();var zero=0;var tries=0
-  while(refillProvider===provider&&radioGen==gen&&acc.size<preparedBatchSize&&tries<4&&zero<3){
+  while(refillProvider===provider&&radioGen==gen&&acc.size<batchTarget()&&tries<4&&zero<3){
    tries++;val res=runCatching{provider()}.getOrNull();val more=res?.songs.orEmpty();if(res!=null){queueReasons=queueReasons+res.reasons;queueCats=queueCats+res.categories;queueSlots=queueSlots+res.slots}
    if(more.isEmpty())break
    val accKeys=acc.map{it.key}.toHashSet();val accNames=acc.map{Reco.workKey(it)}.toHashSet()
    val add=more.filter{it.key !in radioHistoryKeys&&it.key !in accKeys&&Reco.workKey(it) !in radioHistoryNames&&Reco.workKey(it) !in accNames}
     .distinctBy{Reco.workKey(it)}
-    .take(preparedBatchSize-acc.size)
+    .take(batchTarget()-acc.size)
    if(add.isEmpty())zero++ else{zero=0;acc+=add}}
   if(acc.isEmpty()&&refillProvider===provider&&radioGen==gen){
    // provider连拉全是已播历史歌(成品池重复)续不上:紧急新歌源补一批真新歌
-   val fresh=freshCandidates().take(preparedBatchSize)
+   val fresh=freshCandidates().take(batchTarget())
    if(fresh.isNotEmpty()){acc+=fresh;Stage.log(ctx(),"next batch emergency fresh n=${fresh.size}")}}
   if(refillProvider===provider&&radioGen==gen&&acc.isNotEmpty()){nextBatch=acc;radioRemember(nextBatch)
    // 预备批首2首预解析:换一批点下即命中地址缓存秒出声
@@ -391,37 +446,33 @@ object Player{
      prefetch=true,fast=true,token=ptoken))}}}}
   return if(radioGen==gen)nextBatch.size else 0}
  private fun downRemaining()=maxOf(0,queue.size-1-index)
- /** 当前批不足100先补满;满100后只在剩<=10首时隐藏预拉下一批,队列始终只显示当前100首 */
+ /** 当前批不足20/30先补满;首曲播稳后后台备下一批整批,播完直接换不空窗 */
  private var refillDeferJob:Job?=null
  private fun ensureRefill(){
-  if(nextBatch.isEmpty()&&radio)prepareLocalNextBatch() // 下一批提前本地常驻
   val provider=refillProvider?:return
   if(refilling||System.currentTimeMillis()-refillFailAt<5000)return
-  val needFill=queue.size<radioBatchSize
-  // 第2次:当前批满后就后台预备下一批30首(不等剩10首),换一批随时秒换;
-  // 预备走先出量级小批搜索,起播READY后才启动不抢首歌解析/缓冲。
-  val needNext=nextBatch.size<preparedBatchSize&&(!needFill||downRemaining()<=10)
+  val needFill=queue.size<batchTarget()
+  val needNext=nextBatch.size<batchTarget()
   if(!needFill&&!needNext)return
-  // 前台首歌/切歌解析加载中,补批的5路搜索x4平台不许齐发抢带宽CPU(0.3.290回归叠加项);
-  // 起播READY/prepared会再调ensureRefill,这里再兜底延后重试,队列快见底(剩<=2)不延后。
+  // 首曲播稳才备下一批:加载中不抢首歌解析/缓冲,READY后ensureRefill再备;
+  // 队列快见底(剩<=2)不延后,防播完空窗。换一批手动点走changeBatch直备。
   if(loading&&downRemaining()>2){
-   if(refillDeferJob?.isActive!=true)refillDeferJob=scope.launch{delay(5000)
+   if(refillDeferJob?.isActive!=true)refillDeferJob=scope.launch{delay(3000)
     withContext(Dispatchers.Main){ensureRefill()}}
    return}
+  if(nextBatch.isEmpty()&&radio)prepareLocalNextBatch() // 本地备批毫秒级,不等网络
   refilling=true;scope.launch{try{
    if(needFill)fillCurrentBatch(provider)
-   if(nextBatch.size<preparedBatchSize&&
-    withContext(Dispatchers.Main){queue.size>=radioBatchSize||downRemaining()<=10}){
-    if(queue.size>=radioBatchSize)delay(4000) // 预备下一批延后:首歌缓冲先跑
-    collectNextBatch(provider)}
+   if(nextBatch.size<batchTarget())collectNextBatch(provider)
    val done=withContext(Dispatchers.Main){
-    nextBatch.size>=preparedBatchSize||queue.size>=radioBatchSize||downRemaining()>10}
+    nextBatch.size>=batchTarget()||queue.size>=batchTarget()}
    if(!done)refillFailAt=System.currentTimeMillis() // 没补满/没拉满先冷却,下一首起播再续拉,不连环打源
   }finally{refilling=false}}}
- /** 当前100首播完整批换新批:旧批整批下屏,新批从第1首往下播,绝不绕回旧批第一首。须在主线程调 */
+ /** 当前批播完整批换新批:旧批整批下屏,新批从第1首往下播,绝不绕回旧批第一首。须在主线程调 */
  private fun switchToNextBatch():Boolean{
   if(nextBatch.isEmpty())return false
-  queue=nextBatch.take(radioBatchSize);nextBatch=emptyList();radioGen++;index=0
+  queue=nextBatch.take(batchTarget());nextBatch=emptyList();radioGen++;invalidateChangeBatch();index=0
+  VariantStore.noteBatch(ctx(),queue)
   playedIdx.clear();playedOrder.clear();shuffleHistory.clear();predeterminedShuffle=-1;error=""
   playCurrent();ensureRefill();return true}
  private class SlowCut:Exception("首歌解析慢,2.5秒慢切备选")
@@ -440,9 +491,15 @@ object Player{
   Stage.log(ctx(),"skip failed #$consecutiveFails $msg")
   // 最大跳3首后直接fallback:插入相似分类金池热歌,不再连跳烧时间
   if(radio&&consecutiveFails>=3){
-   val fb=GoldPool.fallbackSongs(ctx(),radioCategory,10)
-    .filter{f->queue.none{it.key==f.key}}
+   // 兜底插入同样零重合(0.3.316二次回炉):除当前队列外,电台全部历史
+   // (含已备下一批)+上一批(fallbackSongs内硬排除)都不许进,按workKey判
+   // (同歌不同音源也算重复),不再只按key滤当前队列。
+   val fb=GoldPool.fallbackSongs(ctx(),radioCategory,10,
+    exclude=synchronized(radioHistoryNames){radioHistoryNames.toSet()}+
+     queue.map{Reco.workKey(it)}.toSet())
+    .filter{f->queue.none{Reco.workKey(it)==Reco.workKey(f)}}
    if(fb.isNotEmpty()){queue=queue.toMutableList().apply{addAll(index+1,fb)}
+    radioRemember(fb);VariantStore.extendBatch(ctx(),fb) // 兜底插入歌已上屏,同样记历史+本批硬排除
     consecutiveFails=0;Stage.log(ctx(),"skip3 fallback insert ${fb.size}")}}
   error="";ensureRefill() // 静默换线/跳歌自动出歌,不弹提示
   if(radio){ // 电台失败也只往下:下一首在队内就播下一首,到队尾走next()拉新歌,绝不回头选列表旧歌
@@ -787,6 +844,9 @@ object Player{
  fun next(auto:Boolean=false){
   if(queue.isEmpty())return
   if(isLive(current)&&auto)return // 电台断流走切备用线路,不进歌曲续批
+  // 手动下一首(含队尾系统推进调next())作废换批迟到批;自然播完auto=true
+  // 不作废——用户没改主意,等着的换一批回来照常整批换,不静默吞掉请求。
+  if(!auto)invalidateChangeBatch()
   val ctx0=appCtx
   if(auto){flushListen();current?.let{s->if(ctx0!=null)scope.launch{
    if(mode!=PlayMode.SINGLE){Brain.onComplete(ctx0,s);Brain.recordComplete(ctx0,s,radioModeName,queueCats[s.key]?:radioCategory)}}}}
@@ -838,20 +898,21 @@ object Player{
   else playCurrent();position=0}
  fun prev(){
   if(queue.isEmpty())return
-  if(radio){if(index>0){recordManualSkip();index--;predeterminedShuffle=-1;persistQueue();playCurrent()};return}
+  // 上一首真移动才作废换批迟到批;批首停本首/单首绕回自身是无操作,
+  // 不静默吞掉用户等着的换一批。
+  if(radio){if(index>0){invalidateChangeBatch();recordManualSkip();index--;predeterminedShuffle=-1;persistQueue();playCurrent()};return}
   recordManualSkip() // 电台不绕回本批尾/旧批,批首上一首停在本首
   if(mode==PlayMode.SHUFFLE&&shuffleHistory.isNotEmpty()){
+   invalidateChangeBatch()
    index=shuffleHistory.removeAt(shuffleHistory.size-1);playCurrent();return}
+  if(queue.size>1)invalidateChangeBatch()
   index=if(index-1>=0)index-1 else queue.size-1;playCurrent()}
- fun applyEffect(e:Effect){ // 选黑钻=开至臻叠加层;切原声自动关至臻(不能与原声叠加)
+ fun applyEffect(e:Effect){ // 选黑钻=开至臻层;切原声不清除至臻,切回音效自动恢复组合
   if(e==Effect.BLACK_DIAMOND){applyMaster(true);return}
   effect=e;DspState.effect=e
-  if(e==Effect.NONE&&masterOn){masterOn=false;DspState.masterOn=false;appCtx?.let{Store.putStr(it,"masterOn","0")}}
   appCtx?.let{Store.putStr(it,"effect",e.name)};applyFx()}
- /** 至臻只能与其它音效叠加:原声下开直接拒绝并保持关,返回是否生效 */
+ /** 至臻可单独使用:原声下直接生效,与原声/音效四种组合相互切换 */
  fun applyMaster(on:Boolean):Boolean{
-  if(on&&effect==Effect.NONE){masterOn=false;DspState.masterOn=false
-   appCtx?.let{Store.putStr(it,"masterOn","0")};applyFx();return false}
   masterOn=on;DspState.masterOn=on;appCtx?.let{Store.putStr(it,"masterOn",if(on)"1" else "0")};applyFx();return true}
  fun applyHeadphone(h:Headphone){headphone=h;DspState.headphone=h;appCtx?.let{Store.putStr(it,"headphone",h.name)};applyFx()}
  /** 0.3.236临时A/B:播放中即时切酒吧/极限档(DSP参数逐采样平滑,不重启不重播),持久化 */
@@ -875,14 +936,18 @@ object Player{
    Headphone.AKG->floatArrayOf(5.7f,-3.4f,-0.1f,4.5f,1.1f)
    Headphone.SONY->floatArrayOf(-3.3f,-4.1f,1.7f,-0.9f,4.4f)
    Headphone.AIRPODS->floatArrayOf(2.6f,-0.6f,1.6f,1.0f,-6.1f)}
-  val mk=if(masterOn&&effect!=Effect.NONE)0.55f else 0f // 至臻只叠其它音效,原声不叠
-  val master=floatArrayOf(5f,2f,0f,4f,5f)
-  return FloatArray(5){(base[it]+hp[it]+master[it]*mk).coerceIn(-12f,12f)}}
+  // 兜底链至臻全量增量(与主链同方向:低频显著/临场次之/空气收),
+  // 原声下同样生效;人声基底临场收一档
+  val masterInc=if(masterOn)floatArrayOf(6.9f,1.1f,0.3f,3.7f,1.65f)
+   else FloatArray(5)
+  val presScale=if(effect==Effect.VOCAL)0.6f else 1f
+  return FloatArray(5){(base[it]+hp[it]+masterInc[it]*
+   (if(it==2||it==3)presScale else 1f)).coerceIn(-12f,12f)}}
  private fun releaseFx(){listOf(eq,bass,virt,reverb,loud).forEach{runCatching{it?.release()}};eq=null;bass=null;virt=null;reverb=null;loud=null}
  fun applyFx(){
   val p=mp?:return;val session=p.audioSessionId;if(session==0)return
-  val master=masterOn&&effect!=Effect.NONE // 至臻只与其它音效叠加,原声下不生效
-  if(effect==Effect.NONE&&headphone==Headphone.NONE){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
+  val master=masterOn // 兜底链至臻全量:原声下同样生效,不绕过
+  if(effect==Effect.NONE&&headphone==Headphone.NONE&&!master){releaseFx();return} // 全关不创建任何 audiofx（部分机型 native 崩溃）
   runCatching{
    if(eq==null)eq=runCatching{Equalizer(0,session)}.getOrNull()
    if(bass==null)bass=runCatching{BassBoost(0,session)}.getOrNull()
@@ -895,11 +960,15 @@ object Player{
      val idx=when{freq<120->0;freq<450->1;freq<1800->2;freq<7000->3;else->4}
      eq!!.setBandLevel(b.toShort(),(g[idx]*100).toInt().coerceIn(-1500,1500).toShort())}
     eq!!.enabled=effect!=Effect.NONE||headphone!=Headphone.NONE||master}
-   bass?.setStrength(maxOf(when(effect){Effect.BASS->700;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0},if(master)600 else 0).toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE||master
-   val vs=maxOf(when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0},if(master)700 else 0);virt?.setStrength(vs.toShort());virt?.enabled=vs>0
-   reverb?.preset=when(effect){Effect.LIVE->PresetReverb.PRESET_LARGEHALL;Effect.PANORAMA_51->PresetReverb.PRESET_LARGEHALL;else->PresetReverb.PRESET_NONE}
-   reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51
-   loud?.setTargetGain(when(effect){Effect.HIFI->200;Effect.PANORAMA_51->300;Effect.BASS->0;else->0});loud?.enabled=effect==Effect.HIFI||effect==Effect.PANORAMA_51||effect==Effect.BASS
+   bass?.setStrength(maxOf(when(effect){Effect.BASS->700;Effect.PANORAMA_51->800;Effect.LIVE->500;else->0},if(master)700 else 0).toShort());bass?.enabled=effect==Effect.BASS||effect==Effect.PANORAMA_51||effect==Effect.LIVE||master
+   val vs=maxOf(when(effect){Effect.PANORAMA_51->1000;Effect.LIVE->900;Effect.HIFI->600;Effect.VOCAL->300;else->0},if(master)800 else 0);virt?.setStrength(vs.toShort());virt?.enabled=vs>0
+   reverb?.preset=when{effect==Effect.LIVE||effect==Effect.PANORAMA_51->PresetReverb.PRESET_LARGEHALL
+    master->PresetReverb.PRESET_MEDIUMHALL;else->PresetReverb.PRESET_NONE}
+   reverb?.enabled=effect==Effect.LIVE||effect==Effect.PANORAMA_51||master
+   // 响度净增与主链同档:至臻开时在基底上再加,超重低音收一档
+   val loudGain=when(effect){Effect.HIFI->200;Effect.PANORAMA_51->300;else->0}+
+    (if(master)(if(effect==Effect.BASS)100 else 200) else 0)
+   loud?.setTargetGain(loudGain);loud?.enabled=loudGain>0||effect==Effect.BASS
   }.onFailure{error="音效不可用：${it.message}"}}
  fun downloadCurrent(c:Context,onDone:(String)->Unit){
   val song=current?:return

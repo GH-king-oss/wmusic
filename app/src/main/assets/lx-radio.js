@@ -1,7 +1,7 @@
 /*!
  * @name 万律归宗完整电台
  * @description 共207台（网络音乐电台置顶，含全国与国际台）；全国线路官方源>喜马拉雅>蜻蜓FM>中继源，国际台单条直播源；三个中广台补官方源并排第一
- * @version 1.1.3
+ * @version 1.1.4
  * @author 万律归宗
  */
 'use strict';
@@ -1583,12 +1583,17 @@ var STATIONS = [
   "name": "澳门电台",
   "url": "https://globallive.tdm.com.mo/live/rch2a.live/playlist.m3u8",
   "urls": [
-   "https://globallive.tdm.com.mo/live/rch2a.live/playlist.m3u8"
+   "https://globallive.tdm.com.mo/live/rch2a.live/playlist.m3u8",
+   "https://globallive.tdm.com.mo/live/rch2a.live/chunklist.m3u8"
   ],
   "lines": [
    {
     "provider": "官方源",
     "url": "https://globallive.tdm.com.mo/live/rch2a.live/playlist.m3u8"
+   },
+   {
+    "provider": "官方chunklist备线(可能轮换)",
+    "url": "https://globallive.tdm.com.mo/live/rch2a.live/chunklist.m3u8"
    }
   ]
  },

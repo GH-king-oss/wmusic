@@ -91,7 +91,9 @@ object Brain{
     else->(if(heard)10.0 else 12.0)+(if(s.key in favKeys)10.0 else 0.0)+base*0.6+singerW*0.8+(if(isNew)5.0 else 0.0)+rnd.nextDouble(14.0)}}
   // 分数只算一次:旧版sortedByDescending每次比较重算随机抖动,比较结果前后矛盾,
   // 熟悉/新鲜排序被随机冲烂(模式不精准根源),还可能触发排序契约异常
-  val scored=list.distinctBy{it.key}.map{it to score(it)}
+  val last=VariantStore.lastBatch(c) // 与decide同规则:上一批零重合硬排除
+  val scored=list.filter{Reco.workKey(it) !in last}
+   .distinctBy{it.key}.map{it to score(it)}
    .sortedByDescending{it.second}.map{it.first}
   val heardKeys=st.keys
   return when(mode){
@@ -301,7 +303,14 @@ object Brain{
   decideCache=fresh;return fresh}
  @Synchronized fun decide(c:Context,cands:List<Reco.Candidate>,mode:String,cat:String,seed:Long,target:Int=100):Reco.Result{
   // 组队时长门(0.3.315):几秒/十几秒片段不收入自动歌单,所有组队路径统一过门
-  val gated=cands.filter{!QueueGate.tooShort(it.song,it.category.ifEmpty{cat})}
+  // 上一批零重合硬排除(0.3.316二次回炉):decide是全部自动组队中央门——点击
+  // 兜底(fetchCategory金池/800ms fallback/冷启动实时搜、fetchMode池/熟歌暂定/
+  // 网络定版)、成品组队、续批/补满、新歌续拉都经这里,上一批全部workKey
+  // 在入口统一剔除,不靠各调用方自觉;填不满少出,绝不拿上一批凑数。
+  // 续批时上一批=当前批,同样防补满/下一批与当前批重复。
+  val last=VariantStore.lastBatch(c)
+  val gated=cands.filter{!QueueGate.tooShort(it.song,it.category.ifEmpty{cat})&&
+   Reco.workKey(it.song) !in last}
   if(!recoEnabled(c)){val songs=gated.map{it.song}.distinctBy{Reco.workKey(it)}.take(target)
    return Reco.Result(songs,songs.associate{it.key to "风格接近"},songs.associate{it.key to cat},emptyMap())}
   val inp=decideInputs(c);val sa=inp.sa;val ca=inp.ca;val lessS=inp.lessS;val lessC=inp.lessC
@@ -313,6 +322,11 @@ object Brain{
    now=System.currentTimeMillis(),seed=seed,target=target)
   return decided}
  /** 护栏作品指纹(不喜欢/早跳/完播窗口):变体快照选择逐首过滤,护栏不放宽。 */
+ /** 听过作品指纹(播放/完播过):后台补新候选排除,不把听过的当新歌补进池。 */
+ fun heardWorkKeys(c:Context):Set<String>{
+  val inp=decideInputs(c)
+  return inp.mem.entries.filter{(_,m)->m.plays>0||m.completes>0}
+   .map{it.key}.toSet()}
  fun guardedWorkKeys(c:Context,mode:String):Set<String>{
   val inp=decideInputs(c);val now=System.currentTimeMillis();val day=24L*3600*1000
   return inp.mem.entries.filter{(_,m)->
